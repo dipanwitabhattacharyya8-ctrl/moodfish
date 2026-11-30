@@ -1,0 +1,8 @@
+# Uses the milestone 3 outputs (built by tools/build_corpus.py; git-ignored, Addendum G).
+extends = 'config.toml'
+
+[book]
+path = 'data/blend_book.json'
+
+[style]
+file = 'data/style.toml'

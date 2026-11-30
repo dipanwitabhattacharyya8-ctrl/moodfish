@@ -1,0 +1,8 @@
+# Historical players, before FIDE lists or missing from them (BUILD_BRIEF 5.1). Matched by name only.
+# Leave from/to empty for players whose games are often undated. aliases are separated by |.
+name,region,from,to,aliases,source
+"Philidor, Francois-Andre Danican",FRA,,,"Philidor, Francois Andre|Philidor, Andre Danican|Philidor, F A D|Philidor, Francois|Philidor, Andre",pgnmentor.com Philidor.zip; Wikipedia
+"De La Bourdonnais, Louis-Charles Mahe",FRA,,,"La Bourdonnais, Louis Charles Mahe de|Labourdonnais, Louis|De Labourdonnais, Louis|De La Bourdonnais, Louis Charles|Bourdonnais, Louis Charles Mahe de|De la Bourdonnais, Louis|Bourdonnais, Louis de la|La Bourdonnais, Louis",pgnmentor.com DeLaBourdonnais.zip; Wikipedia
+"Alekhine, Alexander",FRA,1927,1946,"Alekhine, Alexandre|Alekhine, A|Alekhine, Alexander A",Wikipedia: French citizen from 1927; before that Russian/stateless. VERIFY the years against Olympiad team records
+"Bannerjee, Moheschunder",BEN,,,"Bonnerjee, Mohishunder|Bonnerjee, Mohesh Chunder|Banerjee, Mahesh Chandra|Bannerjee, Mohesh Chunder|Bannerjee, Mohishunder|Moheschunder, Bannerjee|Bannerjee, Mahesh Chunder|Mohishunder, Bonnerjee",Wikipedia (Moheschunder Bannerjee); chess.com 'Forgotten History of Indian Chess'; games v Cochrane in Calcutta 1848-1860
+"Ghatak, Shyamacharan",BEN,,,"Guttack, Saumchurn|Guttack, Saum Churn|Ghatak, Shyamcharan|Ghatak, Shyama Charan|Ghatak, Syamacharan|Saumchurn, Guttack|Ghatak, Shama Churn",chess.com 'Forgotten History of Indian Chess'; games v Cochrane in Calcutta

@@ -17,7 +17,7 @@ moodfish = "moodfish.uci:main"
 moodfish-report = "moodfish.report.cli:main"
 
 [tool.setuptools]
-packages = ["moodfish", "moodfish.report"]
+packages = ["moodfish", "moodfish.report", "moodfish.corpus"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -30,3 +30,7 @@ reports/corpus*
 # Logs
 *.log
 *.jsonl
+# Hand-made player lists (names, public FIDE IDs, sources) are small, hand-curated and not game data: they are committed
+!data/players_west_bengal.csv
+!data/players_historical.csv
+!data/players_exceptions.csv

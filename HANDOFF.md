@@ -58,6 +58,13 @@ milestone 2 and for milestone 3 (do not act on its "pending" list; do not redo f
   kept a mate at a depth only the judge sees, which F1 counts as found; both numbers are shown). `tilt.veto_extra_cp` is now 60 in
   config.toml (H1). Next: final runs script (default 200 games with tests and mate test; same with rating-only tilt; Maia opponents;
   E5 at --movetime 1 with its 0.25 s twin), then README/brief notes and the summary.
+- Milestone 2 final default run (`...034425-m2-final`, 200 games, tests + mate test): 14 pass, 4 warn, 0 fail; games with a blunder 48%
+  (target 50), find roll 15.1% vs 15.2% expected, strength ~2484 (Stockfish scale), form/tilt still no visible effect. The other final
+  runs (tilt rating only, Maia opponents, E5 twin and E5 at 1 s) were still running; check `reports/runs` and `/tmp/logs/final-done.txt`.
+- Milestone 3 code written while they ran (nothing heavy was run): `moodfish/corpus/` (players, pgn, extract, blend, style, report),
+  `tools/build_corpus.py`, `config-blended.toml`, `[style] file` support in config.py, hand-made lists in `data/players_*.csv`
+  (now un-ignored: small, hand-curated, sourced), 13 tests in `tests/test_corpus.py`. Not yet run on the real data: unpack the 7z first
+  (`python toolsuild_corpus.py unpack`, 12.3 GB), then `extract`, `book`, `style`, `report`.
 
 ### Decisions waiting for the user
 - See "Open questions for the user" below: form and tilt do not respond with Maia (question 1), strength went up (question 2), preset mate values (3), weights licence (4), milestone 2 baseline (5). None blocks the plan.

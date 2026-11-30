@@ -1,0 +1,8 @@
+# Players who changed federation: games count for a region only inside the range (BUILD_BRIEF 5.1).
+# Outside every listed range the player's current FIDE federation applies. region empty = no region counts in that range.
+# Years are compared as whole years. Verified on 1 Dec 2026 unless marked.
+fide_id,name,region,from,to,note
+12573981,"Firouzja, Alireza",,,2020,IRI until his transfer; France from 2021 (naturalised in July 2021; chessbase.com, Wikipedia)
+8600694,"Zhang, Zhong",SGP,2008,2017,Moved to Singapore in December 2007; back to China in December 2017 (Wikipedia, chess.com blog); FIDE now lists CHN so other years count for CHN
+# NOT VERIFIED (no source found): Almira Skripchenko (FIDE FRA, born Moldova), Vladislav Tkachiev (FIDE FRA, born Kazakhstan).
+# Their current federation FRA is used for all their games until dates are found.

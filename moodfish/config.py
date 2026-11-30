@@ -166,8 +166,27 @@ def load_config(path: Path | str | None = None, required: bool = False) -> dict:
             cfg = deep_merge(cfg, _load_file(path, set()))
             base_dir = path.resolve().parent
     cfg["_base_dir"] = str(base_dir)
+    _apply_style_file(cfg)
     validate(cfg)
     return cfg
+
+
+def _apply_style_file(cfg: dict) -> None:
+    """`[style] file = 'data/style.toml'` (milestone 3's measured weights) replaces the per-phase multipliers.
+    A missing file is ignored, so a config can name it before the pipeline has run."""
+    name = cfg["style"].pop("file", "")
+    if not name:
+        return
+    path = resolve_path(cfg, name)
+    if path is None or not path.exists():
+        return
+    try:
+        measured = tomllib.loads(path.read_bytes().decode("utf-8-sig")).get("style", {})
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        raise ConfigError(f"{path}: {e}") from None
+    for phase in PHASES:
+        if phase in measured:
+            cfg["style"][phase] = {**cfg["style"][phase], **measured[phase]}
 
 
 def resolve_path(cfg: dict, value: str | None) -> Path | None:
