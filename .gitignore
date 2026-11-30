@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+
+# Engines, models and large data: download locally, never commit
+engines/
+models/
+data/raw/
+*.pgn.zst
+*.zip
+*.7z
+*.pt
+*.onnx
+*.exe
+
+# Logs
+*.log
+*.jsonl
