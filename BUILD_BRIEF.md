@@ -621,13 +621,25 @@ Insert as step **9.5** (before memory store): C4 (profile filter), C8 (config va
 
 ### F1. Mate finding (M9's find roll), added in milestone 2
 
-- **Find roll:** when we have a forced mate and no blunder fired, play the fastest mate with probability `find_mate_probability` (default 0.85, set per preset).
-- **When the roll fails:** choose from the non-mating moves as in normal selection, but measure loss with scores capped at ±1000 cp, as for blunders. Without the cap, the veto rejects every non-mating move and the fallback plays the mate anyway, so a miss could never happen.
-  - Never pick a move that lets the opponent mate.
-  - If no non-mating move qualifies, play the mate and log `mate_skip_failed`.
+- **Find roll:** when we have a forced mate and no blunder was played, play the fastest mate with probability `find_mate_probability` (default 0.85, set per preset).
+- **Deliberate miss (the roll fails).** Normally a miss would be impossible: next to a mate, every other move looks like a huge loss, so the veto rejects them all and the fallback plays the mate. So, for this move only:
+  - Bypass the cp-loss window and the `in_distribution` check.
+  - Keep the filter against moves that let the opponent mate. A miss must not become a blunder into mate unless a separate blunder roll chose it.
+  - Pick the miss from moves a human would consider, weighted by Maia's probability:
+    - in milestone 2, Maia's top K non-mating moves (K = `candidate_set_size`);
+    - from milestone 3.5, the A5 considered set;
+    - if Maia isn't available, the glance candidates.
+
+    Never pick from all legal moves: a human who misses a mate usually plays a move that looks reasonable.
+  - Log `mate_miss_override: true` and `mate_miss_source` (`maia_top`, `candidate_set` or `glance`).
+- **Blocked miss:** if every eligible move either mates or lets the opponent mate, play the mate. Log `mate_miss_blocked` with the reason: `candidate_set_exhausted` or `all_unsafe`. Never fall back to a random non-mating move.
+- **Blunders in mate positions:** if a blunder roll fires but every in-range candidate lets the opponent mate, no blunder is played. Log it with F2's reason `allows_mate` (the review calls it `blunder_suppressed_by_mate_filter`), and count it as not played.
 - **Mate-in-1:** if tuning shows unrealistically many missed mate-in-1s, split `find_mate_probability` by mate length.
-- **Test:** in constructed mate-in-2 and mate-in-3 positions, with blunders off, run at least 200 trials each. A move that keeps a forced mate counts as finding it. The find rate must be within 5 percentage points of `find_mate_probability`.
-- **Report:** replace "forced checkmates missed: none ✅" with the measured mate-miss rate next to the expected rate, `blunder + (1 − blunder) × (1 − find_mate_probability)` (D4). The 1.5 baseline reads 0 because it had no find roll. That 0 is expected at that stage, not a pass.
+- **Test:** build mate-in-2 and mate-in-3 positions and run at least 200 trials of each, with blunders off. A move that keeps a forced mate counts as finding it.
+  - The find rate is within 5 percentage points of `find_mate_probability`.
+  - Every miss comes from its logged source.
+  - No miss lets the opponent mate.
+- **Report:** replace "forced checkmates missed: none ✅" with the measured mate-miss rate next to the expected rate, `blunder + (1 − blunder) × (1 − find_mate_probability)` (D4). Count deliberate misses separately from blunders. The 1.5 baseline reads 0 because it had no find roll; that's expected at that stage, not a pass.
 
 ### F2. Blunder diagnostics before the re-tune (E3)
 
