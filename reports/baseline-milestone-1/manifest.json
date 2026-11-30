@@ -1,0 +1,2424 @@
+{
+ "label": "milestone 1 baseline",
+ "started": "2026-12-01T01:09:48",
+ "seed": 20261201,
+ "seed_mode": "fixed",
+ "config": "config.toml",
+ "commit": "a2e6101",
+ "dirty": false,
+ "levels": [
+  1600,
+  2000,
+  2400
+ ],
+ "movetime": 0.25,
+ "opp_movetime": 0.1,
+ "judge_depth": 12,
+ "break_gap_minutes": 17.5,
+ "sessions": [
+  {
+   "session_index": 1,
+   "session_length": 3,
+   "games": [
+    {
+     "game": 1,
+     "engine_seed": 1381928593,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 1,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 2,
+     "engine_seed": 1968465781,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 1,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 3,
+     "engine_seed": 267984444,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 1,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 2,
+   "session_length": 8,
+   "games": [
+    {
+     "game": 4,
+     "engine_seed": 1399381673,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 2,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 5,
+     "engine_seed": 1906246670,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 2,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 6,
+     "engine_seed": 437203466,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 2,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 7,
+     "engine_seed": 2076711008,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 2,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    },
+    {
+     "game": 8,
+     "engine_seed": 1940501446,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 2,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 9,
+     "engine_seed": 1816341941,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 2,
+     "game_in_session": 6,
+     "break_before": true,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 10,
+     "engine_seed": 2072695087,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 2,
+     "game_in_session": 7,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 11,
+     "engine_seed": 1912030805,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 2,
+     "game_in_session": 8,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 3,
+   "session_length": 5,
+   "games": [
+    {
+     "game": 12,
+     "engine_seed": 1741677315,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 3,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    },
+    {
+     "game": 13,
+     "engine_seed": 87156000,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 3,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 14,
+     "engine_seed": 732479136,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 3,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 15,
+     "engine_seed": 1474286011,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 3,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 16,
+     "engine_seed": 1435148092,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 3,
+     "game_in_session": 5,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 4,
+   "session_length": 8,
+   "games": [
+    {
+     "game": 17,
+     "engine_seed": 814581894,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 4,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 18,
+     "engine_seed": 1922202466,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 4,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 19,
+     "engine_seed": 1886565182,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 4,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 20,
+     "engine_seed": 265347652,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 4,
+     "game_in_session": 4,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 21,
+     "engine_seed": 766523225,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 4,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 22,
+     "engine_seed": 1743110539,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 4,
+     "game_in_session": 6,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 23,
+     "engine_seed": 549869301,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 4,
+     "game_in_session": 7,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 24,
+     "engine_seed": 1794590085,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 4,
+     "game_in_session": 8,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 5,
+   "session_length": 11,
+   "games": [
+    {
+     "game": 25,
+     "engine_seed": 1979779633,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 5,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 26,
+     "engine_seed": 187312955,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 5,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 27,
+     "engine_seed": 1756356569,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 5,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 28,
+     "engine_seed": 1825516565,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 5,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 29,
+     "engine_seed": 912103905,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 5,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 30,
+     "engine_seed": 1018990591,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 5,
+     "game_in_session": 6,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 31,
+     "engine_seed": 1152112085,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 5,
+     "game_in_session": 7,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 32,
+     "engine_seed": 1043605603,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 5,
+     "game_in_session": 8,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 33,
+     "engine_seed": 561413535,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 5,
+     "game_in_session": 9,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 34,
+     "engine_seed": 407850989,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 5,
+     "game_in_session": 10,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 35,
+     "engine_seed": 2002216500,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 5,
+     "game_in_session": 11,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 6,
+   "session_length": 5,
+   "games": [
+    {
+     "game": 36,
+     "engine_seed": 1002795568,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 6,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 37,
+     "engine_seed": 1046982424,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 6,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    },
+    {
+     "game": 38,
+     "engine_seed": 606694366,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 6,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 39,
+     "engine_seed": 469317805,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 6,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    },
+    {
+     "game": 40,
+     "engine_seed": 1465138661,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 6,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 7,
+   "session_length": 4,
+   "games": [
+    {
+     "game": 41,
+     "engine_seed": 167088144,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 7,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 42,
+     "engine_seed": 53472843,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 7,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    },
+    {
+     "game": 43,
+     "engine_seed": 1874195505,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 7,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 44,
+     "engine_seed": 1631377583,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 7,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 8,
+   "session_length": 3,
+   "games": [
+    {
+     "game": 45,
+     "engine_seed": 1602446199,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 8,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 46,
+     "engine_seed": 264851124,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 8,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 47,
+     "engine_seed": 1901447357,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 8,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 9,
+   "session_length": 5,
+   "games": [
+    {
+     "game": 48,
+     "engine_seed": 514189916,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 9,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 49,
+     "engine_seed": 537979388,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 9,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 50,
+     "engine_seed": 1231691109,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 9,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 51,
+     "engine_seed": 80251718,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 9,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 52,
+     "engine_seed": 1403127098,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 9,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 10,
+   "session_length": 5,
+   "games": [
+    {
+     "game": 53,
+     "engine_seed": 1502326373,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 10,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 54,
+     "engine_seed": 1465289769,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 10,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 55,
+     "engine_seed": 1803083500,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 10,
+     "game_in_session": 3,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 56,
+     "engine_seed": 1706504504,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 10,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 57,
+     "engine_seed": 574663351,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 10,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 11,
+   "session_length": 5,
+   "games": [
+    {
+     "game": 58,
+     "engine_seed": 1680977469,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 11,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 59,
+     "engine_seed": 1294817316,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 11,
+     "game_in_session": 2,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 60,
+     "engine_seed": 1547051287,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 11,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 61,
+     "engine_seed": 1889179244,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 11,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 62,
+     "engine_seed": 1322296377,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 11,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 12,
+   "session_length": 3,
+   "games": [
+    {
+     "game": 63,
+     "engine_seed": 934275691,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 12,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 64,
+     "engine_seed": 1273317084,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 12,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 65,
+     "engine_seed": 2124397533,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 12,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 13,
+   "session_length": 4,
+   "games": [
+    {
+     "game": 66,
+     "engine_seed": 146210104,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 13,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    },
+    {
+     "game": 67,
+     "engine_seed": 45802369,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 13,
+     "game_in_session": 2,
+     "break_before": true,
+     "result": "loss",
+     "engine": null
+    },
+    {
+     "game": 68,
+     "engine_seed": 653367859,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 13,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 69,
+     "engine_seed": 141432071,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 13,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 14,
+   "session_length": 9,
+   "games": [
+    {
+     "game": 70,
+     "engine_seed": 304685854,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 14,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 71,
+     "engine_seed": 919406328,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 14,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 72,
+     "engine_seed": 1120355043,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 14,
+     "game_in_session": 3,
+     "break_before": true,
+     "result": "loss",
+     "engine": null
+    },
+    {
+     "game": 73,
+     "engine_seed": 281840568,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 14,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 74,
+     "engine_seed": 496166668,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 14,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 75,
+     "engine_seed": 214145609,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 14,
+     "game_in_session": 6,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 76,
+     "engine_seed": 274667108,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 14,
+     "game_in_session": 7,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 77,
+     "engine_seed": 159247104,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 14,
+     "game_in_session": 8,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 78,
+     "engine_seed": 1967106693,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 14,
+     "game_in_session": 9,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 15,
+   "session_length": 8,
+   "games": [
+    {
+     "game": 79,
+     "engine_seed": 1016966633,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 15,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 80,
+     "engine_seed": 860810846,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 15,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 81,
+     "engine_seed": 37116214,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 15,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 82,
+     "engine_seed": 2023666949,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 15,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 83,
+     "engine_seed": 1194042443,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 15,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 84,
+     "engine_seed": 1507484341,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 15,
+     "game_in_session": 6,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 85,
+     "engine_seed": 598350513,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 15,
+     "game_in_session": 7,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 86,
+     "engine_seed": 1884711848,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 15,
+     "game_in_session": 8,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 16,
+   "session_length": 7,
+   "games": [
+    {
+     "game": 87,
+     "engine_seed": 1361760939,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 16,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 88,
+     "engine_seed": 535030709,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 16,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 89,
+     "engine_seed": 1953941813,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 16,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 90,
+     "engine_seed": 618396324,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 16,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 91,
+     "engine_seed": 347195525,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 16,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 92,
+     "engine_seed": 477654398,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 16,
+     "game_in_session": 6,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 93,
+     "engine_seed": 1209318108,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 16,
+     "game_in_session": 7,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 17,
+   "session_length": 2,
+   "games": [
+    {
+     "game": 94,
+     "engine_seed": 1726361405,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 17,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 95,
+     "engine_seed": 1567212702,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 17,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 18,
+   "session_length": 6,
+   "games": [
+    {
+     "game": 96,
+     "engine_seed": 349169347,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 18,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 97,
+     "engine_seed": 1001158706,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 18,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 98,
+     "engine_seed": 831141836,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 18,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 99,
+     "engine_seed": 1022704166,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 18,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 100,
+     "engine_seed": 422215952,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 18,
+     "game_in_session": 5,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 101,
+     "engine_seed": 1847173258,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 18,
+     "game_in_session": 6,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 19,
+   "session_length": 8,
+   "games": [
+    {
+     "game": 102,
+     "engine_seed": 947023122,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 19,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 103,
+     "engine_seed": 1429043688,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 19,
+     "game_in_session": 2,
+     "break_before": true,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 104,
+     "engine_seed": 133150851,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 19,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 105,
+     "engine_seed": 97132383,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 19,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 106,
+     "engine_seed": 294223261,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 19,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 107,
+     "engine_seed": 1150631361,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 19,
+     "game_in_session": 6,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 108,
+     "engine_seed": 883272574,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 19,
+     "game_in_session": 7,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 109,
+     "engine_seed": 1202663693,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 19,
+     "game_in_session": 8,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 20,
+   "session_length": 3,
+   "games": [
+    {
+     "game": 110,
+     "engine_seed": 376468788,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 20,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 111,
+     "engine_seed": 1893966291,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 20,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 112,
+     "engine_seed": 1375205363,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 20,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 21,
+   "session_length": 9,
+   "games": [
+    {
+     "game": 113,
+     "engine_seed": 1255070233,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 21,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 114,
+     "engine_seed": 1203546038,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 21,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 115,
+     "engine_seed": 422214688,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 21,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 116,
+     "engine_seed": 1284526775,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 21,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 117,
+     "engine_seed": 1327153965,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 21,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    },
+    {
+     "game": 118,
+     "engine_seed": 420483133,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 21,
+     "game_in_session": 6,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 119,
+     "engine_seed": 1162479910,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 21,
+     "game_in_session": 7,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 120,
+     "engine_seed": 1306401889,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 21,
+     "game_in_session": 8,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 121,
+     "engine_seed": 546537246,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 21,
+     "game_in_session": 9,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 22,
+   "session_length": 5,
+   "games": [
+    {
+     "game": 122,
+     "engine_seed": 1431785513,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 22,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 123,
+     "engine_seed": 107794235,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 22,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 124,
+     "engine_seed": 42733126,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 22,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 125,
+     "engine_seed": 351831895,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 22,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 126,
+     "engine_seed": 80968662,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 22,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 23,
+   "session_length": 9,
+   "games": [
+    {
+     "game": 127,
+     "engine_seed": 2139878728,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 23,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 128,
+     "engine_seed": 212831809,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 23,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 129,
+     "engine_seed": 35255411,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 23,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 130,
+     "engine_seed": 259852470,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 23,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 131,
+     "engine_seed": 454013939,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 23,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 132,
+     "engine_seed": 696007138,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 23,
+     "game_in_session": 6,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 133,
+     "engine_seed": 2079191930,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 23,
+     "game_in_session": 7,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 134,
+     "engine_seed": 2019797520,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 23,
+     "game_in_session": 8,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 135,
+     "engine_seed": 853569190,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 23,
+     "game_in_session": 9,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 24,
+   "session_length": 6,
+   "games": [
+    {
+     "game": 136,
+     "engine_seed": 495628219,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 24,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 137,
+     "engine_seed": 1253962921,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 24,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 138,
+     "engine_seed": 1251416793,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 24,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 139,
+     "engine_seed": 1208151149,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 24,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 140,
+     "engine_seed": 1950204967,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 24,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 141,
+     "engine_seed": 191048205,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 24,
+     "game_in_session": 6,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 25,
+   "session_length": 4,
+   "games": [
+    {
+     "game": 142,
+     "engine_seed": 1724982298,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 25,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 143,
+     "engine_seed": 1070707063,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 25,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 144,
+     "engine_seed": 1244830952,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 25,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    },
+    {
+     "game": 145,
+     "engine_seed": 415937254,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 25,
+     "game_in_session": 4,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 26,
+   "session_length": 6,
+   "games": [
+    {
+     "game": 146,
+     "engine_seed": 1367839613,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 26,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    },
+    {
+     "game": 147,
+     "engine_seed": 1785396828,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 26,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 148,
+     "engine_seed": 649466290,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 26,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 149,
+     "engine_seed": 2103378905,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 26,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 150,
+     "engine_seed": 1727571492,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 26,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 151,
+     "engine_seed": 1919356911,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 26,
+     "game_in_session": 6,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 27,
+   "session_length": 4,
+   "games": [
+    {
+     "game": 152,
+     "engine_seed": 1785455025,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 27,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 153,
+     "engine_seed": 396396239,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 27,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 154,
+     "engine_seed": 726508259,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 27,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 155,
+     "engine_seed": 973894796,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 27,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 28,
+   "session_length": 5,
+   "games": [
+    {
+     "game": 156,
+     "engine_seed": 1947512821,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 28,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    },
+    {
+     "game": 157,
+     "engine_seed": 1533714397,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 28,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 158,
+     "engine_seed": 946730087,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 28,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 159,
+     "engine_seed": 341872786,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 28,
+     "game_in_session": 4,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 160,
+     "engine_seed": 100529745,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 28,
+     "game_in_session": 5,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 29,
+   "session_length": 6,
+   "games": [
+    {
+     "game": 161,
+     "engine_seed": 2038722472,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 29,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 162,
+     "engine_seed": 125802084,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 29,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 163,
+     "engine_seed": 1086165155,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 29,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 164,
+     "engine_seed": 675074081,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 29,
+     "game_in_session": 4,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 165,
+     "engine_seed": 138495677,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 29,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 166,
+     "engine_seed": 561481510,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 29,
+     "game_in_session": 6,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 30,
+   "session_length": 8,
+   "games": [
+    {
+     "game": 167,
+     "engine_seed": 1038123315,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 30,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 168,
+     "engine_seed": 41996932,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 30,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 169,
+     "engine_seed": 1695577935,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 30,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 170,
+     "engine_seed": 53331593,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 30,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 171,
+     "engine_seed": 1810081098,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 30,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 172,
+     "engine_seed": 1209099999,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 30,
+     "game_in_session": 6,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 173,
+     "engine_seed": 1627394598,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 30,
+     "game_in_session": 7,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 174,
+     "engine_seed": 1933684375,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 30,
+     "game_in_session": 8,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 31,
+   "session_length": 6,
+   "games": [
+    {
+     "game": 175,
+     "engine_seed": 608947415,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 31,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 176,
+     "engine_seed": 210999141,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 31,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 177,
+     "engine_seed": 2081267229,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 31,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 178,
+     "engine_seed": 937982800,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 31,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 179,
+     "engine_seed": 1472089303,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 31,
+     "game_in_session": 5,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 180,
+     "engine_seed": 984285714,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 31,
+     "game_in_session": 6,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 32,
+   "session_length": 11,
+   "games": [
+    {
+     "game": 181,
+     "engine_seed": 585276578,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 32,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 182,
+     "engine_seed": 1307099804,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 32,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 183,
+     "engine_seed": 411059805,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 32,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "loss",
+     "engine": null
+    },
+    {
+     "game": 184,
+     "engine_seed": 243195678,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 32,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 185,
+     "engine_seed": 1971158245,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 32,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 186,
+     "engine_seed": 489043256,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 32,
+     "game_in_session": 6,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    },
+    {
+     "game": 187,
+     "engine_seed": 321733571,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 32,
+     "game_in_session": 7,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 188,
+     "engine_seed": 629422332,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 32,
+     "game_in_session": 8,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 189,
+     "engine_seed": 1667154687,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 32,
+     "game_in_session": 9,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 190,
+     "engine_seed": 1585468130,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 32,
+     "game_in_session": 10,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 191,
+     "engine_seed": 653544048,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 32,
+     "game_in_session": 11,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 33,
+   "session_length": 4,
+   "games": [
+    {
+     "game": 192,
+     "engine_seed": 1145738140,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 33,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 193,
+     "engine_seed": 124409488,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 33,
+     "game_in_session": 2,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 194,
+     "engine_seed": 996091291,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 33,
+     "game_in_session": 3,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 195,
+     "engine_seed": 1004169663,
+     "color": "white",
+     "opp_elo": 2400,
+     "session_index": 33,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    }
+   ]
+  },
+  {
+   "session_index": 34,
+   "session_length": 5,
+   "games": [
+    {
+     "game": 196,
+     "engine_seed": 517730546,
+     "color": "black",
+     "opp_elo": 1600,
+     "session_index": 34,
+     "game_in_session": 1,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 197,
+     "engine_seed": 1130914934,
+     "color": "black",
+     "opp_elo": 2000,
+     "session_index": 34,
+     "game_in_session": 2,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 198,
+     "engine_seed": 1525117717,
+     "color": "black",
+     "opp_elo": 2400,
+     "session_index": 34,
+     "game_in_session": 3,
+     "break_before": true,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 199,
+     "engine_seed": 281566239,
+     "color": "white",
+     "opp_elo": 1600,
+     "session_index": 34,
+     "game_in_session": 4,
+     "break_before": false,
+     "result": "win",
+     "engine": null
+    },
+    {
+     "game": 200,
+     "engine_seed": 1967195766,
+     "color": "white",
+     "opp_elo": 2000,
+     "session_index": 34,
+     "game_in_session": 5,
+     "break_before": false,
+     "result": "draw",
+     "engine": null
+    }
+   ]
+  }
+ ]
+}

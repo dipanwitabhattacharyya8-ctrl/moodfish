@@ -189,10 +189,38 @@ Starting values, to be tuned with the simulator (milestone 5):
   (ordinary moves that lose 150+ cp), and whether the form roll changes play (correlation of the form roll with a game's average loss).
 - **Thresholds** are in `TARGETS` in `moodfish/report/metrics.py` and shown under each check. The 10-point rule for
   blunder-free games is applied with an allowance for luck in small batches (40 games is a smoke test; use `--games 200`).
-- **The decision log gained** `budget`, `form_elo` and `veto_scale` on every row, and `glance_cp`, `glance_best_cp`,
+- **The decision log gained** `budget` and `form_elo` on every row, and `glance_cp`, `glance_best_cp`,
   `best_cp` and `played_cp` on blunders, so the report can say why a blunder looked fine.
 - **Opponents:** Stockfish only until Maia exists (milestone 2); then add Maia at fixed ratings.
 - **Run it after every milestone** (CLAUDE.md) and summarise it in plain English.
+
+**Addendum D work order: done.** Choices made while building it (not locked):
+
+- **Superseded by Addendum D:** `strength.form_elo`, `strength.form_veto` and `tilt.veto_extra_cp` are gone. The settings
+  are now in `[session]` and `[consult]`.
+- **Seeding (A15):** `moodfish/seeding.py` uses note 2's encodings; the PRNG is Python's `random.Random` seeded from the first
+  16 bytes of each stream's HMAC. `Seed` 0 draws entropy once per engine process; the hex goes into the log's game record.
+- **New game (D2):** counted when a move is first requested, so a repeated `ucinewgame` adds no phantom game. A
+  position with a different start FEN still continues the game if it is reachable from the previous position in two moves
+  (for GUIs that send only the current FEN).
+- **Fatigue:** +`fatigue_rate_cp_per_game` for each earlier game of the session; a break (5-30 min) then removes
+  `recovery_after_break` of it. Warm-up fades linearly over `warmup_games`.
+- **Consult (D5):** with `consult` false the veto window is not applied; everything else is unchanged.
+- **Log:** one `"event": "game"` record per game (seeds, session labels, blunder budget), then one record per move. The A9
+  fields whose modules arrive at milestone 3.5 are present as `null`. `session_length` is only known to the test generator.
+- **Reproducibility** now needs the same `Seed` and the same session state (use a fresh `SessionFile`).
+- **Not built:** `learning_cp_per_session` (belongs to `moodfish-rt generate`), and `moodfish-rt replay`.
+- **Report:** plays games in sessions drawn from N(6, 2) with `break_probability` breaks, writes `manifest.json`, and adds
+  the missed-mate, session-correlation and game-to-game autocorrelation checks plus a "not yet built" list (D7).
+  A correlation that should be zero but is within chance for the sample size is reported as "not enough data".
+  With about 33 sessions per 200 games, the across-session check cannot be settled.
+- **Tilt measurement:** forced and book moves log no tilt value but use up a tilt move; the report counts them.
+- **First comparison** (200 games each, seed 20261201; the milestone 1 engine is saved in `reports/baseline-milestone-1/`).
+  Tilt's extra loss fell from +16 to +7 cp (D4 removed the window widening), and the link between form and loss went
+  from -0.21 to +0.02 (D1 moved form from the window to the rating, which the stand-in barely responds to). Both should
+  be re-checked once Maia is in. Planned blunders still often go unspent (82% blunder-free in both runs, target 50%).
+- **Parallel games:** keep `--workers 8` on the 16-core machine. In a benchmark, 16 engines thinking at once got only
+  82% of the positions per move that 8 got, so timed results would change.
 
 ## 8. Acceptance checks
 

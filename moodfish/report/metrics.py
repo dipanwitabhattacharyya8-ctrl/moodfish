@@ -338,19 +338,27 @@ def _phase_stats(moves: list[dict], skip_blunders: bool = False) -> dict:
 
 
 def tilt_lengths(game_moves: list[dict]) -> list[tuple[int, bool]]:
-    """For each blunder: how many moves tilted afterwards, and whether that run was cut short."""
+    """For each blunder: how many moves tilted afterwards, and whether that run cannot be judged
+    (cut short by the game ending or another blunder, or its length is not visible).
+
+    Forced and book moves record no tilt value although they use up a tilt move, so they count
+    when tilted moves follow them. When the tilt ends right after them, the length is unknown."""
     out = []
     for i, m in enumerate(game_moves):
         if m["kind"] != "blunder":
             continue
-        run, cut = 0, False
+        run, unrecorded, cut = 0, 0, False
         for nxt in game_moves[i + 1:]:
-            if nxt["tilt"] > 0:
+            if nxt["kind"] in ("only", "book"):
+                unrecorded += 1
+            elif nxt["tilt"] and nxt["tilt"] > 0:
                 if nxt["kind"] == "blunder":
                     cut = True
                     break
-                run += 1
+                run += unrecorded + 1
+                unrecorded = 0
             else:
+                cut = unrecorded > 0 and run < TARGETS["tilt_len"][0]
                 break
         else:
             cut = True  # the game ended while still tilted

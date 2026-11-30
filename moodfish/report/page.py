@@ -327,7 +327,7 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
         "<li><b>Material points:</b> pawn 1, knight 3, bishop 3, rook 5, queen 9.</li>"
         f"<li><b>Small batches are noisy:</b> {meta['games']} games is a smoke test. Brief section 8 asks for 200 games; run <code>python -m moodfish.report --games 200</code> for that.</li>"
         "<li><b>Not measured yet:</b> how human the play feels. That needs Maia (milestone 2) and the real game data (milestone 3). Playing Maia at fixed ratings arrives with Maia.</li>"
-        f"<li><b>Run:</b> {esc(meta['label'])}, engine code version {esc(str(meta.get('commit') or 'unknown'))}{' (with uncommitted changes)' if meta.get('dirty') else ''}, seed {meta['seed']}, {meta['workers']} games at a time, {meta['duration_s'] / 60:.1f} min.</li>"
+        f"<li><b>Run:</b> {esc(meta['label'])}, engine code version {esc(str(meta.get('commit') or 'unknown'))}{' (with uncommitted changes)' if meta.get('dirty') else ''}, seed {meta['seed']}, {meta['workers']} games at a time, {meta['duration_s'] / 60:.1f} min. {esc(meta.get('note', ''))}</li>"
         "</ul></div>")
 
     later = "".join(f"<tr><td>{esc(x['name'])}</td><td>{esc(x['status'])}</td><td>{esc(x['why'])}</td></tr>"

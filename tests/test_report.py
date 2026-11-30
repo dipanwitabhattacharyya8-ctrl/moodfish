@@ -61,6 +61,16 @@ def test_share_status_allows_for_luck_in_small_batches():
     assert metrics.share_status(0.65, 0.5, 400) == "fail"  # the same gap is not luck over 400 games
 
 
+def test_forced_moves_do_not_end_a_tilt():
+    # Seen in a real run: a forced move logs no tilt value in the middle of a 5-move tilt.
+    ms = [move("blunder"), move(tilt=1.0), move(tilt=0.8), move("only"), move(tilt=0.4), move(tilt=0.2), move()]
+    assert metrics.tilt_lengths(ms) == [(5, False)]
+    unknown = [move("blunder"), move(tilt=1.0), move("only"), move("only"), move()]
+    assert metrics.tilt_lengths(unknown) == [(1, True)]      # could have been 3: not judged
+    long_enough = [move("blunder"), move(tilt=1.0), move(tilt=0.67), move(tilt=0.33), move("only"), move()]
+    assert metrics.tilt_lengths(long_enough) == [(3, False)]
+
+
 def test_one_sided_results_do_not_pass_the_strength_check():
     g = [game(i, [move()] * 4, "win", opp=1600) for i in range(1, 4)]
     c = by_id(metrics.analyse(g, CFG, dict(META, games=3)))["strength"]
