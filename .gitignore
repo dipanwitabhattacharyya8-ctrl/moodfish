@@ -12,9 +12,14 @@ dist/
 reports/runs/
 
 # Engines, models and large data: download locally, never commit
+.venv-maia/
 engines/
 models/
-data/raw/
+# Addendum G (public repo): downloaded games and anything built from them (blended book, style
+# files, corpus reports) stay out. Only the hand-written sample book is committed from data/.
+data/*
+!data/sample_book.json
+reports/corpus*
 *.pgn.zst
 *.zip
 *.7z

@@ -18,10 +18,21 @@ DEFAULTS: dict[str, Any] = {
         "move_overhead_ms": 50,
     },
     "maia": {
-        # Only base_elo is used in milestone 1; python, model, device and
-        # opponent_elo arrive with the Maia sidecar (milestone 2).
+        "enabled": True,                 # off = the milestone 1 stand-in prior (see [prior])
+        "python": ".venv-maia/Scripts/python.exe",
+        "model": "maia3-5m",             # which built-in architecture the checkpoint is
+        "checkpoint": "",                # empty = models/<model>.pt
+        "device": "cpu",                 # the GPU is not used for play (E2)
+        "threads": 1,                    # 1 keeps seeded games reproducible
         "base_elo": 1600,
+        "opponent_elo": 0,               # 0 = the same as base_elo
+        "startup_timeout_s": 60,
+        "move_timeout_s": 10,
     },
+    # A5/F1: how many moves a human "considers"; used by the deliberate mate miss.
+    "selection": {"candidate_set_size": 3},
+    # F1: the chance of playing a forced mate that is on the board.
+    "mate": {"find_mate_probability": 0.85},
     "book": {
         "enabled": True,
         "path": "data/sample_book.json",
@@ -55,8 +66,8 @@ DEFAULTS: dict[str, Any] = {
     },
     # D5: stand-in for M6's random policy. 1.0 = always check the engine (the old behaviour).
     "consult": {"consult_rate": 1.0},
-    # Milestone 1 stand-in for Maia: a softmax over Stockfish's candidates,
-    # with a temperature (in centipawns) that falls as the Elo rises.
+    # Stand-in used only when Maia is off or unavailable: a softmax over Stockfish's
+    # candidates, with a temperature (in centipawns) that falls as the Elo rises.
     "prior": {
         "temperature_at_600": 200.0,
         "temperature_at_2600": 25.0,
@@ -158,11 +169,17 @@ def load_config(path: Path | str | None = None, required: bool = False) -> dict:
 
 
 def resolve_path(cfg: dict, value: str | None) -> Path | None:
-    """Relative paths in the config are relative to the config file's folder."""
+    """Relative paths in the config are relative to the config file's folder; if nothing is
+    there (a preset kept elsewhere that extends config.toml), the program's folder is tried."""
     if not value:
         return None
     p = Path(value)
-    return p if p.is_absolute() else Path(cfg["_base_dir"]) / p
+    if p.is_absolute():
+        return p
+    here = Path(cfg["_base_dir"]) / p
+    if not here.exists() and (app_dir() / p).exists():
+        return app_dir() / p
+    return here
 
 
 def validate(cfg: dict) -> None:
@@ -177,6 +194,12 @@ def validate(cfg: dict) -> None:
         problems.append("blunders.min_loss_cp must be <= blunders.max_loss_cp")
     if not 0 < t["min_moves"] <= t["max_moves"]:
         problems.append("tilt.min_moves must be between 1 and tilt.max_moves")
+    if not 0.0 <= cfg["mate"]["find_mate_probability"] <= 1.0:
+        problems.append("mate.find_mate_probability must be between 0 and 1")
+    if cfg["selection"]["candidate_set_size"] < 1:
+        problems.append("selection.candidate_set_size must be at least 1")
+    if cfg["maia"]["threads"] < 1:
+        problems.append("maia.threads must be at least 1")
     if cfg["veto"]["candidates"] < 1:
         problems.append("veto.candidates must be at least 1")
     s = cfg["session"]

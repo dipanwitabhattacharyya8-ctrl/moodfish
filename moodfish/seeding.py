@@ -14,8 +14,9 @@ import hmac
 import random
 import secrets
 
-# The game streams from A15. `maia` and `timing` are reserved for milestones 2 and 3.5.
-STREAMS = ("form", "blunder", "tilt", "book", "maia", "rejection", "timing", "consult")
+# The game streams from A15, plus `mate` for F1's find roll and deliberate miss.
+# `timing` is reserved for milestone 3.5.
+STREAMS = ("form", "blunder", "tilt", "book", "maia", "rejection", "timing", "consult", "mate")
 
 
 def master_seed(option_value: int) -> tuple[bytes, str]:
