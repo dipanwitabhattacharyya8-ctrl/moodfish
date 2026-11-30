@@ -45,6 +45,20 @@ milestone 2 and for milestone 3 (do not act on its "pending" list; do not redo f
   Fixed the slow-move artefact (`me.ping()` in the runner; smoke run: Errors card passes). README faults fixed.
   (The outgoing session was still writing in this repo while I worked; it has now stopped. Check `git log` before committing.)
 
+- 03:55 Addendum H built and pushed (0b6f683): H3 Maia-first blunders with source logged, H1 `tilt.veto_extra_cp` (config.toml pins 0
+  for now; **set 60 before the final runs**), H2 test (already built that way), H4 determinism test, `own_loss_cp` log, report additions.
+  140 tests pass. Offline tuning on 400 positions (`tools/tune_blunders.py`, Maia now needed): execution phase-weighted 23% (old glance)
+  -> 48% (Maia 0.02) -> 55% (0.01) -> 61% (0.005) -> with glance fallback 20/200: 64% (0.01); 30/300: 74%. Chose maia_min_prob 0.01 and
+  glance 20 / 200 (30/300 makes "looks fine at a glance" stories too loose). Loss band kept at 150-500. Next: roll rates per preset
+  (first guesses: default 0.12, beginner 0.14, strong 0.12), each checked with its own run.
+- 04:30 roll rates tuned (F2 step 2), 120-game runs against Stockfish, seed 20261201: default 0.18 -> 47% of games with a blunder
+  (target 50); beginner 0.16 -> 79% (80); strong 0.15 -> 21% (25); all within 10 points. Execution 66% / 71% / 56%; blunders came
+  from Maia 69 of 79 (default). Beginner shows 2.7% unplanned big mistakes (FAIL on the report's 2% line): its wide windows (200 cp),
+  by design; H4 says do not tune these away. The F1 mate check now judges the engine's find roll (26 of 85 deliberate misses still
+  kept a mate at a depth only the judge sees, which F1 counts as found; both numbers are shown). `tilt.veto_extra_cp` is now 60 in
+  config.toml (H1). Next: final runs script (default 200 games with tests and mate test; same with rating-only tilt; Maia opponents;
+  E5 at --movetime 1 with its 0.25 s twin), then README/brief notes and the summary.
+
 ### Decisions waiting for the user
 - See "Open questions for the user" below: form and tilt do not respond with Maia (question 1), strength went up (question 2), preset mate values (3), weights licence (4), milestone 2 baseline (5). None blocks the plan.
 

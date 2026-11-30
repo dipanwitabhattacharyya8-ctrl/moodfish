@@ -94,7 +94,7 @@ endgame = 40
 clean_game_chance = 0.5
 min = 1
 max = 2
-chance_per_move = 0.12    # tuned in milestone 2 (F2 step 2); was 0.05
+chance_per_move = 0.18    # tuned in milestone 2 (F2 step 2); was 0.05
 first_move = 8
 min_loss_cp = 150
 max_loss_cp = 500
@@ -114,7 +114,7 @@ endgame = 0.05
 min_moves = 3
 max_moves = 6
 elo_penalty = 250         # tilt lowers the effective rating...
-veto_extra_cp = 0         # ...and (H1) widens the veto window by up to this much, fading out. 0 = rating only (the m2 baseline); 60 from the final runs
+veto_extra_cp = 60        # ...and (H1) widens the veto window by up to this much, fading out. 0 = rating only (the pre-tuning m2 baseline)
 on_eval_drop = false      # also tilt when the opponent's move drops our eval by eval_drop_cp
 eval_drop_cp = 200
 

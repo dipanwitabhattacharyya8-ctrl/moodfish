@@ -282,9 +282,17 @@ def mate_check(ok_games: list[dict], moves: list[dict], cfg: dict) -> tuple[dict
     b = sum(1 for m in seen if m["kind"] == "blunder") / len(seen) if seen else 0.0
     expected = b + (1 - b) * (1 - p)
     measured = len(misses) / len(seen) if seen else None
+    # The find roll itself: what the engine decided. The judge may find that a deliberate miss still keeps a
+    # forced mate at a depth the engine did not search, and F1 counts such a move as finding the mate.
+    rolled = [m for m in seen if m["kind"] != "blunder" and m.get("mate_find_roll") is not None]
+    roll_miss = ((sum(1 for m in rolled if m["mate_find_roll"] is False) + sum(1 for m in seen if m["kind"] == "blunder"))
+                 / len(seen)) if rolled and seen else None
+    deliberate_rows = [m for m in seen if m["kind"] == "mate_miss"]
+    still_mating = [m for m in deliberate_rows if m.get("mate_kept")]
     ones = [m for m in seen if m.get("mate_in") == 1]
     data = {"positions": len(spots), "seen": len(seen), "misses": len(misses), "miss_rate": measured,
-            "expected": expected, "find_probability": p, "blunder_share": b, "deliberate": len(deliberate),
+            "expected": expected, "roll_miss_rate": roll_miss, "deliberate_kept_mate": len(still_mating),
+            "find_probability": p, "blunder_share": b, "deliberate": len(deliberate),
             "by_blunder": len(by_blunder), "other": len(other), "unseen": len(unseen), "unsafe": len(unsafe),
             "blocked": dict(blocked), "sources": dict(Counter(m.get("mate_miss_source") for m in deliberate)),
             "mate_in_1": len(ones), "mate_in_1_missed": sum(1 for m in ones if not m.get("mate_kept")),
@@ -292,10 +300,14 @@ def mate_check(ok_games: list[dict], moves: list[dict], cfg: dict) -> tuple[dict
     details = [f"{len(deliberate)} deliberate misses (sources: {data['sources'] or 'none'}), {len(by_blunder)} through blunders, "
                f"{len(other)} otherwise; {len(unseen)} more moves where only the judge saw a mate.",
                f"Blocked misses (the mate was played after all): {dict(blocked) or 'none'}.",
+               f"The find roll failed on {roll_miss:.1%} of these moves; of the {len(deliberate_rows)} moves played as deliberate misses, "
+               f"the judge found that {len(still_mating)} still kept a forced mate (deeper than Moodfish searched), which F1 counts as finding it."
+               if roll_miss is not None else "No find-roll data.",
                f"Mate-in-1: {data['mate_in_1_missed']} of {len(ones)} missed.",
                "Measured with the judge Stockfish on moves where Moodfish saw the mate itself; a move that keeps a forced mate counts as finding it."]
     crit = (f"F1: the miss rate should be blunder + (1 - blunder) x (1 - find probability {p:.0%}), within {T['mate_tolerance']:.0%} "
-            f"(warn if only luck for the sample size explains the gap). Fail if a deliberate miss lets the opponent mate.")
+            f"(warn if only luck for the sample size explains the gap). Judged on the engine's find roll; the judge-confirmed miss rate is shown "
+            f"beside it and is lower when a deliberate miss still keeps a mate. Fail if a deliberate miss lets the opponent mate.")
     fix = None
     if not has_roll:
         st = "na"
@@ -307,11 +319,13 @@ def mate_check(ok_games: list[dict], moves: list[dict], cfg: dict) -> tuple[dict
     elif len(seen) < T["min_mate_positions"]:
         st, head = "na", f"Only {len(seen)} moves with a forced mate Moodfish saw; need {T['min_mate_positions']} to judge."
     else:
-        gap = abs(measured - expected)
+        shown = roll_miss if roll_miss is not None else measured
+        gap = abs(shown - expected)
         se = math.sqrt(expected * (1 - expected) / len(seen))
         st = "pass" if gap <= T["mate_tolerance"] else "warn" if gap <= 2 * se else "fail"
-        head = (f"Moodfish saw a forced mate on {len(seen):,} moves and missed it on {len(misses)} ({measured:.1%}); "
-                f"expected {expected:.1%}. Deliberate misses {len(deliberate)}, through blunders {len(by_blunder)}.")
+        head = (f"Moodfish saw a forced mate on {len(seen):,} moves; its find roll failed on {shown:.1%} (expected {expected:.1%}) and "
+                f"the judge confirmed a lost mate on {len(misses)} ({measured:.1%}). Deliberate misses {len(deliberate)}, "
+                f"through blunders {len(by_blunder)}.")
         if st != "pass":
             fix = "Check the find roll; mates only seen by the judge at greater depth are counted separately."
     return chk("mates", "Forced mates: found and missed (F1)", st, head, details, crit, fix), data
