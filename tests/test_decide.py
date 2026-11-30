@@ -6,6 +6,7 @@ import collections
 
 import chess
 import chess.engine
+import pytest
 from chess.engine import Cp, Mate
 
 from conftest import FakeGrader, make_game
@@ -203,3 +204,139 @@ def test_selection_fallback_is_stockfish_best_and_logged(cfg):
     d = decide(MID.copy(), make_game(c), c, FakeGrader(only_special))
     assert d.kind == "fallback" and d.move.uci() == "e1g1"
     assert d.details["selection_fallback"] == "stockfish_best"
+
+
+# ----- Maia (milestone 2), F1 mate find roll, F2 blunder logging -------------
+
+def fake_maia(table, rest=0.001, calls=None):
+    """Probabilities from `table` (UCI -> p); every other legal move gets `rest`."""
+    def ask(board, self_elo, oppo_elo):
+        if calls is not None:
+            calls.append((self_elo, oppo_elo))
+        return {m: table.get(m.uci(), rest) for m in board.legal_moves}
+    return ask
+
+
+def test_maia_weights_normal_moves_but_never_beats_the_veto(cfg):
+    maia = fake_maia({"a2a3": 0.9, "f3e5": 5.0})   # f3e5 is 160 cp worse: outside the window
+    played = collections.Counter(decide(MID.copy(), make_game(cfg, s), cfg, FakeGrader(DEEP), maia=maia).move.uci()
+                                 for s in range(200))
+    assert played["a2a3"] > 190 and "f3e5" not in played
+    d = decide(MID.copy(), make_game(cfg), cfg, FakeGrader(DEEP), maia=maia)
+    assert d.details["prior"] == "maia" and d.details["maia_top"] == ["f3e5", 5.0]
+    assert 0 < d.details["maia_covered"] and "temperature" not in d.details
+
+
+def test_without_maia_the_stand_in_is_used_and_logged(cfg):
+    d = decide(MID.copy(), make_game(cfg), cfg, FakeGrader(DEEP), maia=lambda *a: None)
+    assert d.details["prior"] == "stand_in" and "temperature" in d.details
+
+
+def test_maia_is_asked_at_the_current_elo(cfg):
+    calls = []
+    game = make_game(cfg, form=40.0)
+    decide(MID.copy(), game, cfg, FakeGrader(DEEP), base_elo=1500, maia=fake_maia({}, calls=calls))
+    assert calls == [(1500 + 100 + 40, 1500)]      # ramp + form for itself; opponent = base
+    c = dict(cfg, maia=dict(cfg["maia"], opponent_elo=2000))
+    calls.clear()
+    tilted = make_game(c)
+    tilted.mood.tilt_length = tilted.mood.tilt_left = 3
+    decide(MID.copy(), tilted, c, FakeGrader(DEEP), base_elo=1500, maia=fake_maia({}, calls=calls))
+    assert calls == [(1600 - 250, 2000)]           # tilt lowers the rating Maia plays at
+
+
+def blunder_cfg(cfg):
+    return dict(cfg, blunders=dict(cfg["blunders"], chance_per_move=1.0))
+
+
+@pytest.mark.parametrize("favourite", ["d3h7", "c3d5"])
+def test_blunder_is_the_in_range_move_maia_rates_most_likely(cfg, favourite):
+    deep = dict(DEEP, c3d5=Cp(-400))               # both d3h7 and c3d5 are in the blunder range
+    d = decide(MID.copy(), make_game(cfg, blunders=1), blunder_cfg(cfg), FakeGrader(deep, GLANCE),
+               maia=fake_maia({favourite: 0.5}))
+    assert d.kind == "blunder" and d.move.uci() == favourite
+    assert d.details["blunder_fired"] and d.details["blunder_reason"] is None
+
+
+def test_every_blunder_roll_is_logged_with_a_reason(cfg):
+    c = blunder_cfg(cfg)
+    none_fits = dict(DEEP, d3h7=Cp(-900), c3d5=Cp(-1500))
+    d = decide(MID.copy(), make_game(c, blunders=1), c, FakeGrader(none_fits, GLANCE))
+    assert (d.details["blunder_roll"], d.details["blunder_fired"], d.details["blunder_reason"]) == (True, True, "no_move_in_range")
+    # Every in-range candidate lets the opponent mate: nothing is played.
+    base = {m: Cp(-700) for m in ("e1g1", "a2a3", "h2h3", "d1e2")}
+    mates_us = dict(base, c3d5=Mate(-2), d3h7=Mate(-4))
+    d = decide(MID.copy(), make_game(c, blunders=1), c, FakeGrader(mates_us, {"d3h7": 50, "c3d5": 40}))
+    assert d.kind != "blunder" and d.details["blunder_reason"] == "allows_mate"
+    d = decide(MID.copy(), make_game(c, blunders=1), c, FakeGrader(DEEP, {}))
+    assert d.details["blunder_reason"] == "other" and d.details["blunder_note"]
+    never = dict(c, blunders=dict(c["blunders"], chance_per_move=0.0))
+    d = decide(MID.copy(), make_game(never, blunders=1), never, FakeGrader(DEEP, GLANCE))
+    assert (d.details["blunder_roll"], d.details["blunder_fired"]) == (True, False)
+    d = decide(MID.copy(), make_game(c, blunders=0), c, FakeGrader(DEEP, GLANCE))
+    assert (d.details["blunder_roll"], d.details["blunder_fired"]) == (False, False)
+
+
+# A position where e1g1 and a2a3 force mate; c3d5 and f3e5 would let the opponent mate.
+MATING = {"e1g1": Mate(2), "a2a3": Mate(3), "h2h3": Cp(300), "d1e2": Cp(-250), "c3b5": Cp(100),
+          "d3h7": Cp(-600), "f3e5": Mate(-1), "c3d5": Mate(-3)}
+
+
+def mate_cfg(cfg, p, k=3):
+    return dict(cfg, mate={"find_mate_probability": p}, selection={"candidate_set_size": k})
+
+
+def test_a_found_mate_is_the_fastest_one(cfg):
+    c = mate_cfg(cfg, 1.0)
+    d = decide(MID.copy(), make_game(c), c, FakeGrader(MATING), maia=fake_maia({"d1e2": 0.9}))
+    assert d.kind == "mate" and d.move.uci() == "e1g1"
+    assert d.details["mate_find_roll"] is True and d.details["mate_in"] == 2
+
+
+def test_find_roll_follows_the_configured_probability(cfg):
+    c = mate_cfg(cfg, 0.7)
+    kinds = collections.Counter(decide(MID.copy(), make_game(c, s), c, FakeGrader(MATING), maia=fake_maia({"h2h3": 0.5})).kind
+                                for s in range(2000))
+    assert abs(kinds["mate"] / 2000 - 0.7) < 0.04 and kinds["mate_miss"] + kinds["mate"] == 2000
+
+
+def test_a_miss_comes_from_maias_top_non_mating_moves_and_is_safe(cfg):
+    c = mate_cfg(cfg, 0.0, k=3)
+    # Maia's order: mating e1g1, then d1e2 (-250), f3e5 (lets them mate), d3h7 (-600), h2h3, ...
+    maia = fake_maia({"e1g1": 0.5, "d1e2": 0.2, "f3e5": 0.15, "d3h7": 0.1, "h2h3": 0.01})
+    moves = collections.Counter()
+    for s in range(300):
+        d = decide(MID.copy(), make_game(c, s), c, FakeGrader(MATING), maia=maia)
+        assert d.kind == "mate_miss" and d.details["mate_miss_override"] is True
+        assert d.details["mate_miss_source"] == "maia_top"
+        moves[d.move.uci()] += 1
+    # Top 3 non-mating = d1e2, f3e5, d3h7; f3e5 is unsafe. The cp window is bypassed (losses far beyond it).
+    assert set(moves) == {"d1e2", "d3h7"} and moves["d1e2"] > moves["d3h7"]
+
+
+def test_a_blocked_miss_plays_the_mate(cfg):
+    c = mate_cfg(cfg, 0.0, k=2)
+    maia = fake_maia({"f3e5": 0.5, "c3d5": 0.4})   # both non-mating candidates let the opponent mate
+    d = decide(MID.copy(), make_game(c), c, FakeGrader(MATING), maia=maia)
+    assert d.kind == "mate" and d.move.uci() == "e1g1" and d.details["mate_miss_blocked"] == "all_unsafe"
+    only_mates = {m.uci(): Mate(2) for m in MID.legal_moves}
+    d = decide(MID.copy(), make_game(c), c, FakeGrader(only_mates), maia=maia)
+    assert d.kind == "mate" and d.details["mate_miss_blocked"] == "candidate_set_exhausted"
+
+
+def test_without_maia_a_miss_comes_from_glance_candidates(cfg):
+    c = mate_cfg(cfg, 0.0)
+    glance = {"e1g1": 900, "h2h3": 250, "c3b5": 200, "d1e2": -300, "f3e5": 190}
+    seen = set()
+    for s in range(200):
+        d = decide(MID.copy(), make_game(c, s), c, FakeGrader(MATING, glance))
+        assert d.kind == "mate_miss" and d.details["mate_miss_source"] == "glance"
+        seen.add(d.move.uci())
+    assert seen == {"h2h3", "c3b5"}                # looks fine at a glance, no mate either way
+
+
+def test_a_blunder_comes_before_the_mate_roll(cfg):
+    c = dict(mate_cfg(cfg, 1.0), blunders=dict(cfg["blunders"], chance_per_move=1.0))
+    deep = dict(MATING, d3h7=Cp(700))              # missing the mate for +7: a 300 cp "blunder"
+    d = decide(MID.copy(), make_game(c, blunders=1), c, FakeGrader(deep, {"d3h7": 100}))
+    assert d.kind == "blunder" and d.move.uci() == "d3h7" and "mate_find_roll" not in d.details

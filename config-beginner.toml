@@ -3,6 +3,9 @@ extends = 'config.toml'
 [maia]
 base_elo = 1000
 
+[mate]
+find_mate_probability = 0.70
+
 [veto.max_loss_cp]
 opening = 150
 middlegame = 200

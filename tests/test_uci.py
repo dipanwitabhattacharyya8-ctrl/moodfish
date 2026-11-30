@@ -51,7 +51,7 @@ class Output(io.StringIO):
 def engine(grader=None, **opts):
     out = Output()
     g = grader or FakeGrader({})
-    e = UciEngine(out, grader_factory=lambda cfg: g)
+    e = UciEngine(out, grader_factory=lambda cfg: g, maia_factory=lambda cfg: None)
     for k, v in opts.items():
         e.handle(f"setoption name {k} value {v}")
     return e, out, g

@@ -10,10 +10,27 @@ threads = 1
 hash_mb = 64
 move_overhead_ms = 50
 
+# Maia-3 says how likely a human at the current rating is to play each move (milestone 2).
+# Set it up once with: python tools\setup_maia.py
 [maia]
-# The UCI option BaseElo overrides this. python, model, device and
-# opponent_elo arrive with the Maia sidecar (milestone 2).
-base_elo = 1600
+enabled = true            # false = the milestone 1 stand-in (see [prior])
+python = '.venv-maia/Scripts/python.exe'
+model = 'maia3-23m'       # or 'maia3-5m'; 23M answers in about 25 ms on one CPU core (E2)
+checkpoint = ''           # empty = models/<model>.pt
+device = 'cpu'            # the GPU is not used for play (E2)
+threads = 1               # 1 keeps seeded games reproducible
+base_elo = 1600           # the UCI option BaseElo overrides this
+opponent_elo = 0          # 0 = the same as base_elo
+startup_timeout_s = 60
+move_timeout_s = 10
+
+# F1: the chance of playing a forced mate that is on the board. A missed one is picked from the
+# moves a human would consider, and never one that lets the opponent mate.
+[mate]
+find_mate_probability = 0.85
+
+[selection]
+candidate_set_size = 3    # how many non-mating moves a human considers when missing a mate
 
 [book]
 enabled = true
@@ -59,7 +76,7 @@ learning_cp_per_session = 0        # 0 = nothing carries over between sessions
 consult_rate = 1.0
 
 [prior]
-# Milestone 1 stand-in for Maia: softmax over Stockfish's candidates.
+# Stand-in used only when Maia is off or missing: softmax over Stockfish's candidates.
 # Higher temperature (cp) = more willing to play second-best moves.
 temperature_at_600 = 200.0
 temperature_at_2600 = 25.0

@@ -20,7 +20,7 @@ DEFAULTS: dict[str, Any] = {
     "maia": {
         "enabled": True,                 # off = the milestone 1 stand-in prior (see [prior])
         "python": ".venv-maia/Scripts/python.exe",
-        "model": "maia3-5m",             # which built-in architecture the checkpoint is
+        "model": "maia3-23m",            # E2: 23M answers in ~25 ms on one CPU core, far under 0.5 s
         "checkpoint": "",                # empty = models/<model>.pt
         "device": "cpu",                 # the GPU is not used for play (E2)
         "threads": 1,                    # 1 keeps seeded games reproducible

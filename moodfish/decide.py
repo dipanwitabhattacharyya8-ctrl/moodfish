@@ -1,8 +1,13 @@
-"""Choosing the move to play (BUILD_BRIEF section 3, "Move decision, every move").
+"""Choosing the move to play (BUILD_BRIEF section 3, with Addenda D, E and F).
 
-Milestone 1 has no Maia. A stand-in "prior" takes its place: a softmax over
-Stockfish's candidates whose temperature depends on the current Elo. Blunders
-are "glance" blunders: a move a depth 1-2 search likes but the full search refutes.
+Stockfish judges moves; Maia says how likely a human at the current level is to play
+each one. Until milestone 3.5 (D4), normal moves come from Stockfish's candidates inside
+the veto window, weighted by Maia, and blunders come from "glance" candidates (moves a
+depth 1-2 search likes but the full search refutes), taking the one Maia rates most
+likely. A forced mate is found with `mate.find_mate_probability` (F1).
+
+Without Maia, a stand-in prior is used: a softmax over Stockfish's candidates whose
+temperature depends on the current Elo.
 """
 
 from __future__ import annotations
@@ -10,7 +15,7 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Callable, Protocol
 
 import chess
 import chess.engine
@@ -22,6 +27,9 @@ from moodfish.phase import detect_phase
 MATE_SCORE = 100_000
 BLUNDER_CAP = 1000
 ELO_MIN, ELO_MAX = 600, 2600
+
+# (board, self_elo, opponent_elo) -> probability of every legal move, or None if unavailable
+HumanModel = Callable[[chess.Board, int, int], "dict[chess.Move, float] | None"]
 
 
 class GraderLike(Protocol):
@@ -51,9 +59,14 @@ class Candidate:
         return max(-BLUNDER_CAP, min(BLUNDER_CAP, self.cp))
 
     @property
+    def keeps_mate(self) -> bool:
+        """The mover still forces mate after this move (or has just given it)."""
+        return self.score.is_mate() and self.cp > 0
+
+    @property
     def allows_mate(self) -> bool:
-        m = self.score.mate()
-        return m is not None and m < 0
+        """The opponent can force mate after this move."""
+        return self.score.is_mate() and self.cp < 0
 
 
 @dataclass
@@ -68,7 +81,7 @@ class Game:
 @dataclass
 class Decision:
     move: chess.Move
-    kind: str  # only | book | mate | blunder | normal | fallback
+    kind: str  # only | book | mate | mate_miss | blunder | normal | fallback
     phase: str
     elo: float | None = None
     window: float | None = None
@@ -131,6 +144,7 @@ def decide(
     think_time: float | None = None,
     go_depth: int | None = None,
     go_nodes: int | None = None,
+    maia: HumanModel | None = None,
 ) -> Decision:
     legal = list(board.legal_moves)
     if not legal:
@@ -189,37 +203,68 @@ def decide(
                "blunders_left": mood.blunders_left, "consult": consult, "consult_reason": reason,
                "candidates": [(c.move.uci(), c.cp) for c in cands]}
 
+    # How a human at this level would choose.
+    probs = None
+    if maia is not None:
+        opponent = cfg["maia"]["opponent_elo"] or base_elo
+        probs = maia(board, round(elo), round(min(ELO_MAX, max(ELO_MIN, opponent))))
+    details["prior"] = "maia" if probs else "stand_in"
+    if probs:
+        top = max(probs, key=probs.get)
+        details["maia_top"] = [top.uci(), round(probs[top], 4)]
+    temp = temperature(cfg, elo)
+
     # 5. Blunder roll (D4: before the mate probe). If the roll fires and no move fits, there is
     # no blunder this move: the game's count is not used up and nothing is made up later.
+    # F2: every roll is logged, and why a fired roll produced nothing.
     b = cfg["blunders"]
-    if (mood.blunders_left > 0 and board.fullmove_number >= b["first_move"]
-            and streams["blunder"].random() < b["chance_per_move"] * b["phase_weight"][phase]):
-        found = find_glance_blunder(board, cands, cfg, grader, think_time, depth)
+    eligible = mood.blunders_left > 0 and board.fullmove_number >= b["first_move"]
+    fired = eligible and streams["blunder"].random() < b["chance_per_move"] * b["phase_weight"][phase]
+    details.update(blunder_roll=eligible, blunder_fired=fired, blunder_reason=None)
+    if fired:
+        search = find_glance_blunder(board, cands, cfg, grader, think_time, depth, probs)
+        found = search.found
         if found is not None:
-            found, glance_cp, glance_best_cp = found
             mood.blunders_left -= 1
             mood.start_tilt(cfg, streams["tilt"])
             game.last_expected = found.capped
             details["loss_cp"] = best.capped - found.capped
             # What the report needs to say why it looked fine: the shallow scores vs the deep ones.
             details.update(best_cp=best.capped, played_cp=found.capped,
-                           glance_cp=glance_cp, glance_best_cp=glance_best_cp)
+                           glance_cp=search.glance_cp, glance_best_cp=search.glance_best_cp)
+            if probs:
+                details["maia_p"] = round(probs.get(found.move, 0.0), 4)
             return Decision(found.move, "blunder", phase, elo, window, found, details)
-        details["blunder_deferred"] = True
+        details.update(blunder_reason=search.reason, blunder_deferred=True)
+        if search.note:
+            details["blunder_note"] = search.note
 
-    # 7. Forced mate: play the fastest one.
-    if best.score.mate() is not None and best.score.mate() > 0:
+    # 7. Forced mate (F1): usually play the fastest one, sometimes miss it like a human.
+    if best.keeps_mate:
+        found_it = streams["mate"].random() < cfg["mate"]["find_mate_probability"]
+        details.update(mate_in=best.score.mate(), mate_find_roll=found_it)
+        if not found_it:
+            miss, source, blocked = deliberate_miss(board, cands, cfg, grader, probs, think_time, depth,
+                                                    streams["mate"], temp)
+            if miss is not None:
+                mood.advance_tilt()
+                game.last_expected = miss.capped
+                details.update(mate_miss_override=True, mate_miss_source=source,
+                               loss_cp=best.capped - miss.capped)
+                if probs:
+                    details["maia_p"] = round(probs.get(miss.move, 0.0), 4)
+                return Decision(miss.move, "mate_miss", phase, elo, window, miss, details)
+            details.update(mate_miss_blocked=blocked, mate_miss_source=source)
         mood.advance_tilt()
         game.last_expected = best.capped
         return Decision(best.move, "mate", phase, elo, window, best, details)
 
-    # 8. Normal move: prior x veto x style x best-move damping, then sample.
-    temp = temperature(cfg, elo)
+    # 8. Normal move: human likelihood x veto x style x best-move damping, then sample.
     pool, weights = [], []
     for i, c in enumerate(cands):
         if consult and best.cp - c.cp > window:  # not consulting = not checking the engine's verdict
             continue
-        w = math.exp(-(best.capped - c.capped) / temp)
+        w = probs.get(c.move, 0.0) + 1e-6 if probs else math.exp(-(best.capped - c.capped) / temp)
         w *= style_weight(cfg, board, c.move, phase)
         if i == 0:
             w *= cfg["veto"]["best_move_weight"]
@@ -233,8 +278,32 @@ def decide(
         details["selection_fallback"] = "stockfish_best"  # D5: until A5 candidate sets exist (3.5)
     mood.advance_tilt()
     game.last_expected = chosen.capped
-    details["temperature"] = round(temp, 1)
+    if probs:
+        details.update(maia_p=round(probs.get(chosen.move, 0.0), 4),
+                       maia_covered=round(sum(probs.get(c.move, 0.0) for c in pool), 4))
+    else:
+        details["temperature"] = round(temp, 1)
     return Decision(chosen.move, kind, phase, elo, window, chosen, details)
+
+
+@dataclass
+class BlunderSearch:
+    found: Candidate | None = None
+    reason: str | None = None  # F2: no_move_in_range | allows_mate | other
+    note: str | None = None
+    glance_cp: int | None = None
+    glance_best_cp: int | None = None
+
+
+def score_moves(board: chess.Board, moves: list[chess.Move], grader: GraderLike, depth: int,
+                time_limit: float | None) -> dict[chess.Move, Candidate]:
+    """Full-depth scores for specific moves."""
+    if not moves:
+        return {}
+    scored = candidates_from(
+        grader.analyse(board, chess.engine.Limit(depth=depth, time=time_limit),
+                       multipv=len(moves), root_moves=moves), board.turn)
+    return {c.move: c for c in scored}
 
 
 def find_glance_blunder(
@@ -244,34 +313,89 @@ def find_glance_blunder(
     grader: GraderLike,
     think_time: float | None,
     depth: int,
-) -> tuple[Candidate, int, int] | None:
-    """A move a shallow search rates highly but the full search refutes, losing
-    between min_loss_cp and max_loss_cp, and never one that allows a forced mate.
-
-    Returns (deep-scored move, its shallow score, the best shallow score)."""
+    probs: dict | None = None,
+) -> BlunderSearch:
+    """A move a shallow search rates highly but the full search refutes, losing between
+    min_loss_cp and max_loss_cp, and never one that allows a forced mate. Among those, the
+    one a human is most likely to play (without Maia: the best-looking one)."""
     b = cfg["blunders"]
     legal_count = board.legal_moves.count()
     glance = candidates_from(
         grader.glance(board, b["glance_depth"], min(b["glance_candidates"], legal_count)), board.turn)
     if not glance:
-        return None
+        return BlunderSearch(reason="other", note="the glance search returned nothing")
     glance_best = glance[0].capped
     looks_fine = [g for g in glance if glance_best - g.capped <= b["glance_max_loss_cp"]]
 
     deep = {c.move: c for c in cands}
-    need = [g.move for g in looks_fine if g.move not in deep]
-    if need:
-        score_time = 0.2 * think_time if think_time else None
-        scored = candidates_from(
-            grader.analyse(board, chess.engine.Limit(depth=depth, time=score_time),
-                           multipv=len(need), root_moves=need), board.turn)
-        deep.update({c.move: c for c in scored})
+    score_time = 0.2 * think_time if think_time else None
+    deep.update(score_moves(board, [g.move for g in looks_fine if g.move not in deep], grader, depth, score_time))
 
     best_capped = max(c.capped for c in deep.values())
-    for g in looks_fine:  # best-looking first
-        d = deep.get(g.move)
-        if d is None or d.allows_mate:
-            continue
-        if b["min_loss_cp"] <= best_capped - d.capped <= b["max_loss_cp"]:
-            return d, g.capped, glance_best
-    return None
+    in_range = [(g, deep[g.move]) for g in looks_fine
+                if g.move in deep and b["min_loss_cp"] <= best_capped - deep[g.move].capped <= b["max_loss_cp"]]
+    if not in_range:
+        return BlunderSearch(reason="no_move_in_range")
+    safe = [(g, d) for g, d in in_range if not d.allows_mate]
+    if not safe:
+        return BlunderSearch(reason="allows_mate")
+    # safe[] is ordered best-looking first; max() keeps that order for ties.
+    g, d = max(safe, key=lambda pair: probs.get(pair[0].move, 0.0)) if probs else safe[0]
+    return BlunderSearch(found=d, glance_cp=g.capped, glance_best_cp=glance_best)
+
+
+def deliberate_miss(
+    board: chess.Board,
+    cands: list[Candidate],
+    cfg: dict,
+    grader: GraderLike,
+    probs: dict | None,
+    think_time: float | None,
+    depth: int,
+    rng: random.Random,
+    temp: float,
+) -> tuple[Candidate | None, str, str | None]:
+    """F1: miss a forced mate the way a human would. Returns (move, source, blocked reason).
+
+    The move comes from moves a human would consider (Maia's top K non-mating moves, or the
+    glance candidates without Maia). The loss window is bypassed for this move only, but a move
+    that lets the opponent mate is never chosen: a miss must not become a blunder into mate.
+    """
+    score_time = 0.5 * think_time if think_time else None
+    scored = {c.move: c for c in cands}
+    considered: list[tuple[Candidate, float]] = []
+    if probs:
+        source = "maia_top"
+        wanted = cfg["selection"]["candidate_set_size"]
+        order = sorted(board.legal_moves, key=lambda m: (-probs.get(m, 0.0), m.uci()))
+        step = wanted + 2
+        for i in range(0, len(order), step):
+            batch = order[i:i + step]
+            scored.update(score_moves(board, [m for m in batch if m not in scored], grader, depth, score_time))
+            for m in batch:
+                c = scored.get(m)
+                if c is not None and not c.keeps_mate and len(considered) < wanted:
+                    considered.append((c, probs.get(m, 0.0) + 1e-9))
+            if len(considered) >= wanted:
+                break
+    else:
+        source = "glance"
+        b = cfg["blunders"]
+        glance = candidates_from(
+            grader.glance(board, b["glance_depth"], min(b["glance_candidates"], board.legal_moves.count())), board.turn)
+        # Drop moves that force mate (known only at full depth), then keep those that look fine
+        # at a glance next to the best of the rest: a mate would dwarf all others.
+        moves = [g.move for g in glance]
+        scored.update(score_moves(board, [m for m in moves if m not in scored], grader, depth, score_time))
+        quiet = [g for g in glance if g.move in scored and not scored[g.move].keeps_mate]
+        others = [scored[g.move] for g in quiet if quiet[0].capped - g.capped <= b["glance_max_loss_cp"]]
+        if others:
+            top = max(c.capped for c in others)
+            considered = [(c, math.exp(-(top - c.capped) / temp) + 1e-9) for c in others]
+    if not considered:
+        return None, source, "candidate_set_exhausted"
+    safe = [(c, w) for c, w in considered if not c.allows_mate]
+    if not safe:
+        return None, source, "all_unsafe"
+    chosen = rng.choices([c for c, _ in safe], weights=[w for _, w in safe])[0]
+    return chosen, source, None

@@ -13,16 +13,17 @@ the blunder re-tune (F2-F3), run the report, compare it with the milestone 1.5 r
 2. Downloads verified (02:25 IST): all 170 files + Lumbra's, 5.23 GB in `X:\moodfish-downloads`, 0 problems, both
    package sets complete.
 
+3. Maia set up (`tools/setup_maia.py`, 58 s). Sidecar's top move = maia3-uci's in 40/40 positions. One CPU core:
+   5M 10 ms, 23M 25 ms a position (4 threads: 6 / 12 ms), start 1.4 s. **Default is 23M** (E2).
+4. Engine uses Maia (D4 reading below); F2 logging; F1 find roll and deliberate miss (code in `decide.py`, unit
+   tests added). Smoke game: no errors, Maia's top move is among Stockfish's candidates 82% of the time, allowed
+   moves cover 67% of Maia's probability; 5 blunder rolls fired, 1 played.
+
 ## In progress
-3. Maia install and timing. Next command: `.venv\Scripts\python.exe tools\setup_maia.py` (offline install into
-   `.venv-maia`, copies 5M/23M to `models/`); then time 5M and 23M on CPU (E2: use 23M if under about 0.5 s a position).
-- Written but **not wired in yet**: `moodfish/maia_sidecar.py`, `moodfish/maia.py`, `tools/setup_maia.py`,
-  config keys `[maia]`, `[selection]`, `[mate]`, seeding stream `mate`. None of it has run.
+5. F1 mate test: need mate-in-2/3 positions (script `find_mates.py` in the scratchpad was running), then
+   `moodfish/report/matetest.py` + a test with 200+ trials each, blunders off.
 
 ## Next
-4. Engine: Maia weights over Stockfish's candidates inside the veto window (D4); blunders from glance candidates,
-   choosing Maia's most likely one; F2 logging of every roll with reason codes.
-5. F1 mate find roll and deliberate miss; F1 test (200+ trials, mate in 2 and 3, blunders off).
 6. E4 unit test and report change (95% interval); report: F1/F2/F3 checks, Maia-in-use check, Maia opponents.
 7. Report run (before tuning). 8. Re-tune per preset (execution first, then `chance_per_move`). 9. Final runs,
    E5 depth check (`--movetime 1.0`). 10. Plain-English comparison, then stop.

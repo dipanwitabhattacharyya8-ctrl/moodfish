@@ -18,6 +18,7 @@ from moodfish.book import Book
 from moodfish.config import ConfigError, default_config_path, load_config, resolve_path
 from moodfish.decide import ELO_MAX, ELO_MIN, Decision, Game, decide
 from moodfish.grader import Grader, find_stockfish
+from moodfish.maia import MaiaError, start_maia
 from moodfish.mood import Mood
 from moodfish.session import SessionInfo, SessionManager, default_state_path
 from moodfish.timeman import GoParams, parse_go, think_time
@@ -33,6 +34,11 @@ PENDING_LABELS = ("in_repertoire", "repertoire_system", "book_exit_reason", "nov
                   "zeitnot_active", "long_think_fired")
 
 
+def default_maia_factory(cfg: dict):
+    """The Maia sidecar, or None when it is switched off. Raises MaiaError if it cannot start."""
+    return start_maia(cfg) if cfg["maia"]["enabled"] else None
+
+
 def default_grader_factory(cfg: dict) -> Grader:
     e = cfg["engine"]
     path = find_stockfish(resolve_path(cfg, e["stockfish_path"]))
@@ -43,10 +49,14 @@ def default_grader_factory(cfg: dict) -> Grader:
 
 
 class UciEngine:
-    def __init__(self, out: TextIO | None = None, grader_factory: GraderFactory = default_grader_factory):
+    def __init__(self, out: TextIO | None = None, grader_factory: GraderFactory = default_grader_factory,
+                 maia_factory=default_maia_factory):
         self.out = out or sys.stdout
         self._out_lock = threading.Lock()
         self.grader_factory = grader_factory
+        self.maia_factory = maia_factory
+        self.maia = None
+        self._maia_key: tuple | None = None
         self.options = {"ConfigFile": "", "BaseElo": None, "Seed": 0, "Debug": False, "LogFile": "",
                         "SessionFile": ""}
         self._master: bytes | None = None           # A15: 32 bytes, fixed per process and Seed value
@@ -118,6 +128,15 @@ class UciEngine:
                 getattr(self.grader, "threads", None), getattr(self.grader, "hash_mb", None)) != (
                 e["threads"], e["hash_mb"]):
             self.grader.configure(e["threads"], e["hash_mb"])
+        m = cfg["maia"]
+        mkey = (m["enabled"], m["python"], m["model"], m["checkpoint"], m["device"], m["threads"], cfg["_base_dir"])
+        if mkey != self._maia_key:  # a failed start is not retried until the settings change
+            self._close_maia()
+            self._maia_key = mkey
+            try:
+                self.maia = self.maia_factory(cfg)
+            except MaiaError as exc:
+                self.error(f"Maia: {exc} (playing with the stand-in instead)")
         b = cfg["book"]
         bpath = resolve_path(cfg, b["path"]) if b["enabled"] else None
         bkey = (str(bpath), b["max_ply"], b["min_games"])
@@ -163,6 +182,7 @@ class UciEngine:
             "engine": ENGINE_NAME, "seed_mode": self._seed_mode, "seed_option": int(self.options["Seed"]),
             "master_seed": master.hex(), "game_seed": seeding.game_seed(master, self.game_index).hex(),
             "config": str(self._cfg_key[0]) if self._cfg_key else None,
+            "maia": self.cfg["maia"]["model"] if self.maia is not None else None,
             "budget": mood.blunders_total, "form_elo": round(mood.form_elo, 1),
             **info.labels(),
         }
@@ -178,6 +198,28 @@ class UciEngine:
         self.ensure_ready()  # picks up config edits
         self.game = None
         self._pos_key = None
+
+    def _close_maia(self) -> None:
+        if self.maia is not None and hasattr(self.maia, "close"):
+            self.maia.close()
+        self.maia = None
+
+    def _human_model(self, stop: threading.Event):
+        """What decide() calls for Maia's probabilities; None when there is no Maia."""
+        if self.maia is None:
+            return None
+
+        def ask(board, self_elo, oppo_elo):
+            if self.maia is None:
+                return None
+            try:
+                return self.maia.probabilities(board, self_elo, oppo_elo, abort=stop)
+            except MaiaError as exc:
+                self.error(f"Maia stopped working: {exc} (playing with the stand-in instead)")
+                self._close_maia()
+                return None
+
+        return ask
 
     def _close_grader(self) -> None:
         if self.grader is not None and hasattr(self.grader, "close"):
@@ -227,6 +269,7 @@ class UciEngine:
     def shutdown(self) -> None:
         self.stop_search()
         self._close_grader()
+        self._close_maia()
 
     def cmd_uci(self) -> None:
         self.send(f"id name {ENGINE_NAME}")
@@ -352,7 +395,7 @@ class UciEngine:
                 started = time.perf_counter()
                 d = decide(board, self.game, cfg, self.grader, self.book,
                            base_elo=self.options["BaseElo"], think_time=tt,
-                           go_depth=params.depth, go_nodes=params.nodes)
+                           go_depth=params.depth, go_nodes=params.nodes, maia=self._human_model(stop))
                 move = d.move
                 self._report(board, d, time.perf_counter() - started)
         except Exception as e:  # never leave the GUI without a bestmove
