@@ -135,12 +135,26 @@ Starting values, to be tuned with the simulator (milestone 5):
    - UCI loop: `uci`, `isready`, `setoption`, `ucinewgame`, `position`, `go`, `stop`, `quit`. `go infinite` waits for `stop`.
    - Phases, veto plus weighted choice, per-game dice with "glance" blunders, tilt, a sample book, config, log.
    - Unit tests, plus tests that drive the engine through python-chess as a real UCI engine.
+1.5. **Automated test report.** This is the simulator from milestone 5, built early: the user isn't a chess player and can't judge the engine's play by hand.
+   - Plays batches of games (default 40, several in parallel) against Stockfish at a few `UCI_Elo` levels. Once Maia is installed (milestone 2), it also plays Maia at fixed ratings, which gives a more human scale.
+   - Writes a one-page HTML report and a short plain-English summary, with a pass / warn / fail mark for each check:
+     - an estimated strength, with a range;
+     - the share of blunder-free games and the blunders per game, compared with the config;
+     - which phase the blunders happen in;
+     - accuracy by phase (the endgame should be best);
+     - the tilt effect;
+     - book use;
+     - variety between games;
+     - errors, crashes and timeouts.
+   - Lists each blunder in plain words: the move, what it lost, and why it looked fine at a glance.
+   - Saves every run, so results before and after a change can be compared.
+   - Re-run it after every milestone. Milestone 5 tunes against it, and the residual report (Addendum A) extends it.
 2. **Maia sidecar.**
    - Get Maia-3 move probabilities through its Python package. If the package doesn't expose probabilities, check Maia-2's Python inference API.
    - Dynamic Elo, tempting-mistake blunders, GPU support.
 3. **Data pipeline** (section 5): player lists → corpus → blended book, style weights and report.
 4. **Windows packaging.** A PyInstaller one-file .exe, tested in a GUI: En Croissant, Lucas Chess or Arena.
-5. **Simulator and tuning.** Play N games against Stockfish at several `UCI_Elo` levels. Report results, blunders per game, average loss per phase, book usage and tilt effects.
+5. **Tuning.** Use the test report from milestone 1.5 to tune strength, blunder rates and tilt to the targets in section 4.
 6. **Retrain Maia on the blend** (planned; section 5.4).
 
 ## 8. Acceptance checks
