@@ -21,13 +21,14 @@ suggests human-like moves. Our code decides which move is actually played.
 
 | Topic | Decision |
 |---|---|
+| Use | Offline only: generates labelled games for building and testing a cheat detector (MOODFISH-RT, Addendum A) and can be played locally in a chess app. Never used in online games against people |
 | Foundation | Wrapper engine: our program speaks UCI to the chess GUI and decides moves; Stockfish and Maia are tools it calls |
 | Language | Python 3.11+ with `python-chess` |
 | Human-like moves | Maia-3 proposes; Stockfish vetoes moves too far below the best one |
 | Strength | Dynamic: a per-game "form" roll, plus a ramp through the game; endgame is the strongest phase |
 | Blunder timing | Per-game dice: some games are clean, others get 1–N blunders |
 | Blunder kind | The losing move a human at the current level is most likely to play (from Maia's probabilities); fallback: a move that "looks fine at a glance" |
-| Extras | Tilt after a blunder (no artificial think time, no other extras for now) |
+| Extras | Tilt after a blunder; a simulated clock and think-time model were added later (Addendum A3–A4) |
 | Style source | One blended style from the 7 regions, each region weighted equally |
 | Bengal | West Bengal (India) + Bangladesh |
 | Era | All of history |
@@ -183,3 +184,198 @@ Starting values, to be tuned with the simulator (milestone 5):
 - FIDE player lists: https://ratings.fide.com/download_lists.phtml
 - Lichess broadcast PGN export: `GET https://lichess.org/api/broadcast/{broadcastId}.pgn`
 - python-chess documentation: https://python-chess.readthedocs.io
+
+---
+
+## Addendum A: MOODFISH-RT — repertoire, clock and human thinking patterns
+
+> Appended on 30 Nov 2026 at the user's request ("delta-only, append to the spec"). A1–A15 are the user's text, with light formatting only. Where this addendum conflicts with sections 1–10, the addendum wins.
+
+### A0. Use (user decision)
+
+MOODFISH-RT runs offline only. It generates simulated, labelled games for building and testing a cheat detector, and the engine can still be played locally in a chess app on the user's PC. It is never used in online games against people.
+
+### How this addendum's references map onto this brief
+
+| Addendum says | In this brief |
+|---|---|
+| MOODFISH-RT | This project, run offline by a `moodfish-rt` CLI that generates labelled games (A15) |
+| `book.py` | The book step in §3 and the blended book from §5.3 |
+| M5 (selection) | §3 step 8 (normal move) |
+| M6 (`consult`) | Not defined in this brief yet: decides on each move whether the simulated player checks the engine, and why |
+| M7 (blunders) | §3 step 6 and the blunder dice in §4 |
+| M9 (mate probe) | §3 step 7 |
+| M10 (timing) | The new `timing.py` (A4) |
+| §6 pipeline | §3 "Move decision, every move", replaced by A10 |
+| §8 labels | Fields in the per-move JSONL log (A9 lists the new ones) |
+| §9 config | §6 Configuration. Keys are shown here in JSON; use the same names in `config.toml`: `timing_add` → `[timing]`, `selection_add` → `[selection]` (the brief's `[veto]`), `blunder_add` → `[blunders]` |
+| §15 acceptance tests | §8 Acceptance checks |
+| `target` rating, `phase_boost` | `base_elo` and the phase ramp (§4) |
+| `cp_loss_max_by_bin` | The veto window `max_loss_cp`, keyed by complexity bin as well as phase |
+| Build-order step 3.5 | New milestone 3.5, after the data pipeline (3) and before packaging (4) and tuning (5) |
+
+This brief doesn't yet define these terms used below: `consult` (M6), `complexity_bin`, `in_distribution`, the human profile corpus, the residual report and archetypes. Agree definitions with the user before milestone 3.5. Working assumptions are in "Implementation notes and open points" at the end.
+
+### Overview
+
+This turns MOODFISH-RT from "Maia plus filters" into a player with a *repertoire*, a *clock*, and *human thinking patterns*. Three architectural changes: opening play and non-opening play become separate regimes; selection samples from a **candidate set** not the full Maia policy; timing becomes **clock management**, not a flat function of complexity.
+
+### A1. Purpose amendment
+
+Add to §1: MOODFISH-RT must model a **human player with a narrow repertoire** (1–3 White systems, 1–2 Black defenses, consistently played), not a master book. In-book play is fast, accurate, memorized. Out-of-book play is slow, variable, less accurate. The in-book → out-of-book transition is a regime change in both quality and timing, and must be modeled explicitly.
+
+### A2. New module: `repertoire.py` (replaces `book.py`)
+
+- Per-player repertoire: `{white: [system...], black: [defense...]}`, 1–3 / 1–2, seed-selected per player (same across games).
+- Each system: line tree, per-line depth, in-book error rate.
+- In-book play: play book move w.p. `1 − in_book_error_rate`; else play a Maia-sampled move at `effective_rating` (imperfect memory), still logged as `in_repertoire: true` if ply ≤ line depth.
+- Book exit triggers: opponent deviation (`book_exit_reason: "deviation"`) or line depth exhausted (`"memory_end"`). Log `book_exit_ply`, `book_exit_reason`.
+- Default depth 6–15 plies per line; configurable.
+- Config: `repertoire:{white_systems, black_defenses, in_book_error_rate, depth_range}`.
+- Consistent vs varied repertoire is an archetype toggle (for testing detector's repertoire-correlation signal).
+
+### A3. New module: `clock.py`
+
+Simulated clock, not simulated "think time."
+
+- Config: `clock:{initial_ms, increment_ms, zeitnot_threshold_ms, zeitnot_quality_penalty_cp}`.
+- Per move: allocate `think_ms` from a policy (A4). Deduct from clock, add increment.
+- When `clock_remaining < zeitnot_threshold_ms`, set `zeitnot_active: true` and widen M5 acceptance window by `zeitnot_quality_penalty_cp`; raise blunder rate by `zeitnot_blunder_multiplier`.
+- Log per move: `clock_remaining_ms`, `think_ms`, `zeitnot_active`.
+
+### A4. Expanded `timing.py` — think-time allocation
+
+`think_ms = f(phase, in_book, complexity, eval_swing, clock_remaining, novelty)`, then jittered.
+
+- **In-book:** fast (`base_ms * 0.3`), low variance.
+- **Out-of-book transition (first 3 plies after exit):** slow (`base_ms * 2.0`), high variance — the human is now thinking.
+- **Middlegame:** slow in high complexity and high eval-swing; fast in quiet.
+- **Endgame:** fast in known patterns (tablebase-adjacent if `in_distribution` and low complexity); slow in complex endgames.
+- **Zeitnot:** `think_ms = min(think_ms, clock_remaining * 0.15)`; jitter collapses.
+- **Long-think-then-blunder** (new): w.p. `long_think_probability`, draw `think_ms` from the top decile of the distribution and *then* play a move from the bottom quartile of Maia (not a forced blunder — just a mediocre move). This is the human "I thought for 8 minutes and played badly" tell; it creates a *negative* time–quality correlation in a small subset. Log `long_think_fired: true`.
+- Config: `timing:{base_ms, per_complexity_ms, in_book_multiplier, exit_multiplier, jitter_ms, long_think_probability, long_think_threshold_ms}`.
+
+### A5. Modified M5 — candidate-set selection
+
+Replace "sample from Maia policy" with "sample from a small candidate set," because humans consider 2–4 moves, not the full policy.
+
+1. Sample `K = candidate_set_size` (config, 2–4) distinct moves from Maia at `effective_rating`, temperature-scaled.
+2. This is the human's *considered set* — no move outside it is ever played, even if in-distribution. This prevents MOODFISH from playing a statistically-plausible move no human would actually consider.
+3. Weight candidates by Maia prob; if candidate == SF top-1, weight *= `engine_top1_penalty`.
+4. If consult: eval candidates, reject any with `cp_loss > window(bin, zeitnot)`, resample within candidate set.
+5. If no consult: reject if `!in_distribution`, resample within candidate set.
+6. If candidate set exhausted, fall back to highest-prob in-dist candidate; log `selection_fallback`.
+
+- Novelty modifier: when `novelty_score > threshold` (out-of-book, no pattern match), widen window by `novelty_penalty_cp` — humans play worse in unfamiliar positions.
+- Config additions: `selection.candidate_set_size`, `selection.novelty_penalty_cp`, `selection.novelty_threshold`.
+
+### A6. New module: `novelty.py`
+
+Cheap proxy for "has this human seen this kind of position": distance from repertoire lines + distance from any position in the human profile corpus. Output `novelty_score ∈ [0,1]`. Used by M5 (window widening) and M10 (think-time). Log per move.
+
+### A7. Modified M7 — blunder additions
+
+- Zeitnot: multiply `rate_by_phase` by `zeitnot_blunder_multiplier` when `zeitnot_active`.
+- Post-exit spike: for 3 plies after `book_exit_reason == "deviation"`, multiply by `exit_blunder_multiplier` (humans blunder more right after being surprised out of book).
+- Long-think-then-blunder handled in M10, not here.
+
+### A8. New config keys (append to §9)
+
+```json
+{
+  "repertoire": {"white_systems": [...], "black_defenses": [...],
+    "in_book_error_rate": 0.05, "depth_range": [6, 15], "consistent": true},
+  "clock": {"initial_ms": 300000, "increment_ms": 3000,
+    "zeitnot_threshold_ms": 60000, "zeitnot_quality_penalty_cp": 60,
+    "zeitnot_blunder_multiplier": 1.8},
+  "timing_add": {"in_book_multiplier": 0.3, "exit_multiplier": 2.0,
+    "long_think_probability": 0.04, "long_think_threshold_ms": 45000},
+  "selection_add": {"candidate_set_size": 3, "novelty_penalty_cp": 40,
+    "novelty_threshold": 0.6},
+  "blunder_add": {"exit_blunder_multiplier": 1.6}
+}
+```
+
+### A9. New labels (append to §8)
+
+Per move, add: `in_repertoire`, `repertoire_system`, `book_exit_reason`, `novelty_score`, `candidate_set_size`, `candidate_set` (array), `think_ms`, `clock_remaining_ms`, `zeitnot_active`, `long_think_fired`.
+
+### A10. Modified pipeline (replaces §6)
+
+1. Repertoire lookup: if in-repertoire and ply ≤ depth → play book move w.p. `1 − in_book_error_rate`; log; return. Else continue.
+2. Phase, complexity_bin, novelty_score.
+3. `effective_rating = target + phase_boost + form − tilt` (fatigue folded into form drift).
+4. `consult, reason = M6`.
+5. Mate probe (M9).
+6. Candidate set (K), M5 selection with window = `cp_loss_max_by_bin[bin] + novelty_penalty(if novel) + zeitnot_penalty(if zeitnot)`.
+7. Compute `think_ms` (M10). If `long_think_fired`, draw `think_ms` from top decile and downgrade selection to bottom quartile of Maia within candidate set.
+8. Clock tick. Update `zeitnot_active`.
+9. Log all fields; emit `bestmove`.
+
+### A11. New acceptance tests (append to §15)
+
+- **Repertoire consistency:** across 100 games, White opening move at ply 1 is identical (config `consistent: true`); same for ply 2–6 within `depth_range`.
+- **Regime change:** in-book accuracy (cp-loss mean) < out-of-book accuracy; in-book think_ms < out-of-book think_ms; both differences statistically significant (p<0.01).
+- **Clock conservation:** mean `clock_remaining_ms` at game end within 10% of `initial_ms * expected_remaining_fraction` for the time control.
+- **Zeitnot effect:** blunder rate when `zeitnot_active` > 1.5× baseline blunder rate.
+- **Long-think-then-blunder:** mean cp-loss on `long_think_fired` moves > mean cp-loss on non-long-think moves (the negative time-quality correlation is present).
+- **Candidate set:** `chosen_move ∈ candidate_set` for every ply, and `candidate_set` size ≤ `candidate_set_size`.
+- **Novelty:** out-of-book `novelty_score` > in-book `novelty_score` on average; window widening correlates with novelty.
+
+### A12. New archetypes
+
+Add: `repertoire_narrow` (consistent, 1 system per color, deep) · `repertoire_varied` (varied, 3 systems, shallow — tests detector's repertoire-correlation signal) · `slow_thinker` (high `base_ms`, long thinks, high quality) · `fast_blitzer` (low `base_ms`, high blunder rate, high `zeitnot_blunder_multiplier`).
+
+### A13. Build-order insert
+
+Insert as step **3.5** (between current 3 and 4): `repertoire.py` + `clock.py` + expanded `timing.py` + `novelty.py` + candidate-set in M5. These must land before residual report tuning, because they change the acceptance-window math.
+
+### A14. Deep rationale (why this matters for the residual report)
+
+The residual report now exposes two new discrimination axes for the detector builder:
+
+1. **Regime-change signature:** the shape of the accuracy-vs-ply and time-vs-ply curves around the book-exit ply. A real human has a smooth-ish decline; a naive cheater has a cliff or no change at all. MOODFISH-RT's job is to make this decline *look like a human's*, and the residual report flags any remaining cliff.
+2. **Time–quality correlation:** real humans have mostly positive (longer think → better move) with a small negative tail (long-think-then-blunder). Engine users have flat or pure-positive. The residual report's `autocorr(think_ms, cp_loss)` metric is the detector target.
+
+### A15. Seeding, replay and cross-game independence
+
+- When seed is unspecified, draw 32 bytes from OS entropy (`secrets.token_bytes(32)`).
+- Per-game seed = `sha256(master_seed ‖ game_index)` truncated to 128 bits.
+- Per-stream seed = `HMAC-SHA256(game_seed, stream_name)` for `{form, blunder, tilt, book, maia, rejection, timing, consult}` — no stream shares entropy with another.
+- Residual report gains a cross-game autocorrelation check: lag-1/lag-2 r on blunder timing, opening choice, think-time mean, accuracy. Flag if |r| > 0.1.
+
+Config change:
+
+```json
+"seed": {"mode": "fixed", "value": 12345}
+// or
+"seed": {"mode": "entropy"}
+```
+
+`entropy` draws 32 bytes from OS and logs hex to manifest. Both modes use the same SHA-256/HMAC derivation — the derivation is what separates games, not the seed value.
+
+CLI:
+
+```text
+moodfish-rt generate --config ... --seed entropy   # fresh corpus, seed logged
+moodfish-rt generate --config ... --seed 12345    # reproducible
+moodfish-rt replay   --game-id ... --run-dir ...  # uses logged seed
+```
+
+### Implementation notes and open points (added when appending)
+
+1. **Repertoires need a per-player seed.** A2 picks the repertoire once per player and keeps it across games, but A15 only derives per-game and per-stream seeds. Derive a separate per-player seed for choosing systems, for example `sha256(master_seed ‖ "player" ‖ player_id)`. The per-game `book` stream then only picks lines inside those systems.
+2. **Pin the seed encodings so replays match.**
+   - Encode `game_index` as 8 bytes, big-endian.
+   - In fixed mode, set `master_seed = sha256(decimal string of value)`, so both modes feed 32 bytes into the same derivation.
+   - Encode stream names as UTF-8.
+   - Seed each PRNG (for example NumPy `PCG64`) from the first 16 bytes of its HMAC output.
+3. **Sample Maia in our own code.** Get probabilities from the sidecar and sample with the `maia` stream. Maia-3's own `Temperature`/`TopP` sampling would bypass the seeds.
+4. **Opening-choice autocorrelation can be undefined.** With `consistent: true` and one system per colour, the opening series is constant, so lag-1/lag-2 r is undefined. Report it as N/A rather than flagging it. Opening choice is categorical, so encode it first (for example, "same system as the previous game") before computing r.
+5. **Long-think downgrade:** assumed to stay inside the candidate set and the acceptance window, so it produces a mediocre move rather than a blunder (A4 says it is "not a forced blunder").
+6. **A10 step 1, when the `in_book_error_rate` roll fails:** assumed to continue through steps 2–9 with `in_repertoire: true`, as A2 describes.
+7. **A11:**
+   - Read "in-book accuracy (cp-loss mean) < out-of-book" as "mean cp-loss in book < mean cp-loss out of book".
+   - Use a non-parametric test (for example Mann–Whitney U) for the p < 0.01 checks.
+   - Measure `expected_remaining_fraction` per time control from the human corpus.
+8. **The UCI `Seed` option (§6):** 0 maps to `{"mode": "entropy"}`; any other value N maps to `{"mode": "fixed", "value": N}`.
