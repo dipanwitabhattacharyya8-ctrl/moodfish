@@ -4,6 +4,27 @@
 half-finished. Rule from the user: after each step, commit on `milestone-1-core-engine`, **push**, and update this
 file, before starting anything long. (Nothing else is authorised for pushing; no PR was asked for.)
 
+## Tonight's plan (overnight session, 1-2 Dec 2026; the user is asleep and said not to wait)
+Taken over by a new session on another account. Checked first: no python or Stockfish process left running; 133 tests
+passed; branch in sync with origin.
+1. Finish milestone 2 from step 7 below through step 10 (report runs, re-tune, E5 depth check, README and brief notes).
+   Blunder reading agreed by the user: until milestone 3.5, blunders come from the glance candidates and Maia picks
+   the most likely one among them (this settles the "Tell the user" item below).
+2. No stop for feedback after milestone 2: write its plain-English comparison to `reports/milestone-2-summary.md`,
+   commit and push.
+3. Do milestone 3 (section 5 and Addendum G). Web lookups (player names) are fine; no large downloads; small
+   downloads the brief allows (the Bannerjee and Ghatak games) are fine.
+4. Stop when milestone 3 is done and make its plain-English summary the last message. **Do not start milestone 3.5.**
+5. Any step that needs a decision from the user: note it under "Decisions waiting for the user" below, skip to the next
+   step that does not depend on it, carry on.
+6. After every step: commit, push, update this file; keep the tests passing.
+
+### Progress log (newest last)
+- (start) plan written.
+
+### Decisions waiting for the user
+- (none yet)
+
 ## The task
 Follow Addendum F's order (F5): milestone 2 with E2 + F1 + F2, E4's unit test, the blunder re-tune (F2-F3), run the
 report, compare it with the milestone 1.5 report in plain English (F4: keep "verified" apart from "expected at this
