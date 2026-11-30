@@ -85,6 +85,35 @@ with a plain-English summary:
 .\.venv\Scripts\python.exe tools\tune_blunders.py reports\runs\<run> --positions 400 --variant glance_depth=2 --variant glance_depth=3,glance_candidates=14
 ```
 
+## Data pipeline (milestone 3)
+
+Builds the blended style from the games of players in France, Bengal (West Bengal and Bangladesh), Singapore,
+Malaysia, China, South Korea and Japan. Needs the downloads (see above) and `py7zr` and `zstandard` (installed
+from the download folder's `wheels\py313`). Everything it writes goes to `data\` and is **git-ignored**: the repository
+is public and the games are licensed for non-commercial use only.
+
+```powershell
+.\.venv\Scripts\python.exe tools\build_corpus.py unpack     # one time: Lumbra's 7z -> a 12.3 GB PGN beside it
+.\.venv\Scripts\python.exe tools\build_corpus.py all        # extract, book, style, report
+```
+
+- `data\region_games.jsonl`: the checked, de-duplicated games of region players. `data\baseline_games.jsonl`: about 1 in 100
+  master games (both players 2300+) as the style baseline.
+- `data\blend_book.json`: opening book keyed by EPD, region players' moves only, up to ply 30, at least 3 games per position, every
+  region with equal total weight and small samples smoothed. Per-region move counts are kept for milestone 3.5.
+- `data\style.toml`: per-phase weights for captures, checks, castling and pawn moves; `data\style.habits.json`: the habit metrics.
+- `data\corpus_report.md`: games and players per region and era, top openings, each region's share of the book, what was dropped.
+- Hand-made lists, committed: `data\players_west_bengal.csv`, `players_historical.csv` and `players_exceptions.csv` (players who
+  changed federation). Extra PGN files in `data\hand_games\` are read too.
+- To play with the results, use the preset `config-blended.toml` (book and style weights from `data\`).
+
+## Credits and licences
+
+- Maia-3 by CSSLab, University of Toronto (code AGPL-3.0). Stockfish by the Stockfish developers (GPL).
+- Games: **Lumbra's Gigabase** (lumbrasgigabase.com, CC BY-NC 4.0, credit required), The Week in Chess (personal use only),
+  Lichess official broadcasts (CC BY-SA 4.0), PGN Mentor, and the FIDE player list (used to assign federations, not republished).
+- Everything built from these games is for **non-commercial use only** (Addendum G). If commercial use ever comes up, stop and ask first.
+
 ## Settings
 
 - `config.toml`: all settings, with comments. Edits apply from the next game.

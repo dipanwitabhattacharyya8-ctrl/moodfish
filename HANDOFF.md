@@ -65,9 +65,20 @@ milestone 2 and for milestone 3 (do not act on its "pending" list; do not redo f
   `tools/build_corpus.py`, `config-blended.toml`, `[style] file` support in config.py, hand-made lists in `data/players_*.csv`
   (now un-ignored: small, hand-curated, sourced), 13 tests in `tests/test_corpus.py`. Not yet run on the real data: unpack the 7z first
   (`python toolsuild_corpus.py unpack`, 12.3 GB), then `extract`, `book`, `style`, `report`.
+- Milestone 2 DONE (all final runs finished; summary in `reports/milestone-2-summary.md`; notes in BUILD_BRIEF). E5: no effect of depth (1.4% / 1.1% / 1.2%);
+  `tools/rejudge_mistakes.py` shows most "unplanned mistakes" are the depth-12 judge's noise (19-26% still 150+ cp at depth 20). 153 tests pass.
 
 ### Decisions waiting for the user
-- See "Open questions for the user" below: form and tilt do not respond with Maia (question 1), strength went up (question 2), preset mate values (3), weights licence (4), milestone 2 baseline (5). None blocks the plan.
+None blocks the plan. (Details in `reports/milestone-2-summary.md`.)
+1. Form and tilt barely show in play even with Maia (form vs loss r -0.02; tilt +6 to +8 cp). Likely the D4 design; levers listed in the summary. Not changed.
+2. Strength is about 2480 (Stockfish scale) / 2430 (Maia scale) against an aim of 1700. Milestone 5, unless the user wants it earlier.
+3. Preset `find_mate_probability` values (0.70 beginner, 0.95 strong) are guesses.
+4. Maia-3 weights have no stated licence (code AGPL-3.0). Everything is non-commercial (G).
+5. Commit a milestone 2 baseline under `reportsaseline-milestone-2`? Not done.
+6. Beginner and strong blunder rates were tuned and checked on 120 games each; a 200-game confirmation would be better.
+7. I committed the three small hand-made lists `data/players_*.csv` (names, public FIDE IDs, sources; un-ignored in .gitignore). If the user prefers
+   them private, re-ignore them. Federation-change dates for Almira Skripchenko and Vladislav Tkachiev were not found (the current federation FRA is used for all their games).
+   Alekhine's French years (1927-1946) are from memory of Wikipedia: verify.
 
 ## State at handoff (written 1 Dec 2026, about 02:58 IST, by the outgoing session on the first account)
 - Branch `milestone-1-core-engine`. All my work is committed and pushed (my last commit is ff56a64; 1d8be8a is the

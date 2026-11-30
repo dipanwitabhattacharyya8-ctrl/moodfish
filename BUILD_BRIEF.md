@@ -234,6 +234,47 @@ Starting values, to be tuned with the simulator (milestone 5):
 - **Licences to respect:** Lumbra CC BY-NC 4.0 and TWIC "personal use only" (no commercial use); FIDE lists are not to be
   republished; Lichess broadcasts are CC BY-SA 4.0; Maia-3's code is AGPL-3.0.
 
+**Milestone 2: done** (1 Dec 2026, overnight session; Addenda E, F and H applied). Choices made while building it (not locked):
+
+- **Maia (E2):** the 23M model on one CPU core is the default: 25 ms a position, start-up 1.4 s (5M: 10 ms). The sidecar
+  (`moodfish/maia_sidecar.py`, JSON lines, run by `.venv-maia\Scripts\python.exe -I`) starts on the first `isready`; if it cannot
+  start or stops, the engine says so with an `info string` and plays with the milestone 1 stand-in (each move's log row says which).
+  Set up offline by `tools/setup_maia.py`. Maia-3 only: no Maia-2 fallback (H5).
+- **Normal moves (D4):** Stockfish's top 6 inside the veto window, weighted by Maia's probability at the current rating
+  (base + ramp + session form - tilt), damped on the engine's #1 move. Maia does not propose moves outside Stockfish's candidates until 3.5.
+- **Blunders (H3, replaces the glance-only rule until 3.5):** when the roll fires, play the move Maia rates most likely among the
+  moves that lose 150-500 cp and that Maia gives at least `blunders.maia_min_prob` (0.01); only if none qualifies, the "looks fine
+  at a glance" candidates (depth 2, 20 candidates, within 200 cp at glance depth), again taking Maia's favourite. Never a move that
+  allows a forced mate; a fired roll with nothing suitable is logged with a reason and not caught up (D4). Logged: `blunder_source`
+  (`maia` or `glance`), `blunder_maia_reason`. In the final default run 116 of 136 blunders came from Maia and 20 from the glance fallback.
+- **F1 mate finding:** `mate.find_mate_probability` (0.85 default, 0.70 beginner, 0.95 strong: the two presets are guesses). A miss is
+  drawn from Maia's top `selection.candidate_set_size` non-mating moves over **all legal moves** (H2), never from Stockfish's candidate
+  list and never one that allows mate; a blocked miss plays the mate (`mate_miss_blocked`). The F1 test (`python -m moodfish.report.matetest`)
+  finds 85.6% (mate in 2) and 84.9% (mate in 3) of 800 trials each, with no unsafe miss. In games the report judges the engine's find roll
+  (15.1% failures against 15.2% expected); the judge-confirmed miss rate is lower (about 11%) because a deliberate miss sometimes still
+  keeps a mate that only a deeper search sees, and F1 counts such a move as finding the mate.
+- **F2 logging:** every roll is logged (`blunder_roll`, `blunder_fired`, `blunder_reason`: `no_move_in_range`, `allows_mate`, `other`),
+  and `own_loss_cp` (the engine's own loss estimate, H4) on every move it searched.
+- **Re-tune (F2-F3), 1 Dec 2026:** on 400 saved positions the share of fired rolls that find a blunder (phase-weighted) was 23% with the old
+  glance settings, 48% with Maia first (0.02), 55% (0.01), 64% with the wider glance fallback. `tools/tune_blunders.py` repeats this. The loss
+  band stays 150-500. Roll rates (`chance_per_move`): default 0.18, beginner 0.16, strong 0.15. Games with a blunder, against 1 - `clean_game_chance`:
+  default 48% of 200 games (target 50%), beginner 79% (80%), strong 21% (25%); execution 73%, 71%, 56%. D4's no-catch-up is kept.
+- **Tilt widening (H1):** `tilt.veto_extra_cp` = 60 now widens the veto window while tilting, fading with the rating penalty. Tilt's extra
+  loss was +8 cp with it on and +6 cp rating-only (200 games each; the milestone 1.5 value was +7, before D4 removed the widening): no clear
+  difference. Tilted moves that lose 150+ cp are counted as tilt mistakes, apart from the unexplained ones.
+- **E5 and H4:** unplanned big mistakes were 1.4% of ordinary moves at 0.25 s, 1.1% at 1 s and 1.2% at 1 s with the depth caps raised to 16/18/22:
+  search depth does not explain them. About half of them are moves where the engine's own search also saw a loss below 75 cp. Re-judged at depth 20
+  (`tools/rejudge_mistakes.py`) only 19-26% of them are still 150+ cp: most were the depth-12 judge's noise, so the real rate is near 0.2-0.3%. Not tuned (H4).
+- **Report (milestone 2 additions):** `--maia-levels` (default 1100,1500,1900), F3 blunder checks, the F2 roll section with sources, the F1 mate
+  check and mate test, E4 intervals for across-session independence, the H4 within-session interval, time odds beside the strength estimate, and
+  own-loss beside the judge's loss for unplanned mistakes. The runner now pings the engine before the first timed move, so start-up no longer
+  shows up as a slow move. `tests/test_integration.py` has the H4 determinism test (same `Seed`, fresh session, one thread, fixed depth:
+  identical moves and decision logs).
+- **Not working as the brief hoped:** a game's form roll and tilt hardly show in play (form vs loss r -0.02, tilt +6 to +8 cp), and Moodfish plays far
+  above the 1700 the config aims for (about 2480 on Stockfish's scale, 2430 on Maia's, winning 98-99% against Maia 1100/1500/1900). Maia only re-weights
+  Stockfish's top 6 inside a quality window, so a lower rating barely changes the move. Levers for milestone 5 or earlier: let Maia propose beyond
+  Stockfish's candidates (A5, milestone 3.5), larger `tilt.elo_penalty` and `session_form_sd_elo`, lower `base_elo`, more `veto.candidates`.
+
 ## 8. Acceptance checks
 
 - Over 200 simulated games with default settings:
