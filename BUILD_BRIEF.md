@@ -21,17 +21,19 @@ suggests human-like moves. Our code decides which move is actually played.
 
 | Topic | Decision |
 |---|---|
+| Use | Offline only: generates labelled games for building and testing a cheat detector (MOODFISH-RT, Addendum A) and can be played locally in a chess app. Never used in online games against people |
 | Foundation | Wrapper engine: our program speaks UCI to the chess GUI and decides moves; Stockfish and Maia are tools it calls |
 | Language | Python 3.11+ with `python-chess` |
 | Human-like moves | Maia-3 proposes; Stockfish vetoes moves too far below the best one |
 | Strength | Dynamic: a per-game "form" roll, plus a ramp through the game; endgame is the strongest phase |
 | Blunder timing | Per-game dice: some games are clean, others get 1–N blunders |
 | Blunder kind | The losing move a human at the current level is most likely to play (from Maia's probabilities); fallback: a move that "looks fine at a glance" |
-| Extras | Tilt after a blunder (no artificial think time, no other extras for now) |
+| Extras | Tilt after a blunder; a simulated clock and think-time model were added later (Addendum A3–A4) |
 | Style source | One blended style from the 7 regions, each region weighted equally |
 | Bengal | West Bengal (India) + Bangladesh |
 | Era | All of history |
-| Machine | Windows 11 (Linux available for data work); Ryzen 9 9950X3D2 (16 cores), 32 GB RAM, strong GPU |
+| Retraining | Yes: retrain Maia on the blend (milestone 6), using the GPU |
+| Machine | Windows 11 (Linux also available); AMD Ryzen 9 9950X3D2 (16 cores), 32 GB RAM, AMD Radeon RX 9070 XT (no CUDA); internet about 30 Mbps, plus a one-hour 200–300 Mbps top-up for big downloads |
 
 ## 3. Architecture
 
@@ -47,7 +49,7 @@ Chess GUI <--UCI--> moodfish (Python; packaged as a .exe)
 
 **Why a Maia sidecar:** it keeps PyTorch/CUDA out of the PyInstaller .exe and lets Maia run in a normal
 Python environment that can use the GPU. The engine starts it using a configured `python.exe` path.
-If the GPU isn't NVIDIA (no CUDA), run Maia on the CPU; Maia-3's 5M model is the one meant for CPU use.
+The GPU is an AMD Radeon RX 9070 XT, so there is no CUDA. For play, run Maia on the CPU; Maia-3's 5M model is meant for CPU use, and the 16-core CPU is plenty. The GPU is for retraining (section 5.4).
 
 ### Move decision, every move
 
@@ -68,7 +70,7 @@ Starting values, to be tuned with the simulator (milestone 5):
 - `base_elo`: UCI option, default 1600.
 - Phase ramp: opening +0, middlegame +100, endgame +500.
 - Veto window (`max_loss_cp`): opening 80, middlegame 100, endgame 40. Stockfish depth: 12 / 14 / 18.
-- Form: each game rolls an Elo offset within ±150 and scales the veto window by ±20%.
+- Form: each game rolls an Elo offset within ±150 and scales the veto window by ±20%. *(Superseded by the session model in Addendum A16.)*
 - Blunder dice: `clean_game_chance` 0.5; otherwise 1–2 blunders; `chance_per_move` 0.05; none before move 8; loss range 150–500 cp.
 - Blunder phase weights: opening 0.3, middlegame 1.0, endgame 0.05.
 - Tilt: after a blunder, for 3–6 moves: −250 Elo and +60 cp veto window, recovering linearly. Optionally also trigger tilt when the opponent's move causes a sudden eval drop of 200 cp or more.
@@ -108,7 +110,7 @@ Starting values, to be tuned with the simulator (milestone 5):
   Turn the deviations into per-phase style weights that the engine applies to Maia's probabilities.
 - `data/corpus_report.md`: games and players per region and per era, the top openings per region, and how much each region actually contributes to the book. Show this report to the user. Expect thin data for Japan, South Korea and Malaysia.
 
-### 5.4 Later (optional, uses the GPU): make Maia itself play like the blend
+### 5.4 Retraining (planned, milestone 6, uses the GPU): make Maia itself play like the blend
 
 - Fine-tune a human-like model on the blended corpus, training only on the region players' moves. Options:
   - CSSLab's `maia-individual` code (personalised Maia; that research needed about 5,000 games per player to beat the base model);
@@ -117,6 +119,7 @@ Starting values, to be tuned with the simulator (milestone 5):
 
   The pooled corpus is far larger than any single player's, so the overall data requirement is met. Keep the region balancing.
 - Swap the fine-tuned model into the sidecar, then compare its move-matching accuracy against base Maia on held-out region games.
+- Hardware: train on the AMD Radeon RX 9070 XT. Use Linux with ROCm PyTorch (AMD lists the RX 9070 XT as supported), or AMD's PyTorch for Windows. Make sure PyTorch uses the RX 9070 XT and not the Ryzen's integrated graphics. Copy the finished model to Windows for play; CPU inference is fine there.
 
 ## 6. Configuration
 
@@ -138,7 +141,7 @@ Starting values, to be tuned with the simulator (milestone 5):
 3. **Data pipeline** (section 5): player lists → corpus → blended book, style weights and report.
 4. **Windows packaging.** A PyInstaller one-file .exe, tested in a GUI: En Croissant, Lucas Chess or Arena.
 5. **Simulator and tuning.** Play N games against Stockfish at several `UCI_Elo` levels. Report results, blunders per game, average loss per phase, book usage and tilt effects.
-6. **Optional:** the fine-tuned blend model (section 5.4).
+6. **Retrain Maia on the blend** (planned; section 5.4).
 
 ### Status and implementation notes
 
@@ -186,6 +189,10 @@ Starting values, to be tuned with the simulator (milestone 5):
 - **Maia-3 first run:** it downloads its weights the first time it runs. Download them ahead of time and give the sidecar a long startup timeout, because some GUIs time out.
 - **Stockfish 19 for Windows:** it ships as a universal binary that detects CPU features itself, so you don't need to pick an AVX-512 build.
 - **Stockfish's `UCI_Elo`:** the minimum is 1320, and it's calibrated against engines, not humans. It's fine as a test opponent, but not as a human-strength label.
+- **Downloads:** the normal connection is about 30 Mbps, and the user can buy a one-hour, 200–300 Mbps top-up.
+  - Before the first big download, write one list of every download the project needs (what, source, size) and one script that fetches it all into a local folder. That covers Python wheels (use `pip download` for later offline installs), Stockfish 19, PyTorch for CPU and for ROCm, Maia models, the FIDE player list and the game databases. The user can then run everything inside that hour.
+  - Don't download Lichess's monthly full-database dumps; they're huge and this project doesn't need them.
+- **AMD GPU:** the Ryzen has integrated graphics too, so check that PyTorch selects the RX 9070 XT before any training run.
 
 ## 10. References
 
@@ -197,3 +204,297 @@ Starting values, to be tuned with the simulator (milestone 5):
 - FIDE player lists: https://ratings.fide.com/download_lists.phtml
 - Lichess broadcast PGN export: `GET https://lichess.org/api/broadcast/{broadcastId}.pgn`
 - python-chess documentation: https://python-chess.readthedocs.io
+
+---
+
+## Addendum A: MOODFISH-RT — repertoire, clock and human thinking patterns
+
+> Appended on 30 Nov 2026 at the user's request ("delta-only, append to the spec"). A1–A15 are the user's text, with light formatting only. Where this addendum conflicts with sections 1–10, the addendum wins.
+
+### A0. Use (user decision)
+
+MOODFISH-RT runs offline only. It generates simulated, labelled games for building and testing a cheat detector, and the engine can still be played locally in a chess app on the user's PC. It is never used in online games against people.
+
+### How this addendum's references map onto this brief
+
+| Addendum says | In this brief |
+|---|---|
+| MOODFISH-RT | This project, run offline by a `moodfish-rt` CLI that generates labelled games (A15) |
+| `book.py` | The book step in §3 and the blended book from §5.3 |
+| M5 (selection) | §3 step 8 (normal move) |
+| M6 (`consult`) | Not defined in this brief yet: decides on each move whether the simulated player checks the engine, and why |
+| M7 (blunders) | §3 step 6 and the blunder dice in §4 |
+| M9 (mate probe) | §3 step 7 |
+| M10 (timing) | The new `timing.py` (A4) |
+| §6 pipeline | §3 "Move decision, every move", replaced by A10 |
+| §8 labels | Fields in the per-move JSONL log (A9 lists the new ones) |
+| §9 config | §6 Configuration. Keys are shown here in JSON; use the same names in `config.toml`: `timing_add` → `[timing]`, `selection_add` → `[selection]` (the brief's `[veto]`), `blunder_add` → `[blunders]` |
+| §15 acceptance tests | §8 Acceptance checks |
+| `target` rating, `phase_boost` | `base_elo` and the phase ramp (§4) |
+| `cp_loss_max_by_bin` | The veto window `max_loss_cp`, keyed by complexity bin as well as phase |
+| Build-order step 3.5 | New milestone 3.5, after the data pipeline (3) and before packaging (4) and tuning (5) |
+
+This brief doesn't yet define these terms used below: `consult` (M6), `complexity_bin`, `in_distribution`, the human profile corpus, the residual report and archetypes. Agree definitions with the user before milestone 3.5. Working assumptions are in "Implementation notes and open points" at the end.
+
+### Overview
+
+This turns MOODFISH-RT from "Maia plus filters" into a player with a *repertoire*, a *clock*, and *human thinking patterns*. Three architectural changes: opening play and non-opening play become separate regimes; selection samples from a **candidate set** not the full Maia policy; timing becomes **clock management**, not a flat function of complexity.
+
+### A1. Purpose amendment
+
+Add to §1: MOODFISH-RT must model a **human player with a narrow repertoire** (1–3 White systems, 1–2 Black defenses, consistently played), not a master book. In-book play is fast, accurate, memorized. Out-of-book play is slow, variable, less accurate. The in-book → out-of-book transition is a regime change in both quality and timing, and must be modeled explicitly.
+
+### A2. New module: `repertoire.py` (replaces `book.py`)
+
+- Per-player repertoire: `{white: [system...], black: [defense...]}`, 1–3 / 1–2, seed-selected per player (same across games).
+- Each system: line tree, per-line depth, in-book error rate.
+- In-book play: play book move w.p. `1 − in_book_error_rate`; else play a Maia-sampled move at `effective_rating` (imperfect memory), still logged as `in_repertoire: true` if ply ≤ line depth.
+- Book exit triggers: opponent deviation (`book_exit_reason: "deviation"`) or line depth exhausted (`"memory_end"`). Log `book_exit_ply`, `book_exit_reason`.
+- Default depth 6–15 plies per line; configurable.
+- Config: `repertoire:{white_systems, black_defenses, in_book_error_rate, depth_range}`.
+- Consistent vs varied repertoire is an archetype toggle (for testing detector's repertoire-correlation signal).
+
+### A3. New module: `clock.py`
+
+Simulated clock, not simulated "think time."
+
+- Config: `clock:{initial_ms, increment_ms, zeitnot_threshold_ms, zeitnot_quality_penalty_cp}`.
+- Per move: allocate `think_ms` from a policy (A4). Deduct from clock, add increment.
+- When `clock_remaining < zeitnot_threshold_ms`, set `zeitnot_active: true` and widen M5 acceptance window by `zeitnot_quality_penalty_cp`; raise blunder rate by `zeitnot_blunder_multiplier`.
+- Log per move: `clock_remaining_ms`, `think_ms`, `zeitnot_active`.
+
+### A4. Expanded `timing.py` — think-time allocation
+
+`think_ms = f(phase, in_book, complexity, eval_swing, clock_remaining, novelty)`, then jittered.
+
+- **In-book:** fast (`base_ms * 0.3`), low variance.
+- **Out-of-book transition (first 3 plies after exit):** slow (`base_ms * 2.0`), high variance — the human is now thinking.
+- **Middlegame:** slow in high complexity and high eval-swing; fast in quiet.
+- **Endgame:** fast in known patterns (tablebase-adjacent if `in_distribution` and low complexity); slow in complex endgames.
+- **Zeitnot:** `think_ms = min(think_ms, clock_remaining * 0.15)`; jitter collapses.
+- **Long-think-then-blunder** (new): w.p. `long_think_probability`, draw `think_ms` from the top decile of the distribution and *then* play a move from the bottom quartile of Maia (not a forced blunder — just a mediocre move). This is the human "I thought for 8 minutes and played badly" tell; it creates a *negative* time–quality correlation in a small subset. Log `long_think_fired: true`.
+- Config: `timing:{base_ms, per_complexity_ms, in_book_multiplier, exit_multiplier, jitter_ms, long_think_probability, long_think_threshold_ms}`.
+
+### A5. Modified M5 — candidate-set selection
+
+Replace "sample from Maia policy" with "sample from a small candidate set," because humans consider 2–4 moves, not the full policy.
+
+1. Sample `K = candidate_set_size` (config, 2–4) distinct moves from Maia at `effective_rating`, temperature-scaled.
+2. This is the human's *considered set* — no move outside it is ever played, even if in-distribution. This prevents MOODFISH from playing a statistically-plausible move no human would actually consider.
+3. Weight candidates by Maia prob; if candidate == SF top-1, weight *= `engine_top1_penalty`.
+4. If consult: eval candidates, reject any with `cp_loss > window(bin, zeitnot)`, resample within candidate set.
+5. If no consult: reject if `!in_distribution`, resample within candidate set.
+6. If candidate set exhausted, fall back to highest-prob in-dist candidate; log `selection_fallback`.
+
+- Novelty modifier: when `novelty_score > threshold` (out-of-book, no pattern match), widen window by `novelty_penalty_cp` — humans play worse in unfamiliar positions.
+- Config additions: `selection.candidate_set_size`, `selection.novelty_penalty_cp`, `selection.novelty_threshold`.
+
+### A6. New module: `novelty.py`
+
+Cheap proxy for "has this human seen this kind of position": distance from repertoire lines + distance from any position in the human profile corpus. Output `novelty_score ∈ [0,1]`. Used by M5 (window widening) and M10 (think-time). Log per move.
+
+### A7. Modified M7 — blunder additions
+
+- Zeitnot: multiply `rate_by_phase` by `zeitnot_blunder_multiplier` when `zeitnot_active`.
+- Post-exit spike: for 3 plies after `book_exit_reason == "deviation"`, multiply by `exit_blunder_multiplier` (humans blunder more right after being surprised out of book).
+- Long-think-then-blunder handled in M10, not here.
+
+### A8. New config keys (append to §9)
+
+```json
+{
+  "repertoire": {"white_systems": [...], "black_defenses": [...],
+    "in_book_error_rate": 0.05, "depth_range": [6, 15], "consistent": true},
+  "clock": {"initial_ms": 300000, "increment_ms": 3000,
+    "zeitnot_threshold_ms": 60000, "zeitnot_quality_penalty_cp": 60,
+    "zeitnot_blunder_multiplier": 1.8},
+  "timing_add": {"in_book_multiplier": 0.3, "exit_multiplier": 2.0,
+    "long_think_probability": 0.04, "long_think_threshold_ms": 45000},
+  "selection_add": {"candidate_set_size": 3, "novelty_penalty_cp": 40,
+    "novelty_threshold": 0.6},
+  "blunder_add": {"exit_blunder_multiplier": 1.6}
+}
+```
+
+### A9. New labels (append to §8)
+
+Per move, add: `in_repertoire`, `repertoire_system`, `book_exit_reason`, `novelty_score`, `candidate_set_size`, `candidate_set` (array), `think_ms`, `clock_remaining_ms`, `zeitnot_active`, `long_think_fired`.
+
+### A10. Modified pipeline (replaces §6)
+
+1. Repertoire lookup: if in-repertoire and ply ≤ depth → play book move w.p. `1 − in_book_error_rate`; log; return. Else continue.
+2. Phase, complexity_bin, novelty_score.
+3. `effective_rating = target + phase_boost + form − tilt` (fatigue folded into form drift).
+4. `consult, reason = M6`.
+5. Mate probe (M9).
+6. Candidate set (K), M5 selection with window = `cp_loss_max_by_bin[bin] + novelty_penalty(if novel) + zeitnot_penalty(if zeitnot)`.
+7. Compute `think_ms` (M10). If `long_think_fired`, draw `think_ms` from top decile and downgrade selection to bottom quartile of Maia within candidate set.
+8. Clock tick. Update `zeitnot_active`.
+9. Log all fields; emit `bestmove`.
+
+### A11. New acceptance tests (append to §15)
+
+- **Repertoire consistency:** across 100 games, White opening move at ply 1 is identical (config `consistent: true`); same for ply 2–6 within `depth_range`.
+- **Regime change:** in-book accuracy (cp-loss mean) < out-of-book accuracy; in-book think_ms < out-of-book think_ms; both differences statistically significant (p<0.01).
+- **Clock conservation:** mean `clock_remaining_ms` at game end within 10% of `initial_ms * expected_remaining_fraction` for the time control.
+- **Zeitnot effect:** blunder rate when `zeitnot_active` > 1.5× baseline blunder rate.
+- **Long-think-then-blunder:** mean cp-loss on `long_think_fired` moves > mean cp-loss on non-long-think moves (the negative time-quality correlation is present).
+- **Candidate set:** `chosen_move ∈ candidate_set` for every ply, and `candidate_set` size ≤ `candidate_set_size`.
+- **Novelty:** out-of-book `novelty_score` > in-book `novelty_score` on average; window widening correlates with novelty.
+
+### A12. New archetypes
+
+Add: `repertoire_narrow` (consistent, 1 system per color, deep) · `repertoire_varied` (varied, 3 systems, shallow — tests detector's repertoire-correlation signal) · `slow_thinker` (high `base_ms`, long thinks, high quality) · `fast_blitzer` (low `base_ms`, high blunder rate, high `zeitnot_blunder_multiplier`).
+
+### A13. Build-order insert
+
+Insert as step **3.5** (between current 3 and 4): `repertoire.py` + `clock.py` + expanded `timing.py` + `novelty.py` + candidate-set in M5. These must land before residual report tuning, because they change the acceptance-window math.
+
+### A14. Deep rationale (why this matters for the residual report)
+
+The residual report now exposes two new discrimination axes for the detector builder:
+
+1. **Regime-change signature:** the shape of the accuracy-vs-ply and time-vs-ply curves around the book-exit ply. A real human has a smooth-ish decline; a naive cheater has a cliff or no change at all. MOODFISH-RT's job is to make this decline *look like a human's*, and the residual report flags any remaining cliff.
+2. **Time–quality correlation:** real humans have mostly positive (longer think → better move) with a small negative tail (long-think-then-blunder). Engine users have flat or pure-positive. The residual report's `autocorr(think_ms, cp_loss)` metric is the detector target.
+
+### A15. Seeding, replay and cross-game independence
+
+- When seed is unspecified, draw 32 bytes from OS entropy (`secrets.token_bytes(32)`).
+- Per-game seed = `sha256(master_seed ‖ game_index)` truncated to 128 bits.
+- Per-stream seed = `HMAC-SHA256(game_seed, stream_name)` for `{form, blunder, tilt, book, maia, rejection, timing, consult}` — no stream shares entropy with another.
+- Residual report gains a cross-game autocorrelation check: lag-1/lag-2 r on blunder timing, opening choice, think-time mean, accuracy. Flag if |r| > 0.1.
+
+Config change:
+
+```json
+"seed": {"mode": "fixed", "value": 12345}
+// or
+"seed": {"mode": "entropy"}
+```
+
+`entropy` draws 32 bytes from OS and logs hex to manifest. Both modes use the same SHA-256/HMAC derivation — the derivation is what separates games, not the seed value.
+
+CLI:
+
+```text
+moodfish-rt generate --config ... --seed entropy   # fresh corpus, seed logged
+moodfish-rt generate --config ... --seed 12345    # reproducible
+moodfish-rt replay   --game-id ... --run-dir ...  # uses logged seed
+```
+
+### Implementation notes and open points (added when appending)
+
+1. **Repertoires need a per-player seed.** A2 picks the repertoire once per player and keeps it across games, but A15 only derives per-game and per-stream seeds. Derive a separate per-player seed for choosing systems, for example `sha256(master_seed ‖ "player" ‖ player_id)`. The per-game `book` stream then only picks lines inside those systems.
+2. **Pin the seed encodings so replays match.**
+   - Encode `game_index` as 8 bytes, big-endian.
+   - In fixed mode, set `master_seed = sha256(decimal string of value)`, so both modes feed 32 bytes into the same derivation.
+   - Encode stream names as UTF-8.
+   - Seed each PRNG (for example NumPy `PCG64`) from the first 16 bytes of its HMAC output.
+3. **Sample Maia in our own code.** Get probabilities from the sidecar and sample with the `maia` stream. Maia-3's own `Temperature`/`TopP` sampling would bypass the seeds.
+4. **Opening-choice autocorrelation can be undefined.** With `consistent: true` and one system per colour, the opening series is constant, so lag-1/lag-2 r is undefined. Report it as N/A rather than flagging it. Opening choice is categorical, so encode it first (for example, "same system as the previous game") before computing r.
+5. **Long-think downgrade:** assumed to stay inside the candidate set and the acceptance window, so it produces a mediocre move rather than a blunder (A4 says it is "not a forced blunder").
+6. **A10 step 1, when the `in_book_error_rate` roll fails:** assumed to continue through steps 2–9 with `in_repertoire: true`, as A2 describes.
+7. **A11:**
+   - Read "in-book accuracy (cp-loss mean) < out-of-book" as "mean cp-loss in book < mean cp-loss out of book".
+   - Use a non-parametric test (for example Mann–Whitney U) for the p < 0.01 checks.
+   - Measure `expected_remaining_fraction` per time control from the human corpus.
+8. **The UCI `Seed` option (§6):** 0 maps to `{"mode": "entropy"}`; any other value N maps to `{"mode": "fixed", "value": N}`.
+
+### A16. Session model (replaces per-game form)
+
+User's delta:
+
+> `form` is per-game with `drift_per_game_cp`. Replace with a session model: `session_length ~ N(μ,σ)`, `warmup_games`, `fatigue_rate_cp_per_game`, `recovery_after_break`. Games within a session must correlate; games across sessions must not (unless the model includes learning).
+
+How it applies to this brief (expanded when appending; the items marked *assumption* need the user's confirmation):
+
+- **What it replaces:** the per-game form roll in §4, `form` in A10 step 3, and "fatigue folded into form drift".
+- **Sessions:** the generator plays games in sessions. Each session draws `session_length ~ N(session_length_mean, session_length_sd)`, rounded to a whole number and at least 1. It also draws a session form offset that all of its games share. That shared state is what makes games within a session correlate.
+- **Form of one game:**
+  - start from the session form offset;
+  - subtract a warm-up penalty during the first `warmup_games` games, fading to 0;
+  - subtract `fatigue_rate_cp_per_game` × the number of games already played in the session;
+  - add small per-game noise from the `form` stream.
+- **Breaks:** a session can include short breaks between games (*assumption*). Each break removes a `recovery_after_break` fraction of the fatigue built up so far.
+- **Independence across sessions:** each session draws its own state from its own seed, and fatigue resets fully between sessions. An optional `learning_cp_per_session` adds a slow trend across sessions. Its default is 0, which means nothing carries over from one session to the next.
+- **How the cp amounts are applied** (*assumption*): a positive session form raises the effective rating (A10 step 3). Fatigue and warm-up penalties widen the acceptance window by their cp amount (A10 step 6). Confirm whether they should also lower the effective rating.
+
+Config (names from the delta; keys marked "added" make the model complete; all values are starting points to tune):
+
+```json
+"session": {
+  "session_length_mean": 6, "session_length_sd": 2,
+  "warmup_games": 1,
+  "fatigue_rate_cp_per_game": 8,
+  "recovery_after_break": 0.5,
+  "warmup_penalty_cp": 30,        // added: size of the warm-up penalty
+  "session_form_sd_cp": 25,       // added: spread of the shared session form
+  "break_probability": 0.15,      // added: chance of a break between two games in a session
+  "learning_cp_per_session": 0    // added: 0 = sessions are independent
+}
+```
+
+Seeding (extends A15):
+
+- `session_seed = sha256(master_seed ‖ "session" ‖ session_index)`, with its own `session` stream for the session's length, form and breaks.
+- Per-game seeds stay as defined in A15.
+- Record each game's `session_index` and `game_in_session` in the manifest, so `replay` can rebuild the session state.
+
+Labels (extends A9). Per game: `session_index`, `game_in_session`, `session_length`, `session_form_cp`, `fatigue_cp`, `warmup_active`, `after_break`.
+
+Amendment to A15's cross-game autocorrelation check. Correlation within a session is now intended, so:
+
+- The |r| > 0.1 flag applies only across session boundaries: between consecutive sessions' mean values, and between the last game of one session and the first game of the next.
+- Within a session, compare lag-1 and lag-2 r against the human profile corpus, not against zero.
+
+Acceptance tests (derived from the delta's requirements):
+
+- **Within-session correlation:** lag-1 r of per-game accuracy inside sessions is positive and significant.
+- **Independence across sessions:** with `learning_cp_per_session` at 0, consecutive sessions' mean accuracy, mean think time and blunder count all have |r| ≤ 0.1.
+- **Fatigue:** after the warm-up games, mean cp-loss rises with the game's position in the session.
+- **Warm-up:** the first `warmup_games` games of a session have higher mean cp-loss than the games straight after them.
+- **Breaks:** on average, the game right after a break has lower cp-loss than the game before it.
+
+---
+
+## Addendum C: build order v1.5 and acceptance tests (C17–C18)
+
+> Appended on 30 Nov 2026 at the user's request. C17 and C18 are the user's text, with light formatting only. They refer to items C1–C13, build steps 9.5–9.7, "v1.5" and a "v2 memory store", none of which are in this brief yet. Ask the user for the definitions of C1–C16 before starting step 9.5.
+
+### How these references map onto this brief
+
+| C17/C18 says | In this brief |
+|---|---|
+| Steps 9.5–9.7 (v1.5) | After milestone 5 (simulator and tuning), before milestone 6 (retraining) |
+| v2 memory store | Not defined in this brief |
+| §15 acceptance tests | §8 Acceptance checks, plus the tests in Addendum A |
+| C1 detector loop, C2 account/session, C3 outcome, C4 profile filter, C5 rating blend, C6 log-normal timing, C7 seed sweep, C8 config validation, C9 SF cache + parallelism, C11 ref agreement, C12 rating distribution, C13 autocorrelation | Not defined in this brief yet. These existing parts look closest (guesses to confirm): C2 ↔ A16 sessions; C4 ↔ the human profile corpus; C6 ↔ A4 timing; C7 ↔ A15 seeding; C13 ↔ the A15/A16 autocorrelation checks |
+
+### C17. Build-order insert (v1.5, before v2 memory)
+
+Insert as step **9.5** (before memory store): C4 (profile filter), C8 (config validation), C9 (SF cache + parallelism). Then **step 9.6**: C2 (account/session), C3 (outcome), C5 (rating blend), C6 (log-normal timing). Then **step 9.7**: C1 (detector loop), C13 (autocorrelation), C11 (ref agreement), C7 (seed sweep), C12 (rating distribution). Then v2 memory store as before.
+
+### C18. Acceptance tests (append to §15)
+
+- Session correlation: within-session form r > 0.2; across-session r < 0.05.
+- Rating trajectory: account IPR within ±50 of `account_rating_at_game_time` for ≥80% of games.
+- Outcome realism: resign rate within ±15% of config; draw rate within ±15%; forfeit rate within ±20%.
+- Profile contamination: filter rejects ≥2% of raw corpus (cheaters exist).
+- Rating blend: novelty positions show mean cp-loss higher than non-novelty (leakage present).
+- Log-normal timing: per-game think_ms skew > 0.5, P99/P50 > 3.0.
+- Seed sweep: between-seed variance of residual metrics < config tolerance.
+- Config consistency: all listed contradictions raise on `validate`.
+- Ref-detector agreement: ≥1 game per 100 has high residual flags + low ref scores (unknown-unknown surfaced).
+- Autocorrelation: |lag-1 r| < 0.1 on blunder timing and opening choice across 100 games.
+
+### Notes when appending
+
+1. **Session thresholds:** C18's "within-session form r > 0.2; across-session r < 0.05" replaces A16's looser tests (positive and significant; |r| ≤ 0.1). Read "across-session r < 0.05" as |r| < 0.05.
+2. **Autocorrelation and sessions:**
+   - |lag-1 r| < 0.1 on blunder timing across 100 games only holds if blunder rates don't depend on session form or fatigue. Keep session effects on the rating and the acceptance window (A16), not on the blunder dice.
+   - Opening choice can't correlate when it never changes (`consistent: true` with one system per colour). Report it as N/A, as in Addendum A note 4.
+3. **IPR:** "account IPR" (intrinsic performance rating) isn't defined here. Agree how to compute it, for example as a rating fitted from cp-loss on the human profile corpus.
+4. **Outcome realism:** the tolerances are read as relative. For example, a configured 10% draw rate passes between 8.5% and 11.5%.
+5. **Profile contamination floor:** requiring the filter to reject at least 2% depends on the corpus. The 7-region corpus (§5) is mostly over-the-board master games, which may contain far fewer engine users than online play, so a fixed 2% floor could force over-rejection there. Consider making the floor configurable per corpus.
+6. **Seed sweep and config validation:** these need a config key for the tolerance and the list of residual metrics (C7), plus the list of contradictions that `validate` must catch (C8).
+7. **Reference detector:** "low ref scores" needs the reference detector from C11.
