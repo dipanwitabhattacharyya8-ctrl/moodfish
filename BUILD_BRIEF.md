@@ -31,7 +31,8 @@ suggests human-like moves. Our code decides which move is actually played.
 | Style source | One blended style from the 7 regions, each region weighted equally |
 | Bengal | West Bengal (India) + Bangladesh |
 | Era | All of history |
-| Machine | Windows 11 (Linux available for data work); Ryzen 9 9950X3D2 (16 cores), 32 GB RAM, strong GPU |
+| Retraining | Yes: retrain Maia on the blend (milestone 6), using the GPU |
+| Machine | Windows 11 (Linux also available); AMD Ryzen 9 9950X3D2 (16 cores), 32 GB RAM, AMD Radeon RX 9070 XT (no CUDA); internet about 30 Mbps, plus a one-hour 200–300 Mbps top-up for big downloads |
 
 ## 3. Architecture
 
@@ -47,7 +48,7 @@ Chess GUI <--UCI--> moodfish (Python; packaged as a .exe)
 
 **Why a Maia sidecar:** it keeps PyTorch/CUDA out of the PyInstaller .exe and lets Maia run in a normal
 Python environment that can use the GPU. The engine starts it using a configured `python.exe` path.
-If the GPU isn't NVIDIA (no CUDA), run Maia on the CPU; Maia-3's 5M model is the one meant for CPU use.
+The GPU is an AMD Radeon RX 9070 XT, so there is no CUDA. For play, run Maia on the CPU; Maia-3's 5M model is meant for CPU use, and the 16-core CPU is plenty. The GPU is for retraining (section 5.4).
 
 ### Move decision, every move
 
@@ -108,7 +109,7 @@ Starting values, to be tuned with the simulator (milestone 5):
   Turn the deviations into per-phase style weights that the engine applies to Maia's probabilities.
 - `data/corpus_report.md`: games and players per region and per era, the top openings per region, and how much each region actually contributes to the book. Show this report to the user. Expect thin data for Japan, South Korea and Malaysia.
 
-### 5.4 Later (optional, uses the GPU): make Maia itself play like the blend
+### 5.4 Retraining (planned, milestone 6, uses the GPU): make Maia itself play like the blend
 
 - Fine-tune a human-like model on the blended corpus, training only on the region players' moves. Options:
   - CSSLab's `maia-individual` code (personalised Maia; that research needed about 5,000 games per player to beat the base model);
@@ -117,6 +118,7 @@ Starting values, to be tuned with the simulator (milestone 5):
 
   The pooled corpus is far larger than any single player's, so the overall data requirement is met. Keep the region balancing.
 - Swap the fine-tuned model into the sidecar, then compare its move-matching accuracy against base Maia on held-out region games.
+- Hardware: train on the AMD Radeon RX 9070 XT. Use Linux with ROCm PyTorch (AMD lists the RX 9070 XT as supported), or AMD's PyTorch for Windows. Make sure PyTorch uses the RX 9070 XT and not the Ryzen's integrated graphics. Copy the finished model to Windows for play; CPU inference is fine there.
 
 ## 6. Configuration
 
@@ -138,7 +140,7 @@ Starting values, to be tuned with the simulator (milestone 5):
 3. **Data pipeline** (section 5): player lists → corpus → blended book, style weights and report.
 4. **Windows packaging.** A PyInstaller one-file .exe, tested in a GUI: En Croissant, Lucas Chess or Arena.
 5. **Simulator and tuning.** Play N games against Stockfish at several `UCI_Elo` levels. Report results, blunders per game, average loss per phase, book usage and tilt effects.
-6. **Optional:** the fine-tuned blend model (section 5.4).
+6. **Retrain Maia on the blend** (planned; section 5.4).
 
 ## 8. Acceptance checks
 
@@ -166,6 +168,10 @@ Starting values, to be tuned with the simulator (milestone 5):
 - **Maia-3 first run:** it downloads its weights the first time it runs. Download them ahead of time and give the sidecar a long startup timeout, because some GUIs time out.
 - **Stockfish 19 for Windows:** it ships as a universal binary that detects CPU features itself, so you don't need to pick an AVX-512 build.
 - **Stockfish's `UCI_Elo`:** the minimum is 1320, and it's calibrated against engines, not humans. It's fine as a test opponent, but not as a human-strength label.
+- **Downloads:** the normal connection is about 30 Mbps, and the user can buy a one-hour, 200–300 Mbps top-up.
+  - Before the first big download, write one list of every download the project needs (what, source, size) and one script that fetches it all into a local folder. That covers Python wheels (use `pip download` for later offline installs), Stockfish 19, PyTorch for CPU and for ROCm, Maia models, the FIDE player list and the game databases. The user can then run everything inside that hour.
+  - Don't download Lichess's monthly full-database dumps; they're huge and this project doesn't need them.
+- **AMD GPU:** the Ryzen has integrated graphics too, so check that PyTorch selects the RX 9070 XT before any training run.
 
 ## 10. References
 
