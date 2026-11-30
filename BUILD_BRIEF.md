@@ -716,10 +716,12 @@ Insert as step **9.5** (before memory store): C4 (profile filter), C8 (config va
 
 F1's deliberate miss takes Maia's top K non-mating moves from Maia's probabilities over all legal moves. Don't take them from Stockfish's candidate list: in a mating position its top moves may all mate, which would block nearly every miss.
 
-### H3. A second blunder source if execution stays low (refines D4 until 3.5)
+### H3. Blunders: Maia first, glance as the fallback (replaces D4's glance-only rule until 3.5)
 
-- Until milestone 3.5, blunders come from the glance candidates, and Maia picks the most likely one among them.
-- If widening the glance search (F2 step 1) still leaves many fired rolls unplayed, add section 2's primary source to the pool: moves in the blunder loss band that Maia rates at least `blunders.maia_min_prob` likely (start at 0.02, then tune). Play the move Maia rates most likely in the combined pool, and log its source (`glance` or `maia`).
+- D4's glance-only rule was written before Maia was available. Now that Maia is in, follow section 2's locked order straight away, rather than waiting for milestone 3.5. With glance candidates as the only pool, adding Maia changes which blunder is chosen but not how often a roll finds one.
+- When the blunder roll fires, play the move Maia rates most likely among moves in the blunder loss band that Maia gives at least `blunders.maia_min_prob` (start at 0.02, then tune). If no move qualifies, fall back to the glance candidates and choose the one Maia rates most likely.
+- Log the source (`maia` or `glance`). In F2's first tuning step, tune `maia_min_prob` and the loss band before the glance settings.
+- From milestone 3.5, D4's candidate-set rule applies: the K-set first, then the glance swap.
 
 ### H4. Tests and report changes in milestone 2
 
