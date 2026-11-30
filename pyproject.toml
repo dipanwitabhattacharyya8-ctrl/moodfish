@@ -14,9 +14,10 @@ test = ["pytest>=8"]
 
 [project.scripts]
 moodfish = "moodfish.uci:main"
+moodfish-report = "moodfish.report.cli:main"
 
 [tool.setuptools]
-packages = ["moodfish"]
+packages = ["moodfish", "moodfish.report"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

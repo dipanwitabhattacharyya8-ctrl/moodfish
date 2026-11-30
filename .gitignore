@@ -8,6 +8,9 @@ dist/
 *.egg-info/
 .pytest_cache/
 
+# Test-report runs: kept locally so runs can be compared; commit only a chosen baseline
+reports/runs/
+
 # Engines, models and large data: download locally, never commit
 engines/
 models/

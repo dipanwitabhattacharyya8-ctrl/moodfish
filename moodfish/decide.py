@@ -184,10 +184,14 @@ def decide(
             and rng.random() < b["chance_per_move"] * b["phase_weight"][phase]):
         found = find_glance_blunder(board, cands, cfg, grader, think_time, depth)
         if found is not None:
+            found, glance_cp, glance_best_cp = found
             mood.blunders_left -= 1
             mood.start_tilt(cfg, rng)
             game.last_expected = found.capped
             details["loss_cp"] = best.capped - found.capped
+            # What the report needs to say why it looked fine: the shallow scores vs the deep ones.
+            details.update(best_cp=best.capped, played_cp=found.capped,
+                           glance_cp=glance_cp, glance_best_cp=glance_best_cp)
             return Decision(found.move, "blunder", phase, elo, window, found, details)
         details["blunder_deferred"] = True
 
@@ -227,9 +231,11 @@ def find_glance_blunder(
     grader: GraderLike,
     think_time: float | None,
     depth: int,
-) -> Candidate | None:
+) -> tuple[Candidate, int, int] | None:
     """A move a shallow search rates highly but the full search refutes, losing
-    between min_loss_cp and max_loss_cp, and never one that allows a forced mate."""
+    between min_loss_cp and max_loss_cp, and never one that allows a forced mate.
+
+    Returns (deep-scored move, its shallow score, the best shallow score)."""
     b = cfg["blunders"]
     legal_count = board.legal_moves.count()
     glance = candidates_from(
@@ -254,5 +260,5 @@ def find_glance_blunder(
         if d is None or d.allows_mate:
             continue
         if b["min_loss_cp"] <= best_capped - d.capped <= b["max_loss_cp"]:
-            return d
+            return d, g.capped, glance_best
     return None

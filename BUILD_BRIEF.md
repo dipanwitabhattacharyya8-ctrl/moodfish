@@ -177,6 +177,23 @@ Starting values, to be tuned with the simulator (milestone 5):
 - Config files may carry a UTF-8 BOM (Notepad / PowerShell 5.1 add one).
 - The book is `data/sample_book.json`, a placeholder of 12 hand-written lines built by `tools/make_sample_book.py`.
 
+**Milestone 1.5: done.** The test report is `python -m moodfish.report` (code in `moodfish/report/`). Choices made (not locked):
+
+- **How it works:** each game runs Moodfish (its own process, so its own dice) against Stockfish limited to a `UCI_Elo`
+  (default 1600, 2000 and 2400, alternating colours, 0.25 s per Moodfish move, 0.1 s per opponent move). A separate judge
+  Stockfish (depth 12) grades every Moodfish move by comparing it with the best move; loss is in centipawns, capped at 1000.
+  Games over 240 plies are judged: ahead by 300 cp or more = win. Runs are saved under `reports/runs/` (git-ignored); a
+  chosen baseline is committed under `reports/baseline-*`.
+- **Accuracy statistics leave out** book moves, forced moves and forced-mate conversions (`mate`), which cannot lose anything.
+- **Checks beyond the brief's list**, added because the data showed they matter: unit tests, "unplanned big mistakes"
+  (ordinary moves that lose 150+ cp), and whether the form roll changes play (correlation of the form roll with a game's average loss).
+- **Thresholds** are in `TARGETS` in `moodfish/report/metrics.py` and shown under each check. The 10-point rule for
+  blunder-free games is applied with an allowance for luck in small batches (40 games is a smoke test; use `--games 200`).
+- **The decision log gained** `budget`, `form_elo` and `veto_scale` on every row, and `glance_cp`, `glance_best_cp`,
+  `best_cp` and `played_cp` on blunders, so the report can say why a blunder looked fine.
+- **Opponents:** Stockfish only until Maia exists (milestone 2); then add Maia at fixed ratings.
+- **Run it after every milestone** (CLAUDE.md) and summarise it in plain English.
+
 ## 8. Acceptance checks
 
 - Over 200 simulated games with default settings:

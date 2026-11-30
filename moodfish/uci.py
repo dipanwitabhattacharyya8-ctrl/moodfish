@@ -315,6 +315,10 @@ class UciEngine:
             "elo": None if d.elo is None else round(d.elo),
             "window": None if d.window is None else round(d.window),
             "score_cp": None if d.candidate is None else d.candidate.cp,
+            # This game's dice, on every row, so the test report can compare plan and outcome.
+            "budget": self.game.mood.blunders_total,
+            "form_elo": round(self.game.mood.form_elo),
+            "veto_scale": round(self.game.mood.veto_scale, 3),
             **d.details,
         }
         try:
