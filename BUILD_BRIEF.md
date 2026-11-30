@@ -275,6 +275,41 @@ Starting values, to be tuned with the simulator (milestone 5):
   Stockfish's top 6 inside a quality window, so a lower rating barely changes the move. Levers for milestone 5 or earlier: let Maia propose beyond
   Stockfish's candidates (A5, milestone 3.5), larger `tilt.elo_penalty` and `session_form_sd_elo`, lower `base_elo`, more `veto.candidates`.
 
+**Milestone 3: done** (1 Dec 2026, overnight session; Addenda G and H5 applied). Run it with `python tools\build_corpus.py unpack|extract|book|style|report|all`
+(code in `moodfish/corpus/`). Nothing it writes is committed (Addendum G): `data/region_games.jsonl`, `baseline_games.jsonl`, `blend_book.json`,
+`style.toml`, `style.habits.json`, `corpus_stats.json`, `corpus_report.md` and a cached player index are all git-ignored. Choices made (not locked):
+
+- **Who counts (5.1):** a game is matched by the FIDE ID in the PGN when it has one, else by name. FIDE federation FRA, CHN, SGP, MAS, KOR, JPN and BAN
+  (Bangladesh = the second half of Bengal) give the region; West Bengal players are the hand-made `data/players_west_bengal.csv` (FIDE IDs read from the
+  FIDE list and checked against titles and birth years; sourced on thebridge.in's state list, Wikipedia and aicf.in). Historical players are
+  `data/players_historical.csv` (Philidor, La Bourdonnais, Alekhine, Bannerjee, Ghatak, with the spellings the sources use). A name counts only if it is
+  unambiguous in the FIDE list (the same normalised name under another federation or region is skipped) and has at least two words.
+- **Players who changed federation:** `data/players_exceptions.csv` (ID or name, region or none, years). Outside any listed range the player's
+  current federation counts, so a player who moved in is over-counted for the years before the move unless listed. Listed so far: Firouzja, Kamsky,
+  Tkachiev, Skripchenko and Zhang Zhong. Many other foreign-born players are not checked (FIDE's own transfer list could not be fetched by script).
+  The three small hand-made CSVs are committed (names, public FIDE IDs, sources).
+- **Games (5.2):** read from Lumbra's Gigabase (unpacked once from the 7z, about 12.3 GB), the TWIC weekly files, Lichess broadcasts and PGN Mentor,
+  plus any PGN in `data/hand_games/`. Dropped: shorter than 10 moves, variants and set-up positions, games with an illegal move (checked by replaying every
+  region game). Duplicates across sources are removed (same players, year and moves), and the two spellings of a historical player count as one name.
+  A baseline sample (1 game in 100 where both players are 2300+, stable by hash) is kept for the style comparison.
+- **Bannerjee and Ghatak (G's check):** the Gigabase already holds them, as "Bonnerjee, Mohishunder" and "Mahescandra" (the same games under two names) and as
+  "Somacarana" (chessgames.com: aka Somacarana Guttock). No separate download was needed.
+- **Blended book (5.3, H5):** EPD-keyed, only the region player's moves, up to ply 30, at least 3 games per position. At a position each region contributes
+  its own move distribution scaled by `n / (n + 5)` (n = that region's games there), all regions with equal weight (`region_weights`). The file keeps every
+  region's raw move counts per position (`regions`) for milestone 3.5; `moves` holds the blended weights; the engine's `Book` class reads it unchanged.
+  Where regions overlap the split follows from those rules, but a thin region is absent from most deep positions (its voice there is zero), so France and
+  China dominate the average and Korea, Japan and Singapore are heard mostly near the start. Milestone 3.5's per-player repertoires will draw on the per-region counts.
+- **Style (5.3):** the engine applies four per-phase move features (`capture`, `check`, `castle`, `pawn_push`). For each, a region's propensity is how
+  often it played the feature divided by how often a random legal move would have; its weight is that divided by the baseline's, the log shrunk by `n / (n + 50)`, limited to
+  0.6-1.6, geometric mean over regions. Only region players rated 2300+ are compared, because the baseline is 2300+ masters (a weaker, older region sample would
+  measure skill, which Maia already models). Result: weights between about 0.96 and 1.07: at that level these regions differ little from the baseline on these
+  four features. Other habits (castling timing, queen trades by move 25, pawn storms, trades when ahead or behind by material, open and closed centres, game length,
+  endgame reach) are measured per region in `style.habits.json` and only describe the games. **Not measured:** sacrifices (needs Stockfish evals).
+- **Use:** `config-blended.toml` points the book at `data/blend_book.json` and `[style] file` at `data/style.toml` (the config loader merges that file's
+  `[style.<phase>]` values; a missing file is ignored). `config.toml` itself still uses the placeholder sample book, so the tests do not depend on `data/`.
+- **Report:** `corpus_report.md` gives games and players per region and era, sources, top openings by the actual first six plies (the sources' ECO tags are
+  unreliable), the Bengal before 1900 check, each region's share of the book and what was dropped, with credits. It is for the user only.
+
 ## 8. Acceptance checks
 
 - Over 200 simulated games with default settings:

@@ -237,3 +237,16 @@ def test_style_weight_is_not_distorted_by_sample_size():
     assert style.build_weights({"BASE": base, "FRA": small})["opening"]["castle"] == pytest.approx(1.0, abs=0.01)
     keen = Counter({"opening.castle.actual": 642, "opening.castle.expected": 38.6})   # 1.5x the baseline's habit
     assert 1.3 < style.build_weights({"BASE": base, "FRA": keen})["opening"]["castle"] <= style.CLAMP[1]
+
+
+def test_one_word_names_need_an_id_and_exceptions_cut_off_earlier_games():
+    from moodfish.corpus.players import Exception_
+    idx = PlayerIndex()
+    idx.by_name = {"michael": "SGP", name_key("Skripchenko, Almira"): "FRA"}
+    idx.by_id = {"5810361": "SGP", "2000024": "FRA"}
+    idx.exception_names = {name_key("Skripchenko, Almira"): [Exception_(None, "", "2000")]}
+    idx.exceptions = {"2000024": [Exception_(None, "", "2024")]}
+    assert idx.region_of(None, "Michael", "2010.01.01") is None          # name only: too thin
+    assert idx.region_of("5810361", "Michael", "2010.01.01") == "SGP"    # with an ID it counts
+    assert idx.region_of(None, "Skripchenko, Almira", "1995.01.01") is None and idx.region_of(None, "Skripchenko, Almira", "2005.01.01") == "FRA"
+    assert idx.region_of("2000024", "Kamsky, Gata", "2010.05.05") is None and idx.region_of("2000024", "Kamsky, Gata", "2026.01.01") == "FRA"

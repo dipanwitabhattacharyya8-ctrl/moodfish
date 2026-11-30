@@ -84,6 +84,8 @@ class PlayerIndex:
         if key in self.historical:
             region, start, end = self.historical[key]
             return region if in_range(date, start, end) else None
+        if len(key.split()) < 2:   # a one-word name ("Michael") says too little to match without an ID
+            return None
         found = self.by_name.get(key)
         return found if found in REGIONS else None
 

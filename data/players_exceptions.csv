@@ -4,5 +4,9 @@
 fide_id,name,region,from,to,note
 12573981,"Firouzja, Alireza",,,2020,IRI until his transfer; France from 2021 (naturalised in July 2021; chessbase.com, Wikipedia)
 8600694,"Zhang, Zhong",SGP,2008,2017,Moved to Singapore in December 2007; back to China in December 2017 (Wikipedia, chess.com blog); FIDE now lists CHN so other years count for CHN
-# NOT VERIFIED (no source found): Almira Skripchenko (FIDE FRA, born Moldova), Vladislav Tkachiev (FIDE FRA, born Kazakhstan).
-# Their current federation FRA is used for all their games until dates are found.
+2000024,"Kamsky, Gata",,,2024,USA for 36 years; transferred to France (approved 2025; chess.com, Wikipedia says France since 2025). Lived in France since 2020
+,"Tkachiev, Vladislav",,,2005,Kazakhstan until he took French citizenship in 2006 (Wikipedia, chessbase.com); FIDE lists FRA now
+,"Skripchenko, Almira",,,2000,Moldova until 2001 (Wikipedia infobox, a single source); FIDE lists FRA now
+# NOT VERIFIED: other players who moved to a region and are counted under their current federation for all years, for example
+# foreign-born players now listed under FRA, SGP, JPN or KOR (Shchekachev, Okhotnik, Vaisser, Villamayor, Paciencia, Schmidt, Tran Thanh Tu, Meric ...).
+# FIDE's own transfer list could not be fetched by script. Add rows here when dates are found.

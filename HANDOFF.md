@@ -67,6 +67,23 @@ milestone 2 and for milestone 3 (do not act on its "pending" list; do not redo f
   (`python toolsuild_corpus.py unpack`, 12.3 GB), then `extract`, `book`, `style`, `report`.
 - Milestone 2 DONE (all final runs finished; summary in `reports/milestone-2-summary.md`; notes in BUILD_BRIEF). E5: no effect of depth (1.4% / 1.1% / 1.2%);
   `tools/rejudge_mistakes.py` shows most "unplanned mistakes" are the depth-12 judge's noise (19-26% still 150+ cp at depth 20). 153 tests pass.
+- Milestone 3 DONE (overnight session). Real run: unpacked Lumbra (81 s), `extract` read 13.45M Lumbra games plus TWIC, Lichess broadcasts and PGN Mentor in about
+  90 s with 14 workers, then book (46 s), style (28 s), report (7 s). Outputs are in `data/` (git-ignored); the plain-English summary is `data/milestone-3-summary.md`
+  and the corpus report is `data/corpus_report.md`. Engine check: 200-game report with `config-blended.toml` (`reports/runs/...milestone-3...`): 13 pass, 4 warn, 0 fail,
+  4.7 book moves a game, all in the file. 156 tests pass.
+- **Milestone 3.5 is NOT started, on purpose (the user's instruction).** Next session starts there only if the user says so.
+
+### Open points from milestone 3
+1. Sacrifices (a habit metric in 5.3) are not measured: it needs Stockfish evals. The engine has no sacrifice weight anyway.
+2. Players who moved federation: only Firouzja, Kamsky, Tkachiev, Skripchenko and Zhang Zhong are in `data/players_exceptions.csv`. Others (foreign-born players now listed
+   under FRA, SGP, JPN, KOR; for example Shchekachev, Okhotnik, Vaisser, Villamayor, Paciencia, Schmidt, Tran Thanh Tu, Meric) are counted under their current federation
+   for all years. FIDE's transfer-list pages refuse scripted access; the dates would have to be found by hand.
+3. The book's per-region voice is uneven by construction: where regions overlap, France holds about 46% and China 27% on average, South Korea about 1%, because thin regions
+   are absent from most deep positions. Equal weights are applied per position but cannot create data. Milestone 3.5's per-player repertoires use the kept per-region counts.
+4. Style weights are close to neutral (0.96-1.07) once region players are compared at the same strength (2300+). That is a finding, not a bug (a first version that mixed strengths
+   and a pseudo-count bug gave 0.7-0.8 for castling; both are fixed and covered by tests).
+5. Alekhine's French years (1927-1946) are from memory of Wikipedia: verify. Skripchenko's 2001 date is a single source.
+6. Maia-3 weights licence, baseline commit and the other items under "Decisions waiting for the user" are unchanged.
 
 ### Decisions waiting for the user
 None blocks the plan. (Details in `reports/milestone-2-summary.md`.)

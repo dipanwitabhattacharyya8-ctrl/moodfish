@@ -96,19 +96,22 @@ def book_contribution(book_path: Path) -> dict | None:
     with open(book_path, encoding="utf-8") as f:
         book = json.load(f)
     smoothing, weights = book.get("smoothing", 5.0), book.get("region_weights", {})
-    present, share_sum, share_games = Counter(), Counter(), 0.0
+    present, share_sum, shared_nodes = Counter(), Counter(), 0
     sole = Counter()
     for node in book["positions"].values():
         regions = node["regions"]
         shares = {r: weights.get(r, 1.0) * v["games"] / (v["games"] + smoothing) for r, v in regions.items()}
         total = sum(shares.values()) or 1.0
-        for r, s in shares.items():
+        for r in regions:
             present[r] += 1
-            share_sum[r] += node["games"] * s / total
-        share_games += node["games"]
         if len(regions) == 1:
             sole[next(iter(regions))] += 1
-    return {"positions": len(book["positions"]), "present": present, "share": {r: share_sum[r] / share_games for r in share_sum} if share_games else {},
+        else:                       # positions two or more regions cover: how the weight is split between them
+            shared_nodes += 1
+            for r, s in shares.items():
+                share_sum[r] += s / total
+    return {"positions": len(book["positions"]), "present": present, "shared_nodes": shared_nodes,
+            "share": {r: share_sum[r] / shared_nodes for r in share_sum} if shared_nodes else {},
             "sole": sole, "max_ply": book.get("max_ply"), "min_games": book.get("min_games"), "smoothing": smoothing}
 
 
@@ -178,11 +181,12 @@ def build_report(data_dir: Path, log=print) -> Path:
         out += [f"The book holds {contribution['positions']:,} positions (up to ply {contribution['max_ply']}, at least "
                 f"{contribution['min_games']} games each). Every region has the same total weight; a region with few games at a position "
                 f"is scaled by n / (n + {contribution['smoothing']:g}).", "",
-                "| Region | Positions it appears in | Positions only it covers | Share of the blended weight (by games) |", "|---|---:|---:|---:|"]
+                "| Region | Positions it appears in | Positions only it covers | Average share of the weight at positions 2+ regions cover |", "|---|---:|---:|---:|"]
         for r, name in REGIONS.items():
             out.append(f"| {name} | {contribution['present'][r]:,} | {contribution['sole'][r]:,} | {contribution['share'].get(r, 0):.1%} |")
-        out += ["", "With equal region weights each region would hold 14.3% where every region has plenty of games; "
-                "the gap from that shows where thin data limits a region's voice (mostly deep in the book).", ""]
+        out += ["", f"{contribution['shared_nodes']:,} positions are covered by two or more regions. Where all seven have plenty of games each holds 14.3%; "
+                "the average is lower for regions that are often absent or thin at a position (deep in the book), and a region that is the only "
+                "one at a position holds all of it, which the 'only it covers' column counts.", ""]
 
     out += ["## What was dropped", "", "| Source | Games read | Dropped short (<10 moves) | Dropped variant or set-up | Dropped illegal |", "|---|---:|---:|---:|---:|"]
     for src, s in sorted(stats.get("per_source", {}).items()):
