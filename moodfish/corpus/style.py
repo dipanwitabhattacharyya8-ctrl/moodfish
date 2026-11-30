@@ -8,7 +8,7 @@ so the style weights are built from those: for each feature and phase,
                   at random in the same positions)
 
 which removes the effect of what the positions offered. A region's weight is its propensity divided by the
-baseline's, pulled toward 1 for small samples and limited to [0.6, 1.6]; the blend is the geometric mean
+baseline's, shrunk toward 1 for small samples and limited to [0.6, 1.6]; the blend is the geometric mean
 over regions (equal region weights). Other habits (castling timing, queen trades, pawn storms, trades when
 ahead or behind, centres, game length) are measured and reported but only describe the games.
 
@@ -32,10 +32,11 @@ from moodfish.phase import detect_phase
 
 FEATURES = ("capture", "check", "castle", "pawn_push")
 PHASES = ("opening", "middlegame", "endgame")
-PSEUDO = 50.0               # pulls a small sample's propensity toward 1
+PSEUDO = 50.0               # shrinks a region's log-ratio to the baseline by n / (n + PSEUDO)
 CLAMP = (0.6, 1.6)
 VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
 ENDGAME_MATERIAL, OPENING_LAST_MOVE = 8, 12   # config.toml's [phases]
+MIN_ELO = 2300              # the baseline is 2300+ masters, so only region players rated 2300+ are compared with it
 
 
 def material(board: chess.Board, color: chess.Color) -> int:
@@ -130,9 +131,9 @@ def analyse_chunk(args) -> dict[str, Counter]:
     for line in lines:
         g = json.loads(line)
         moves = g["moves"].split()
-        for color, region in ((chess.WHITE, g.get("wr")), (chess.BLACK, g.get("br"))):
+        for color, side, region in ((chess.WHITE, "wr", g.get("wr")), (chess.BLACK, "br", g.get("br"))):
             key = region if region else ("BASE" if g.get("baseline") else None)
-            if key and key in groups_wanted and g["_pick"].get(key):
+            if key and key in groups_wanted and g["_pick"].get(side):
                 analyse_side(moves, color, groups[key])
     return groups
 
@@ -144,10 +145,10 @@ def _iter_marked(path: Path, baseline: bool, rates: dict[str, float]):
             g = json.loads(line)
             pick = {}
             h = zlib.crc32(g["id"].encode()) % 10000 / 10000.0
-            for side in ("wr", "br"):
+            for side, elo_tag in (("wr", "we"), ("br", "be")):
                 key = g.get(side) if not baseline else "BASE"
-                if key:
-                    pick[key] = h < rates.get(key, 1.0)
+                if key and (baseline or (g.get(elo_tag) or 0) >= MIN_ELO):
+                    pick[side] = h < rates.get(key, 1.0)
             if any(pick.values()):
                 g["_pick"], g["baseline"] = pick, baseline
                 yield json.dumps(g, ensure_ascii=False)
@@ -160,28 +161,34 @@ def count_games(path: Path) -> Counter:
     with open(path, encoding="utf-8") as f:
         for line in f:
             g = json.loads(line)
-            for side in ("wr", "br"):
-                if g.get(side):
+            for side, elo_tag in (("wr", "we"), ("br", "be")):
+                if g.get(side) and (g.get(elo_tag) or 0) >= MIN_ELO:
                     n[g[side]] += 1
     return n
 
 
 def propensity(acc: Counter, phase: str, feature: str) -> tuple[float, float]:
+    """(played / expected at random, times played)."""
     a, e = acc[f"{phase}.{feature}.actual"], acc[f"{phase}.{feature}.expected"]
-    return (a + PSEUDO) / (e + PSEUDO) if e + PSEUDO else 1.0, e
+    return (a / e if e > 0 else 1.0), a
 
 
 def build_weights(groups: dict[str, Counter]) -> dict[str, dict[str, float]]:
+    """A region's weight is its propensity relative to the baseline's, with the log of that ratio shrunk by
+    n / (n + 50), n = how often the region played the feature, so a thin sample stays near 1."""
     base = groups.get("BASE", Counter())
     weights = {p: {f: 1.0 for f in FEATURES} for p in PHASES}
     regions = [r for r in REGIONS if r in groups]
     for p in PHASES:
         for f in FEATURES:
-            b, _ = propensity(base, p, f)
-            logs = [math.log(propensity(groups[r], p, f)[0] / b) for r in regions] if base else []
+            b, b_n = propensity(base, p, f)
+            logs = []
+            for r in regions:
+                raw, n = propensity(groups[r], p, f)
+                if base and b > 0 and raw > 0:
+                    logs.append(math.log(raw / b) * n / (n + PSEUDO))
             if logs:
-                w = math.exp(sum(logs) / len(logs))
-                weights[p][f] = round(min(CLAMP[1], max(CLAMP[0], w)), 3)
+                weights[p][f] = round(min(CLAMP[1], max(CLAMP[0], math.exp(sum(logs) / len(logs)))), 3)
     return weights
 
 
@@ -251,8 +258,9 @@ def build_style(data_dir: Path, workers: int = 12, games_per_group: int = 4000, 
                 groups[k].update(c)
     weights = build_weights(groups)
     habits = habit_table(groups)
-    notes = [f"sampled up to {games_per_group} games per region; baseline = {int(groups['BASE']['games'] / 2) if 'BASE' in groups else 0} master games",
-             "weights: region propensity / baseline propensity, shrunk toward 1 (pseudo-count 50), clamped to 0.6-1.6, geometric mean over regions"]
+    notes = [f"only region players rated {MIN_ELO}+ are measured, to match the {MIN_ELO}+ baseline (their weaker and older games would measure skill, not style)",
+             f"sampled up to {games_per_group} games per region; baseline = {int(groups['BASE']['games'] / 2) if 'BASE' in groups else 0} master games",
+             "weights: region propensity / baseline propensity, log-ratio shrunk by n / (n + 50), clamped to 0.6-1.6, geometric mean over regions"]
     write_style_toml(data_dir / "style.toml", weights, habits, notes)
     log(f"style: weights {weights} ({time.time() - started:.0f} s)")
     return {"weights": weights, "habits": habits, "sampled": {k: v["games"] for k, v in groups.items()}}

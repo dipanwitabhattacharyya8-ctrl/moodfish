@@ -86,6 +86,7 @@ def process_games(blobs, source: str, index: PlayerIndex, limit: int | None = No
             stats["dropped_illegal"] += 1
             continue
         wkey, bkey = name_key(wname), name_key(bname)
+        wkey, bkey = index.canonical.get(wkey, wkey), index.canonical.get(bkey, bkey)
         moves_text = " ".join(moves)
         record = {
             "id": pgn.game_key(wkey, bkey, date, moves_text), "src": source, "date": date,

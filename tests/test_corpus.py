@@ -213,3 +213,27 @@ def test_report_reads_a_small_corpus(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert "France" in text and "thin" in text and "non-commercial" in text and "Lumbra" in text
     assert "1.e4" in text or "C50" in text
+
+
+def test_historical_aliases_make_one_game_under_two_spellings(tmp_path):
+    from moodfish.corpus.players import load_hand_lists
+    (tmp_path / "players_historical.csv").write_text(
+        "name,region,from,to,aliases,source\n"
+        '"Bannerjee, Moheschunder",BEN,,,"Bonnerjee, Mohishunder|Mahescandra",test\n', encoding="utf-8")
+    idx = PlayerIndex()
+    load_hand_lists(idx, tmp_path)
+    a = pgn_text(white="Cochrane, John", black="Bonnerjee, Mohishunder", seed=9, date="1851.??.??")
+    b = pgn_text(white="Cochrane, John", black="Mahescandra", seed=9, date="1851.??.??")
+    (ra,), _, _ = run_process([a], idx)
+    (rb,), _, _ = run_process([b], idx)
+    assert ra["br"] == rb["br"] == "BEN" and ra["id"] == rb["id"]
+    assert idx.region_of(None, "Mahescandra", "1851.01.01") == "BEN"
+
+
+def test_style_weight_is_not_distorted_by_sample_size():
+    # Same propensity (11x a random pick) in a big baseline and a small region: the weight must stay 1.
+    base = Counter({"opening.castle.actual": 4280, "opening.castle.expected": 386.0})
+    small = Counter({"opening.castle.actual": 428, "opening.castle.expected": 38.6})
+    assert style.build_weights({"BASE": base, "FRA": small})["opening"]["castle"] == pytest.approx(1.0, abs=0.01)
+    keen = Counter({"opening.castle.actual": 642, "opening.castle.expected": 38.6})   # 1.5x the baseline's habit
+    assert 1.3 < style.build_weights({"BASE": base, "FRA": keen})["opening"]["castle"] <= style.CLAMP[1]

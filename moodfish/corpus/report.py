@@ -12,7 +12,7 @@ from pathlib import Path
 
 import chess
 
-from moodfish.corpus.players import REGIONS, name_key
+from moodfish.corpus.players import REGIONS, name_key, year_of
 
 ERAS = [("before 1900", 0, 1899), ("1900-1945", 1900, 1945), ("1946-1969", 1946, 1969),
         ("1970-1999", 1970, 1999), ("2000-2009", 2000, 2009), ("2010-2019", 2010, 2019), ("2020 on", 2020, 9999)]
@@ -49,8 +49,9 @@ def scan_games(path: Path) -> dict:
     eras: dict[str, Counter] = defaultdict(Counter)
     sources: dict[str, Counter] = defaultdict(Counter)
     elos: dict[str, list[int]] = defaultdict(list)
-    openings: dict[tuple[str, str], Counter] = defaultdict(Counter)
-    lines: dict[tuple[str, str, str], Counter] = defaultdict(Counter)
+    openings: dict[tuple[str, str], Counter] = defaultdict(Counter)   # (region, colour) -> first six plies
+    ecos: dict[tuple[str, str, str], Counter] = defaultdict(Counter)  # (region, colour, line) -> ECO tags seen
+    early_bengal: Counter = Counter()                                  # Bengal players' games before 1900
     lengths: dict[str, list[int]] = defaultdict(list)
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -66,13 +67,16 @@ def scan_games(path: Path) -> dict:
                 sources[region][g.get("src", "?")] += 1
                 if elo:
                     elos[region].append(elo)
-                eco = g.get("eco") or "?"
-                openings[(region, colour)][eco] += 1
-                lines[(region, colour, eco)][" ".join(moves[:6])] += 1
+                line = " ".join(moves[:6])
+                openings[(region, colour)][line] += 1
+                if g.get("eco"):
+                    ecos[(region, colour, line)][g["eco"]] += 1
+                if region == "BEN" and (year_of(g.get("date", "")) or 9999) < 1900:
+                    early_bengal[name or "?"] += 1
                 lengths[region].append(len(moves))
             games["all"] += 1
     return {"games": games, "sides": sides, "players": players, "eras": eras, "sources": sources, "elos": elos,
-            "openings": openings, "lines": lines, "lengths": lengths}
+            "openings": openings, "ecos": ecos, "early_bengal": early_bengal, "lengths": lengths}
 
 
 def san_line(uci_line: str) -> str:
@@ -123,8 +127,8 @@ def build_report(data_dir: Path, log=print) -> Path:
             "| Region | Games (sides) | Players | Median Elo | Median plies | Thin? |", "|---|---:|---:|---:|---:|---|"]
     for r, name in REGIONS.items():
         n = scan["sides"][r]
-        elo = statistics.median(scan["elos"][r]) if scan["elos"][r] else "-"
-        plies = statistics.median(scan["lengths"][r]) if scan["lengths"][r] else "-"
+        elo = round(statistics.median(scan["elos"][r])) if scan["elos"][r] else "-"
+        plies = round(statistics.median(scan["lengths"][r])) if scan["lengths"][r] else "-"
         out.append(f"| {name} | {n:,} | {len(scan['players'][r]):,} | {elo} | {plies} | {'**thin**' if n < THIN_GAMES else ''} |")
     out += ["", f"Regions under {THIN_GAMES:,} games are marked thin; the brief expected thin data for Japan, South Korea and Malaysia.", ""]
 
@@ -142,21 +146,30 @@ def build_report(data_dir: Path, log=print) -> Path:
         out.append(f"| {name} | " + " | ".join(f"{scan['sources'][r][s]:,}" for s in all_sources) + " |")
     out.append("")
 
-    out += ["## Top openings per region (by ECO code of the region player's games)", ""]
+    out += ["## Top openings per region (the most common first three moves each, as the region player's colour)", "",
+            "ECO tags in the sources are unreliable (many games carry none or a catch-all code), so openings are counted by the actual first six plies; "
+            "the usual ECO tag is shown when there is one.", ""]
     for r, name in REGIONS.items():
         out.append(f"### {name}")
         for colour in ("white", "black"):
-            top = scan["openings"][(r, colour)].most_common(5)
-            if not top:
+            counter = scan["openings"][(r, colour)]
+            total = sum(counter.values())
+            if not total:
                 continue
-            total = sum(scan["openings"][(r, colour)].values())
             parts = []
-            for eco, n in top:
-                line = scan["lines"][(r, colour, eco)].most_common(1)
-                example = f" ({san_line(line[0][0])})" if line else ""
-                parts.append(f"{eco}{example} {n / total:.0%}")
+            for line, n in counter.most_common(5):
+                eco = scan["ecos"][(r, colour, line)].most_common(1)
+                parts.append(f"{san_line(line)}{f' [{eco[0][0]}]' if eco else ''} {n / total:.1%}")
             out.append(f"- As {colour}: " + "; ".join(parts))
         out.append("")
+
+    early = scan["early_bengal"]
+    out += ["## Bengal before 1900 (the Calcutta games, Addendum G's check)", "",
+            f"{sum(early.values()):,} games of 19th-century Bengal players are in the corpus, all from Lumbra's Gigabase: "
+            + ", ".join(f"{n} ({c:,})" for n, c in early.most_common(6)) + ". "
+            "Moheschunder Bannerjee appears there as 'Bonnerjee, Mohishunder' and 'Mahescandra' (the same games under two names, merged), "
+            "Shyamacharan Ghatak as 'Somacarana' (chessgames.com: aka Somacarana Guttock); their games are against John Cochrane in Calcutta, 1848-1860. "
+            "No separate download was needed.", ""]
 
     out += ["## How much each region shapes the blended book", ""]
     if contribution is None:

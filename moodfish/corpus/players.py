@@ -64,6 +64,7 @@ class PlayerIndex:
     exceptions: dict[str, list[Exception_]] = field(default_factory=dict)      # FIDE ID -> ranges
     exception_names: dict[str, list[Exception_]] = field(default_factory=dict)  # name_key -> ranges
     counts: dict[str, int] = field(default_factory=dict)         # players per region
+    canonical: dict[str, str] = field(default_factory=dict)      # historical alias name_key -> the player's main name_key
 
     def region_of(self, fide_id: str | None, name: str, date: str = "") -> str | None:
         """The region this player counts for in a game on `date` ('YYYY.MM.DD', maybe with ?s), or None."""
@@ -175,6 +176,7 @@ def load_hand_lists(index: PlayerIndex, data_dir: Path) -> dict[str, int]:
         for alias in (r.get("aliases") or "").split("|"):
             if alias.strip():
                 index.historical[name_key(alias)] = index.historical[key]
+                index.canonical[name_key(alias)] = key   # so one game under two spellings is one game
     for r in _read_csv(data_dir / "players_exceptions.csv"):
         region = (r.get("region") or "").strip() or None
         if region is not None and region not in REGIONS:
