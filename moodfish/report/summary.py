@@ -48,6 +48,8 @@ def roll_lines(rolls: dict, preset: str) -> list[str]:
              f"{rolls['played']} became blunders ({rolls['blunders_per_game']:.2f} per game)."]
     if rolls["execution"] is not None:
         lines.append(f"Execution rate (played / fired): {rolls['execution']:.0%}.")
+    if rolls.get("sources"):
+        lines.append("Blunders came from: " + ", ".join(f"{k} {v}" for k, v in sorted(rolls["sources"].items())) + " (H3: Maia first, glance as the fallback).")
     if rolls["reasons"]:
         lines.append("Fired rolls without a blunder: " + "; ".join(
             f"{REASONS.get(k, k)} [{k}]: {v}" for k, v in sorted(rolls["reasons"].items(), key=lambda kv: -kv[1])) + ".")

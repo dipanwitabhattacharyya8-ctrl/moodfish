@@ -29,7 +29,8 @@ CAP = 1000  # centipawn cap, as in the brief (missing a mate = a 1000 cp loss at
 PIECE_VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
 # Decision-log fields copied onto each graded move (F1, F2 and Maia diagnostics).
 LOG_FIELDS = ("blunder_roll", "blunder_fired", "blunder_reason", "blunder_note", "mate_in", "mate_find_roll",
-              "mate_miss_override", "mate_miss_source", "mate_miss_blocked", "prior", "maia_p", "maia_covered")
+              "mate_miss_override", "mate_miss_source", "mate_miss_blocked", "prior", "maia_p", "maia_covered",
+              "own_loss_cp", "blunder_source", "blunder_maia_reason")
 
 
 class MaiaOpponent:

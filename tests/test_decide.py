@@ -152,11 +152,20 @@ def test_seeded_decisions_are_reproducible(cfg):
 
 # ----- Addendum D4 and D5 ----------------------------------------------------
 
-def test_tilt_lowers_the_rating_but_does_not_widen_the_window(cfg):
+def test_tilt_lowers_the_rating_and_widens_the_window_only_when_asked(cfg):
     calm, tilted = make_game(cfg).mood, make_game(cfg).mood
     tilted.tilt_length = tilted.tilt_left = 4
     assert current_elo(cfg, 1600, "middlegame", tilted) == current_elo(cfg, 1600, "middlegame", calm) - 250
-    assert veto_window(cfg, "middlegame", tilted) == veto_window(cfg, "middlegame", calm)
+    rating_only = dict(cfg, tilt=dict(cfg["tilt"], veto_extra_cp=0))
+    assert veto_window(rating_only, "middlegame", tilted) == veto_window(rating_only, "middlegame", calm)
+    # H1: with the widening on, the extra window fades out linearly with the penalty.
+    widening = dict(cfg, tilt=dict(cfg["tilt"], veto_extra_cp=60))
+    base = veto_window(widening, "middlegame", calm)
+    assert veto_window(widening, "middlegame", tilted) == base + 60
+    tilted.tilt_left = 2
+    assert veto_window(widening, "middlegame", tilted) == base + 30
+    tilted.tilt_left = 0
+    assert veto_window(widening, "middlegame", tilted) == base
 
 
 def test_warmup_and_fatigue_widen_the_window_but_not_the_rating(cfg):
@@ -340,3 +349,63 @@ def test_a_blunder_comes_before_the_mate_roll(cfg):
     deep = dict(MATING, d3h7=Cp(700))              # missing the mate for +7: a 300 cp "blunder"
     d = decide(MID.copy(), make_game(c, blunders=1), c, FakeGrader(deep, {"d3h7": 100}))
     assert d.kind == "blunder" and d.move.uci() == "d3h7" and "mate_find_roll" not in d.details
+
+
+# ----- Addendum H: Maia-first blunders (H3), own loss (H4), miss pool (H2) ---------
+
+def test_h3_blunder_comes_from_maia_first_and_the_source_is_logged(cfg):
+    # f3e5 (-120, a 160 cp loss) is in the band and Maia likes it, but no glance search mentions it.
+    d = decide(MID.copy(), make_game(cfg, blunders=1), blunder_cfg(cfg), FakeGrader(DEEP, GLANCE),
+               maia=fake_maia({"f3e5": 0.3, "d3h7": 0.1}))
+    assert d.kind == "blunder" and d.move.uci() == "f3e5"
+    assert d.details["blunder_source"] == "maia" and d.details["maia_p"] == 0.3
+
+
+def test_h3_a_move_below_maia_min_prob_is_not_a_maia_blunder(cfg):
+    c = blunder_cfg(cfg)
+    assert c["blunders"]["maia_min_prob"] == 0.02
+    d = decide(MID.copy(), make_game(c, blunders=1), c, FakeGrader(DEEP, GLANCE), maia=fake_maia({"f3e5": 0.019}))
+    # Nothing qualifies, so the glance candidates are used (Maia then picks among them).
+    assert d.kind == "blunder" and d.details["blunder_source"] == "glance" and d.move.uci() == "d3h7"
+    lower = dict(c, blunders=dict(c["blunders"], maia_min_prob=0.01))
+    d = decide(MID.copy(), make_game(lower, blunders=1), lower, FakeGrader(DEEP, GLANCE), maia=fake_maia({"f3e5": 0.019}))
+    assert d.details["blunder_source"] == "maia" and d.move.uci() == "f3e5"
+
+
+def test_h3_a_maia_blunder_never_allows_mate_and_falls_back_with_a_reason(cfg):
+    c = blunder_cfg(cfg)
+    deep = dict(DEEP, f3e5=Mate(-2))
+    d = decide(MID.copy(), make_game(c, blunders=1), c, FakeGrader(deep, GLANCE), maia=fake_maia({"f3e5": 0.9, "c3d5": 0.1}))
+    assert d.kind == "blunder" and d.move.uci() == "c3d5" and d.details["blunder_source"] == "maia"
+    none_fits = {m: Cp(-700) for m in ("e1g1", "a2a3", "h2h3", "d1e2")}
+    none_fits.update(f3e5=Mate(-2), c3d5=Mate(-3), d3h7=Mate(-4))
+    d = decide(MID.copy(), make_game(c, blunders=1), c, FakeGrader(none_fits, GLANCE), maia=fake_maia({"f3e5": 0.9}))
+    assert d.kind != "blunder" and d.details["blunder_reason"] == "allows_mate"
+    assert d.details["blunder_maia_reason"] == "allows_mate"
+
+
+def test_h3_without_maia_the_glance_source_is_used(cfg):
+    d = decide(MID.copy(), make_game(cfg, blunders=1), blunder_cfg(cfg), FakeGrader(DEEP, GLANCE))
+    assert d.kind == "blunder" and d.details["blunder_source"] == "glance"
+
+
+def test_h4_every_search_decision_logs_the_engines_own_loss(cfg):
+    d = decide(MID.copy(), make_game(cfg, 3), cfg, FakeGrader(DEEP))
+    assert d.details["own_loss_cp"] == 40 - DEEP[d.move.uci()].score()
+    d = decide(MID.copy(), make_game(cfg, blunders=1), blunder_cfg(cfg), FakeGrader(DEEP, GLANCE))
+    assert d.details["own_loss_cp"] == d.details["loss_cp"] > 150
+    d = decide(MID.copy(), make_game(mate_cfg(cfg, 1.0)), mate_cfg(cfg, 1.0), FakeGrader(MATING))
+    assert d.details["own_loss_cp"] == 0
+
+
+def test_h2_a_mate_miss_is_drawn_from_maias_whole_distribution(cfg):
+    c = mate_cfg(cfg, 0.0, k=2)
+    # Stockfish's own top moves are only the two that mate; the rest are known only via root_moves.
+    grader = FakeGrader(MATING, multipv_only={"e1g1", "a2a3"})
+    maia = fake_maia({"e1g1": 0.5, "a2a3": 0.2, "d1e2": 0.15, "h2h3": 0.1})
+    seen = collections.Counter()
+    for s in range(100):
+        d = decide(MID.copy(), make_game(c, s), c, grader, maia=maia)
+        assert d.kind == "mate_miss" and d.details["mate_miss_source"] == "maia_top"
+        seen[d.move.uci()] += 1
+    assert set(seen) == {"d1e2", "h2h3"}

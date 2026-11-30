@@ -86,6 +86,7 @@ DEFAULTS: dict[str, Any] = {
         "min_loss_cp": 150,
         "max_loss_cp": 500,
         "phase_weight": {"opening": 0.3, "middlegame": 1.0, "endgame": 0.05},
+        "maia_min_prob": 0.02,       # H3: a move must be at least this likely for Maia to be a blunder source
         "glance_depth": 2,
         "glance_candidates": 10,
         "glance_max_loss_cp": 80,
@@ -93,7 +94,8 @@ DEFAULTS: dict[str, Any] = {
     "tilt": {
         "min_moves": 3,
         "max_moves": 6,
-        "elo_penalty": 250,          # tilt lowers the effective rating only (D4); no window widening
+        "elo_penalty": 250,          # tilt lowers the effective rating...
+        "veto_extra_cp": 60,         # ...and (H1) widens the veto window, fading out with the penalty
         "on_eval_drop": False,
         "eval_drop_cp": 200,
     },
@@ -192,6 +194,10 @@ def validate(cfg: dict) -> None:
         problems.append("blunders.min must be between 0 and blunders.max")
     if not 0 <= b["min_loss_cp"] <= b["max_loss_cp"]:
         problems.append("blunders.min_loss_cp must be <= blunders.max_loss_cp")
+    if not 0.0 <= b["maia_min_prob"] <= 1.0:
+        problems.append("blunders.maia_min_prob must be between 0 and 1")
+    if t["veto_extra_cp"] < 0:
+        problems.append("tilt.veto_extra_cp must not be negative")
     if not 0 < t["min_moves"] <= t["max_moves"]:
         problems.append("tilt.min_moves must be between 1 and tilt.max_moves")
     if not 0.0 <= cfg["mate"]["find_mate_probability"] <= 1.0:

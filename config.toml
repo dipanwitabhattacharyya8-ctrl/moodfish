@@ -110,7 +110,8 @@ endgame = 0.05
 [tilt]
 min_moves = 3
 max_moves = 6
-elo_penalty = 250         # tilt lowers the effective rating only (D4)
+elo_penalty = 250         # tilt lowers the effective rating...
+veto_extra_cp = 0         # ...and (H1) widens the veto window by up to this much, fading out. 0 = rating only (the m2 baseline); 60 from the final runs
 on_eval_drop = false      # also tilt when the opponent's move drops our eval by eval_drop_cp
 eval_drop_cp = 200
 

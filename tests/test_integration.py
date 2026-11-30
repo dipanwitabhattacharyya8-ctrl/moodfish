@@ -79,6 +79,57 @@ def test_seeded_games_are_reproducible(fast_config, tmp_path):
     assert a == b
 
 
+BUSY = """extends = '{base}'
+[phases.depth]
+opening = 6
+middlegame = 7
+endgame = 9
+[blunders]
+clean_game_chance = 0.0
+min = 2
+max = 2
+chance_per_move = 0.5
+first_move = 3
+[mate]
+find_mate_probability = 0.5
+"""
+
+
+def _stable(record: dict) -> dict:
+    """A decision-log record without the wall-clock time (the only part that may differ)."""
+    return {k: v for k, v in record.items() if k not in ("time", "time_ms", "seconds")}
+
+
+def test_h4_same_seed_gives_identical_moves_and_decision_logs(tmp_path):
+    """H4: same Seed, fresh session state, one Stockfish thread, Maia on the CPU and fixed-depth
+    searches: identical moves and identical decision logs, apart from timestamps. The settings make
+    blunders fire often, so Maia's and the glance search's choices are covered too."""
+    import json
+    config = tmp_path / "busy.toml"
+    config.write_text(BUSY.format(base=(REPO / "config.toml").as_posix()))
+
+    def run(tag):
+        log = tmp_path / f"{tag}.jsonl"
+        eng = open_engine(config, Seed=777, SessionFile=str(tmp_path / f"{tag}.json"), LogFile=str(log))
+        board, moves = chess.Board(), []
+        try:
+            while not board.is_game_over() and len(moves) < 40:
+                result = eng.play(board, chess.engine.Limit(depth=20), game="g1")
+                board.push(result.move)
+                moves.append(result.move.uci())
+        finally:
+            eng.quit()
+        rows = [_stable(json.loads(line)) for line in log.read_text(encoding="utf-8").splitlines()]
+        return moves, rows
+
+    moves_a, log_a = run("a")
+    moves_b, log_b = run("b")
+    assert moves_a == moves_b
+    assert log_a == log_b
+    assert any(r.get("kind") == "blunder" for r in log_a), "the test should exercise the blunder path"
+    assert any(r.get("prior") == "maia" for r in log_a), "the test should exercise Maia"
+
+
 @pytest.fixture
 def deep_config(tmp_path):
     """Searches so deep that only `stop` ends them."""

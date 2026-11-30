@@ -2,9 +2,11 @@
 
 Stockfish judges moves; Maia says how likely a human at the current level is to play
 each one. Until milestone 3.5 (D4), normal moves come from Stockfish's candidates inside
-the veto window, weighted by Maia, and blunders come from "glance" candidates (moves a
-depth 1-2 search likes but the full search refutes), taking the one Maia rates most
-likely. A forced mate is found with `mate.find_mate_probability` (F1).
+the veto window, weighted by Maia. Blunders (H3) come first from Maia: the most likely move
+in the blunder loss band that Maia gives at least `blunders.maia_min_prob`; if none
+qualifies, from "glance" candidates (moves a depth 1-2 search likes but the full search
+refutes), taking the one Maia rates most likely. A forced mate is found with
+`mate.find_mate_probability` (F1).
 
 Without Maia, a stand-in prior is used: a softmax over Stockfish's candidates whose
 temperature depends on the current Elo.
@@ -129,9 +131,10 @@ def current_elo(cfg: dict, base_elo: float, phase: str, mood: Mood) -> float:
 
 
 def veto_window(cfg: dict, phase: str, mood: Mood) -> float:
-    """Acceptance window in cp. Warm-up and fatigue (session model, D1) widen it; form and
-    tilt do not (they move the rating instead, D4)."""
-    return cfg["veto"]["max_loss_cp"][phase] + mood.warmup_cp + mood.fatigue_cp
+    """Acceptance window in cp. Warm-up and fatigue (session model, D1) widen it, and so does
+    tilt (H1, fading out with the rating penalty). Form only moves the rating."""
+    return (cfg["veto"]["max_loss_cp"][phase] + mood.warmup_cp + mood.fatigue_cp
+            + cfg["tilt"]["veto_extra_cp"] * mood.tilt_factor())
 
 
 def decide(
@@ -222,13 +225,14 @@ def decide(
     fired = eligible and streams["blunder"].random() < b["chance_per_move"] * b["phase_weight"][phase]
     details.update(blunder_roll=eligible, blunder_fired=fired, blunder_reason=None)
     if fired:
-        search = find_glance_blunder(board, cands, cfg, grader, think_time, depth, probs)
+        search = find_blunder(board, cands, cfg, grader, think_time, depth, probs)
         found = search.found
         if found is not None:
             mood.blunders_left -= 1
             mood.start_tilt(cfg, streams["tilt"])
             game.last_expected = found.capped
-            details["loss_cp"] = best.capped - found.capped
+            details["loss_cp"] = details["own_loss_cp"] = best.capped - found.capped
+            details["blunder_source"] = search.source
             # What the report needs to say why it looked fine: the shallow scores vs the deep ones.
             details.update(best_cp=best.capped, played_cp=found.capped,
                            glance_cp=search.glance_cp, glance_best_cp=search.glance_best_cp)
@@ -236,6 +240,8 @@ def decide(
                 details["maia_p"] = round(probs.get(found.move, 0.0), 4)
             return Decision(found.move, "blunder", phase, elo, window, found, details)
         details.update(blunder_reason=search.reason, blunder_deferred=True)
+        if search.maia_reason:
+            details["blunder_maia_reason"] = search.maia_reason
         if search.note:
             details["blunder_note"] = search.note
 
@@ -250,13 +256,14 @@ def decide(
                 mood.advance_tilt()
                 game.last_expected = miss.capped
                 details.update(mate_miss_override=True, mate_miss_source=source,
-                               loss_cp=best.capped - miss.capped)
+                               loss_cp=best.capped - miss.capped, own_loss_cp=best.capped - miss.capped)
                 if probs:
                     details["maia_p"] = round(probs.get(miss.move, 0.0), 4)
                 return Decision(miss.move, "mate_miss", phase, elo, window, miss, details)
             details.update(mate_miss_blocked=blocked, mate_miss_source=source)
         mood.advance_tilt()
         game.last_expected = best.capped
+        details["own_loss_cp"] = 0
         return Decision(best.move, "mate", phase, elo, window, best, details)
 
     # 8. Normal move: human likelihood x veto x style x best-move damping, then sample.
@@ -278,6 +285,7 @@ def decide(
         details["selection_fallback"] = "stockfish_best"  # D5: until A5 candidate sets exist (3.5)
     mood.advance_tilt()
     game.last_expected = chosen.capped
+    details["own_loss_cp"] = best.capped - chosen.capped  # the engine's own estimate (H4), at its search depth
     if probs:
         details.update(maia_p=round(probs.get(chosen.move, 0.0), 4),
                        maia_covered=round(sum(probs.get(c.move, 0.0) for c in pool), 4))
@@ -291,6 +299,8 @@ class BlunderSearch:
     found: Candidate | None = None
     reason: str | None = None  # F2: no_move_in_range | allows_mate | other
     note: str | None = None
+    source: str | None = None  # H3: maia | glance
+    maia_reason: str | None = None  # why Maia gave nothing, when the glance search was tried next
     glance_cp: int | None = None
     glance_best_cp: int | None = None
 
@@ -304,6 +314,56 @@ def score_moves(board: chess.Board, moves: list[chess.Move], grader: GraderLike,
         grader.analyse(board, chess.engine.Limit(depth=depth, time=time_limit),
                        multipv=len(moves), root_moves=moves), board.turn)
     return {c.move: c for c in scored}
+
+
+def find_blunder(
+    board: chess.Board,
+    cands: list[Candidate],
+    cfg: dict,
+    grader: GraderLike,
+    think_time: float | None,
+    depth: int,
+    probs: dict | None = None,
+) -> BlunderSearch:
+    """H3: Maia first, glance candidates as the fallback."""
+    maia_result = find_maia_blunder(board, cands, cfg, grader, think_time, depth, probs) if probs else None
+    if maia_result is not None and maia_result.found is not None:
+        return maia_result
+    result = find_glance_blunder(board, cands, cfg, grader, think_time, depth, probs)
+    if maia_result is not None:
+        result.maia_reason = maia_result.reason
+        if result.found is None and result.reason == "no_move_in_range" and maia_result.reason == "allows_mate":
+            result.reason = "allows_mate"
+    return result
+
+
+def find_maia_blunder(
+    board: chess.Board,
+    cands: list[Candidate],
+    cfg: dict,
+    grader: GraderLike,
+    think_time: float | None,
+    depth: int,
+    probs: dict,
+) -> BlunderSearch:
+    """The move a human at this level is most likely to play among those that lose between
+    min_loss_cp and max_loss_cp, counting only moves Maia gives at least `maia_min_prob`.
+    Never one that allows a forced mate."""
+    b = cfg["blunders"]
+    likely = [m for m, p in probs.items() if p >= b["maia_min_prob"]]
+    deep = {c.move: c for c in cands}
+    score_time = 0.2 * think_time if think_time else None
+    deep.update(score_moves(board, [m for m in likely if m not in deep], grader, depth, score_time))
+    best_capped = max(c.capped for c in deep.values())
+    in_range = [m for m in likely if m in deep
+                and b["min_loss_cp"] <= best_capped - deep[m].capped <= b["max_loss_cp"]]
+    if not in_range:
+        return BlunderSearch(reason="no_move_in_range")
+    safe = [m for m in in_range if not deep[m].allows_mate]
+    if not safe:
+        return BlunderSearch(reason="allows_mate")
+    chosen = max(safe, key=lambda m: (probs[m], m.uci()))
+    return BlunderSearch(found=deep[chosen], source="maia")
 
 
 def find_glance_blunder(
@@ -341,7 +401,7 @@ def find_glance_blunder(
         return BlunderSearch(reason="allows_mate")
     # safe[] is ordered best-looking first; max() keeps that order for ties.
     g, d = max(safe, key=lambda pair: probs.get(pair[0].move, 0.0)) if probs else safe[0]
-    return BlunderSearch(found=d, glance_cp=g.capped, glance_best_cp=glance_best)
+    return BlunderSearch(found=d, glance_cp=g.capped, glance_best_cp=glance_best, source="glance")
 
 
 def deliberate_miss(
