@@ -1,0 +1,14 @@
+extends = 'config.toml'
+
+[maia]
+base_elo = 1000
+
+[veto.max_loss_cp]
+opening = 150
+middlegame = 200
+endgame = 100
+
+[blunders]
+clean_game_chance = 0.2
+max = 4
+chance_per_move = 0.08

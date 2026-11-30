@@ -1,0 +1,336 @@
+"""The UCI front end that the chess GUI talks to."""
+
+from __future__ import annotations
+
+import json
+import random
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Callable, TextIO
+
+import chess
+import chess.engine
+
+from moodfish import __version__
+from moodfish.book import Book
+from moodfish.config import ConfigError, default_config_path, load_config, resolve_path
+from moodfish.decide import ELO_MAX, ELO_MIN, Decision, Game, decide
+from moodfish.grader import Grader, find_stockfish
+from moodfish.mood import Mood
+from moodfish.timeman import GoParams, parse_go, think_time
+
+ENGINE_NAME = f"Moodfish {__version__}"
+
+GraderFactory = Callable[[dict], object]
+
+
+def default_grader_factory(cfg: dict) -> Grader:
+    e = cfg["engine"]
+    path = find_stockfish(resolve_path(cfg, e["stockfish_path"]))
+    if path is None:
+        where = e["stockfish_path"] or "engines/, PATH or a winget install"
+        raise FileNotFoundError(f"Stockfish not found ({where}); set [engine] stockfish_path in config.toml")
+    return Grader(path, e["threads"], e["hash_mb"])
+
+
+class UciEngine:
+    def __init__(self, out: TextIO | None = None, grader_factory: GraderFactory = default_grader_factory):
+        self.out = out or sys.stdout
+        self._out_lock = threading.Lock()
+        self.grader_factory = grader_factory
+        self.options = {"ConfigFile": "", "BaseElo": None, "Seed": 0, "Debug": False, "LogFile": ""}
+        self.cfg: dict | None = None
+        self._cfg_key: tuple | None = None
+        self.grader = None
+        self._grader_key: tuple | None = None
+        self.book: Book | None = None
+        self._book_key: tuple | None = None
+        self.board = chess.Board()
+        self.game: Game | None = None
+        self.game_index = 0
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+
+    # ----- output -------------------------------------------------------
+    def send(self, line: str) -> None:
+        with self._out_lock:
+            self.out.write(line + "\n")
+            self.out.flush()
+
+    def error(self, msg: str) -> None:
+        self.send(f"info string error: {msg}")
+
+    @property
+    def debug(self) -> bool:
+        return bool(self.options["Debug"] or (self.cfg and self.cfg["output"]["debug"]))
+
+    # ----- setup ----------------------------------------------------------
+    def _config_path(self) -> tuple[Path, bool]:
+        if self.options["ConfigFile"]:
+            return Path(self.options["ConfigFile"]), True
+        return default_config_path(), False
+
+    def ensure_ready(self) -> None:
+        """Load or reload the config if its file changed; start Stockfish and the book."""
+        path, required = self._config_path()
+        try:
+            mtime = path.stat().st_mtime if path.exists() else None
+        except OSError:
+            mtime = None
+        key = (str(path), mtime)
+        if self.cfg is None or key != self._cfg_key:
+            try:
+                self.cfg = load_config(path, required=required)
+            except ConfigError as e:
+                self.error(str(e))
+                if self.cfg is None:
+                    self.cfg = load_config(None)
+            self._cfg_key = key
+        cfg = self.cfg
+        e = cfg["engine"]
+        gkey = (e["stockfish_path"], cfg["_base_dir"])
+        if self.grader is None or gkey != self._grader_key:
+            if self.grader is not None:
+                self._close_grader()
+            try:
+                self.grader = self.grader_factory(cfg)
+                self._grader_key = gkey
+            except Exception as exc:
+                self.grader = None
+                self.error(str(exc))
+        elif hasattr(self.grader, "configure") and (
+                getattr(self.grader, "threads", None), getattr(self.grader, "hash_mb", None)) != (
+                e["threads"], e["hash_mb"]):
+            self.grader.configure(e["threads"], e["hash_mb"])
+        b = cfg["book"]
+        bpath = resolve_path(cfg, b["path"]) if b["enabled"] else None
+        bkey = (str(bpath), b["max_ply"], b["min_games"])
+        if bkey != self._book_key:
+            self.book = None
+            if bpath is not None:
+                try:
+                    self.book = Book.load(bpath, b["max_ply"], b["min_games"])
+                except (OSError, ValueError) as exc:
+                    self.error(f"book: {exc}")
+            self._book_key = bkey
+
+    def new_game(self) -> None:
+        self.ensure_ready()
+        self.game_index += 1
+        seed = int(self.options["Seed"])
+        rng = random.Random(f"{seed}:{self.game_index}") if seed else random.Random()
+        self.game = Game(Mood.roll(self.cfg, rng), rng)
+        if self.grader is not None and hasattr(self.grader, "new_game"):
+            self.grader.new_game()
+
+    def _close_grader(self) -> None:
+        if self.grader is not None and hasattr(self.grader, "close"):
+            self.grader.close()
+        self.grader = None
+
+    # ----- command loop -----------------------------------------------------
+    def run(self, stream: TextIO) -> None:
+        for line in iter(stream.readline, ""):
+            if not self.handle(line):
+                break
+        self.shutdown()
+
+    def handle(self, line: str) -> bool:
+        """Process one command line; False means quit."""
+        tokens = line.replace("﻿", "").strip().split()
+        if not tokens:
+            return True
+        cmd, args = tokens[0], tokens[1:]
+        if cmd == "uci":
+            self.cmd_uci()
+        elif cmd == "isready":
+            if not self.thinking:
+                self.ensure_ready()
+            self.send("readyok")
+        elif cmd == "setoption":
+            self.cmd_setoption(args)
+        elif cmd == "ucinewgame":
+            self.stop_search()
+            self.new_game()
+        elif cmd == "position":
+            self.stop_search()
+            self.cmd_position(args)
+        elif cmd == "go":
+            self.cmd_go(args)
+        elif cmd == "stop":
+            self.stop_search()
+        elif cmd == "quit":
+            return False
+        elif cmd in ("debug", "ponderhit", "register"):
+            if cmd == "ponderhit":
+                self.stop_search()
+        else:
+            self.send(f"info string unknown command: {cmd}")
+        return True
+
+    def shutdown(self) -> None:
+        self.stop_search()
+        self._close_grader()
+
+    def cmd_uci(self) -> None:
+        self.send(f"id name {ENGINE_NAME}")
+        self.send("id author Moodfish contributors")
+        self.send("option name ConfigFile type string default <empty>")
+        self.send(f"option name BaseElo type spin default 1600 min {ELO_MIN} max {ELO_MAX}")
+        self.send("option name Seed type spin default 0 min 0 max 2147483647")
+        self.send("option name Debug type check default false")
+        self.send("option name LogFile type string default <empty>")
+        self.send("uciok")
+
+    def cmd_setoption(self, args: list[str]) -> None:
+        if not args or args[0] != "name":
+            return
+        if "value" in args:
+            i = args.index("value")
+            name, value = " ".join(args[1:i]), " ".join(args[i + 1:])
+        else:
+            name, value = " ".join(args[1:]), ""
+        key = next((k for k in self.options if k.lower() == name.lower()), None)
+        if key is None:
+            self.send(f"info string unknown option: {name}")
+            return
+        if value == "<empty>":
+            value = ""
+        if key == "BaseElo":
+            try:
+                self.options[key] = min(ELO_MAX, max(ELO_MIN, int(value)))
+            except ValueError:
+                self.error(f"BaseElo must be a number, got {value!r}")
+        elif key == "Seed":
+            try:
+                self.options[key] = max(0, int(value))
+            except ValueError:
+                self.error(f"Seed must be a number, got {value!r}")
+        elif key == "Debug":
+            self.options[key] = value.lower() == "true"
+        else:
+            self.options[key] = value
+        if key == "ConfigFile":
+            self.cfg = None  # reload on next isready / ucinewgame / go
+
+    def cmd_position(self, args: list[str]) -> None:
+        try:
+            if not args:
+                raise ValueError("empty position command")
+            if args[0] == "startpos":
+                board, rest = chess.Board(), args[1:]
+            elif args[0] == "fen":
+                end = args.index("moves") if "moves" in args else len(args)
+                board, rest = chess.Board(" ".join(args[1:end])), args[end:]
+            else:
+                raise ValueError(f"bad position command: {' '.join(args)}")
+            if rest and rest[0] == "moves":
+                for uci in rest[1:]:
+                    board.push_uci(uci)
+        except ValueError as e:
+            self.error(str(e))
+            return
+        self.board = board
+
+    # ----- searching ----------------------------------------------------------
+    @property
+    def thinking(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def cmd_go(self, args: list[str]) -> None:
+        self.stop_search()
+        if self.cfg is None or self.grader is None:
+            self.ensure_ready()
+        if self.game is None:
+            self.new_game()  # GUI sent position/go without ucinewgame
+        params = parse_go(args)
+        self._stop = threading.Event()
+        if self.grader is not None and hasattr(self.grader, "reset_abort"):
+            self.grader.reset_abort()
+        self._thread = threading.Thread(
+            target=self._search, args=(self.board.copy(), params, self._stop), daemon=True)
+        self._thread.start()
+
+    def stop_search(self) -> None:
+        if not self.thinking:
+            return
+        self._stop.set()
+        if self.grader is not None and hasattr(self.grader, "abort"):
+            self.grader.abort()
+        self._thread.join()
+
+    def _search(self, board: chess.Board, params: GoParams, stop: threading.Event) -> None:
+        move = None
+        try:
+            if board.is_game_over(claim_draw=False) or not any(board.legal_moves):
+                self.send("bestmove 0000")
+                return
+            if self.grader is None:
+                self.error("no Stockfish available; playing a random legal move")
+                move = random.choice(list(board.legal_moves))
+            else:
+                cfg = self.cfg
+                tt = think_time(params, board.turn, cfg["engine"]["move_overhead_ms"])
+                started = time.perf_counter()
+                d = decide(board, self.game, cfg, self.grader, self.book,
+                           base_elo=self.options["BaseElo"], think_time=tt,
+                           go_depth=params.depth, go_nodes=params.nodes)
+                move = d.move
+                self._report(board, d, time.perf_counter() - started)
+        except Exception as e:  # never leave the GUI without a bestmove
+            self.error(f"{type(e).__name__}: {e}")
+            if move is None:
+                legal = list(board.legal_moves)
+                move = legal[0] if legal else None
+        if params.infinite or params.ponder:
+            stop.wait()
+        self.send(f"bestmove {move.uci() if move else '0000'}")
+
+    def _report(self, board: chess.Board, d: Decision, seconds: float) -> None:
+        c = d.candidate
+        if c is not None:
+            score = f"mate {c.score.mate()}" if c.score.is_mate() else f"cp {c.score.score()}"
+            pv = " ".join(m.uci() for m in c.pv) or d.move.uci()
+            self.send(f"info depth {max(1, c.depth)} score {score} time {int(seconds * 1000)} pv {pv}")
+        if self.debug:
+            extra = f" elo {d.elo:.0f} window {d.window:.0f}" if d.elo is not None else ""
+            self.send(f"info string moodfish {d.kind} phase {d.phase}{extra} "
+                      f"blunders_left {self.game.mood.blunders_left} tilt {self.game.mood.tilt_left}")
+        self._log(board, d)
+
+    def _log(self, board: chess.Board, d: Decision) -> None:
+        path = self.options["LogFile"] or (self.cfg and self.cfg["output"]["log_file"])
+        if not path:
+            return
+        path = resolve_path(self.cfg, path) if self.cfg else Path(path)
+        record = {
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "game": self.game_index,
+            "fen": board.fen(),
+            "move": d.move.uci(),
+            "kind": d.kind,
+            "phase": d.phase,
+            "elo": None if d.elo is None else round(d.elo),
+            "window": None if d.window is None else round(d.window),
+            "score_cp": None if d.candidate is None else d.candidate.cp,
+            **d.details,
+        }
+        try:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record) + "\n")
+        except OSError as e:
+            self.error(f"log: {e}")
+
+
+def main() -> None:
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except AttributeError:
+        pass
+    UciEngine().run(sys.stdin)
+
+
+if __name__ == "__main__":
+    main()

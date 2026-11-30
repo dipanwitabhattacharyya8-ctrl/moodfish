@@ -140,6 +140,26 @@ Starting values, to be tuned with the simulator (milestone 5):
 5. **Simulator and tuning.** Play N games against Stockfish at several `UCI_Elo` levels. Report results, blunders per game, average loss per phase, book usage and tilt effects.
 6. **Optional:** the fine-tuned blend model (section 5.4).
 
+### Status and implementation notes
+
+**Milestone 1: done** (branch `milestone-1-core-engine`). Choices made while building it (not locked):
+
+- **Stand-in for Maia:** until the sidecar exists, the "human" distribution is a softmax over Stockfish's
+  MultiPV candidates, `exp(-loss / T)`, where the temperature `T` falls linearly from `prior.temperature_at_600`
+  (200 cp) to `prior.temperature_at_2600` (25 cp). In milestone 1, the Elo only affects this temperature.
+- **Glance blunders** use a second, small Stockfish process (1 MB hash, cleared before each glance). The main
+  process's hash already holds the deep search, so a depth-1 search there "sees" everything and never finds a
+  glance blunder. Extra keys: `blunders.glance_depth` (2), `glance_candidates` (10) and `glance_max_loss_cp` (80):
+  at glance depth, the move must look within 80 cp of the best move.
+- **Style weights** for now are per-phase multipliers on four move features: `capture`, `check`, `castle` and
+  `pawn_push` (all 1.0). Milestone 3 replaces them with measured weights.
+- **`go depth N`** caps the phase depth and never deepens it. `go wtime/btime/movetime` gives a time budget:
+  75% for the main search and 20% for scoring glance moves.
+- **Tilt on the opponent's eval swing** (`tilt.on_eval_drop`) is implemented but off by default.
+- Stockfish is found via `engine.stockfish_path`, then `engines\`, `PATH`, then a winget install.
+- Config files may carry a UTF-8 BOM (Notepad / PowerShell 5.1 add one).
+- The book is `data/sample_book.json`, a placeholder of 12 hand-written lines built by `tools/make_sample_book.py`.
+
 ## 8. Acceptance checks
 
 - Over 200 simulated games with default settings:

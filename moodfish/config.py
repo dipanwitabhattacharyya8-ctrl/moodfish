@@ -1,0 +1,172 @@
+"""Loading config.toml (with `extends` presets) on top of built-in defaults."""
+
+from __future__ import annotations
+
+import copy
+import sys
+import tomllib
+from pathlib import Path
+from typing import Any
+
+PHASES = ("opening", "middlegame", "endgame")
+
+DEFAULTS: dict[str, Any] = {
+    "engine": {
+        "stockfish_path": "",
+        "threads": 1,
+        "hash_mb": 64,
+        "move_overhead_ms": 50,
+    },
+    "maia": {
+        # Only base_elo is used in milestone 1; python, model, device and
+        # opponent_elo arrive with the Maia sidecar (milestone 2).
+        "base_elo": 1600,
+    },
+    "book": {
+        "enabled": True,
+        "path": "data/sample_book.json",
+        "max_ply": 30,
+        "min_games": 3,
+    },
+    "phases": {
+        "endgame_material": 8,
+        "opening_last_move": 12,
+        "depth": {"opening": 12, "middlegame": 14, "endgame": 18},
+    },
+    "strength": {
+        "ramp": {"opening": 0, "middlegame": 100, "endgame": 500},
+        "form_elo": 150,
+        "form_veto": 0.2,
+    },
+    # Milestone 1 stand-in for Maia: a softmax over Stockfish's candidates,
+    # with a temperature (in centipawns) that falls as the Elo rises.
+    "prior": {
+        "temperature_at_600": 200.0,
+        "temperature_at_2600": 25.0,
+    },
+    "veto": {
+        "candidates": 6,
+        "best_move_weight": 0.7,
+        "max_loss_cp": {"opening": 80, "middlegame": 100, "endgame": 40},
+    },
+    "blunders": {
+        "clean_game_chance": 0.5,
+        "min": 1,
+        "max": 2,
+        "chance_per_move": 0.05,
+        "first_move": 8,
+        "min_loss_cp": 150,
+        "max_loss_cp": 500,
+        "phase_weight": {"opening": 0.3, "middlegame": 1.0, "endgame": 0.05},
+        "glance_depth": 2,
+        "glance_candidates": 10,
+        "glance_max_loss_cp": 80,
+    },
+    "tilt": {
+        "min_moves": 3,
+        "max_moves": 6,
+        "elo_penalty": 250,
+        "veto_extra_cp": 60,
+        "on_eval_drop": False,
+        "eval_drop_cp": 200,
+    },
+    "style": {
+        phase: {"capture": 1.0, "check": 1.0, "castle": 1.0, "pawn_push": 1.0}
+        for phase in PHASES
+    },
+    "output": {
+        "log_file": "",
+        "debug": False,
+    },
+}
+
+
+class ConfigError(Exception):
+    pass
+
+
+def app_dir() -> Path:
+    """Folder that holds config.toml: next to the .exe when frozen, else the repo root."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def default_config_path() -> Path:
+    return app_dir() / "config.toml"
+
+
+def deep_merge(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = deep_merge(out[key], value)
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def _load_file(path: Path, seen: set[Path]) -> dict:
+    path = path.resolve()
+    if path in seen:
+        raise ConfigError(f"'extends' loop at {path}")
+    seen.add(path)
+    try:
+        # utf-8-sig: Windows editors (and PowerShell 5.1) often add a BOM, which TOML rejects.
+        data = tomllib.loads(path.read_bytes().decode("utf-8-sig"))
+    except FileNotFoundError:
+        raise ConfigError(f"config file not found: {path}") from None
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        raise ConfigError(f"{path}: {e}") from None
+    parent = data.pop("extends", None)
+    if parent:
+        data = deep_merge(_load_file(path.parent / parent, seen), data)
+    return data
+
+
+def load_config(path: Path | str | None = None, required: bool = False) -> dict:
+    """Defaults, overlaid with `path` (and whatever it extends).
+
+    A missing file is an error only when `required` (the user named it).
+    """
+    cfg = copy.deepcopy(DEFAULTS)
+    base_dir = app_dir()
+    if path is not None:
+        path = Path(path)
+        if path.exists() or required:
+            cfg = deep_merge(cfg, _load_file(path, set()))
+            base_dir = path.resolve().parent
+    cfg["_base_dir"] = str(base_dir)
+    validate(cfg)
+    return cfg
+
+
+def resolve_path(cfg: dict, value: str | None) -> Path | None:
+    """Relative paths in the config are relative to the config file's folder."""
+    if not value:
+        return None
+    p = Path(value)
+    return p if p.is_absolute() else Path(cfg["_base_dir"]) / p
+
+
+def validate(cfg: dict) -> None:
+    b = cfg["blunders"]
+    t = cfg["tilt"]
+    problems = []
+    if not 0.0 <= b["clean_game_chance"] <= 1.0:
+        problems.append("blunders.clean_game_chance must be between 0 and 1")
+    if not 0 <= b["min"] <= b["max"]:
+        problems.append("blunders.min must be between 0 and blunders.max")
+    if not 0 <= b["min_loss_cp"] <= b["max_loss_cp"]:
+        problems.append("blunders.min_loss_cp must be <= blunders.max_loss_cp")
+    if not 0 < t["min_moves"] <= t["max_moves"]:
+        problems.append("tilt.min_moves must be between 1 and tilt.max_moves")
+    if cfg["veto"]["candidates"] < 1:
+        problems.append("veto.candidates must be at least 1")
+    for section in ("phases.depth", "strength.ramp", "veto.max_loss_cp", "blunders.phase_weight"):
+        a, k = section.split(".")
+        missing = [p for p in PHASES if p not in cfg[a][k]]
+        if missing:
+            problems.append(f"{section} is missing {', '.join(missing)}")
+    if problems:
+        raise ConfigError("; ".join(problems))

@@ -1,0 +1,178 @@
+"""Moodfish as a real UCI engine (its own process) with the real Stockfish."""
+
+from __future__ import annotations
+
+import queue
+import subprocess
+import sys
+import threading
+import time
+
+import chess
+import chess.engine
+import pytest
+
+from conftest import REPO, requires_stockfish
+
+pytestmark = requires_stockfish
+
+CMD = [sys.executable, "-m", "moodfish"]
+FAST = """extends = '{base}'
+[phases.depth]
+opening = 6
+middlegame = 7
+endgame = 9
+"""
+
+
+@pytest.fixture
+def fast_config(tmp_path):
+    p = tmp_path / "fast.toml"
+    p.write_text(FAST.format(base=(REPO / "config.toml").as_posix()))
+    return p
+
+
+def open_engine(config, **options):
+    eng = chess.engine.SimpleEngine.popen_uci(CMD, cwd=str(REPO), timeout=30)
+    eng.configure({"ConfigFile": str(config), **options})
+    return eng
+
+
+def play_selfplay(config, seed, plies):
+    eng = open_engine(config, Seed=seed)
+    board = chess.Board()
+    moves = []
+    try:
+        while not board.is_game_over() and len(moves) < plies:
+            result = eng.play(board, chess.engine.Limit(depth=20), game="g1")
+            assert result.move in board.legal_moves
+            board.push(result.move)
+            moves.append(result.move.uci())
+    finally:
+        eng.quit()
+    return moves
+
+
+def test_identifies_and_plays_legal_game_against_stockfish(fast_config):
+    from conftest import stockfish_path
+    me = open_engine(fast_config)
+    sf = chess.engine.SimpleEngine.popen_uci(str(stockfish_path()))
+    sf.configure({"UCI_LimitStrength": True, "UCI_Elo": 1320})
+    try:
+        assert me.id["name"].startswith("Moodfish")
+        board = chess.Board()
+        while not board.is_game_over() and board.ply() < 80:
+            player = me if board.turn == chess.WHITE else sf
+            result = player.play(board, chess.engine.Limit(time=0.05), game="g")
+            assert result.move in board.legal_moves
+            board.push(result.move)
+        assert board.ply() > 10
+    finally:
+        me.quit()
+        sf.quit()
+
+
+def test_seeded_games_are_reproducible(fast_config):
+    a = play_selfplay(fast_config, seed=1234, plies=24)
+    b = play_selfplay(fast_config, seed=1234, plies=24)
+    assert a == b
+
+
+@pytest.fixture
+def deep_config(tmp_path):
+    """Searches so deep that only `stop` ends them."""
+    p = tmp_path / "deep.toml"
+    p.write_text(FAST.format(base=(REPO / "config.toml").as_posix())
+                 .replace("= 6", "= 60").replace("= 7", "= 60").replace("= 9", "= 60"))
+    return p
+
+
+def test_glance_does_not_see_the_deep_search():
+    """Regression: glances used to share Stockfish's hash with the deep search,
+    so a depth-1 glance saw the deep results and no glance blunder was ever found."""
+    from conftest import stockfish_path
+    from moodfish.grader import Grader
+    board = chess.Board("r1b2k1r/p3qp2/P1p2np1/1p1pN2p/3P4/2P1P3/1P1QB1PP/R3K2R b KQ - 1 17")
+    g = Grader(stockfish_path())
+    try:
+        deep = {i["pv"][0]: i["score"].relative.score()
+                for i in g.analyse(board, chess.engine.Limit(depth=14), multipv=20)}
+        glance = {i["pv"][0]: i["score"].relative.score() for i in g.glance(board, 1, 20)}
+        same = sum(deep.get(m) == s for m, s in glance.items())
+        assert same < len(glance) // 2, "glance scores match the deep search"
+    finally:
+        g.close()
+
+
+class RawEngine:
+    """Speaks UCI over raw pipes so we can time individual replies."""
+
+    def __init__(self):
+        self.p = subprocess.Popen(CMD, cwd=str(REPO), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  text=True, bufsize=1,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.q: queue.Queue[str] = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.p.stdout:
+            self.q.put(line.strip())
+
+    def send(self, line):
+        self.p.stdin.write(line + "\n")
+        self.p.stdin.flush()
+
+    def expect(self, prefix, timeout=30):
+        end = time.perf_counter() + timeout
+        while True:
+            line = self.q.get(timeout=max(0.001, end - time.perf_counter()))
+            if line.startswith(prefix):
+                return line
+
+    def close(self):
+        self.send("quit")
+        self.p.wait(10)
+
+
+def test_isready_while_thinking_and_fast_stop(deep_config):
+    e = RawEngine()
+    try:
+        e.send("uci")
+        e.expect("uciok")
+        e.send(f"setoption name ConfigFile value {deep_config}")
+        e.send("isready")
+        e.expect("readyok")  # Stockfish started
+        # No ucinewgame on purpose. Out of book; a depth-60 search runs until stopped.
+        e.send("position startpos moves h2h4 a7a5 g2g4 b7b5 f2f4")
+        e.send("go wtime 600000 btime 600000")
+        time.sleep(0.5)
+        t0 = time.perf_counter()
+        e.send("isready")
+        e.expect("readyok", timeout=2)
+        assert time.perf_counter() - t0 < 0.1
+        t0 = time.perf_counter()
+        e.send("stop")
+        line = e.expect("bestmove", timeout=2)
+        elapsed = time.perf_counter() - t0
+        board = chess.Board()
+        for u in "h2h4 a7a5 g2g4 b7b5 f2f4".split():
+            board.push_uci(u)
+        assert chess.Move.from_uci(line.split()[1]) in board.legal_moves
+        assert elapsed < 0.1, f"bestmove took {elapsed * 1000:.0f} ms after stop"
+    finally:
+        e.close()
+
+
+def test_go_infinite_waits_for_stop():
+    e = RawEngine()
+    try:
+        e.send("uci")
+        e.expect("uciok")
+        e.send("position startpos moves a2a3 h7h6")
+        e.send("go infinite")
+        with pytest.raises(queue.Empty):
+            e.expect("bestmove", timeout=1.0)
+        e.send("stop")
+        e.expect("bestmove", timeout=2)
+    finally:
+        e.close()
