@@ -189,6 +189,7 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
         if sessions_supported and spec.get("session_file"):
             options["SessionFile"] = spec["session_file"]
         me.configure(options)
+        me.ping()  # `isready` makes the engine start Stockfish and Maia now, not inside the first timed move
         maia_rng = random.Random(f"maia-opponent:{spec['seed']}")
         if rec["opp_kind"] == "sf":
             opp = _popen(str(sf))

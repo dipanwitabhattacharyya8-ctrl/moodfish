@@ -24,6 +24,11 @@ passed; branch in sync with origin.
 - (start) plan written.
 - 02:58 outgoing session wrote the thorough handoff below; the overnight session had already started the pre-tuning runs (first finished 02:54, Maia-opponent run in progress).
 
+- 03:10 step 7 done: both pre-tuning runs finished (`...024605-m2-before-tuning`, `...025439-m2-before-tuning-maia-opponents`;
+  numbers below, the Maia-opponent one: 8 of 120 games with a blunder, execution 13%, strength about 2431 on Maia's scale).
+  Fixed the slow-move artefact (`me.ping()` in the runner; smoke run: Errors card passes). README faults fixed.
+  (The outgoing session was still writing in this repo while I worked; it has now stopped. Check `git log` before committing.)
+
 ### Decisions waiting for the user
 - See "Open questions for the user" below: form and tilt do not respond with Maia (question 1), strength went up (question 2), preset mate values (3), weights licence (4), milestone 2 baseline (5). None blocks the plan.
 

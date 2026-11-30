@@ -6,8 +6,8 @@ South Korea and Japan. Its strength varies from game to game and peaks in the en
 in some games but not others, and it tilts after a blunder.
 
 Status: milestone 1 (core engine), milestone 1.5 (automated test report), the Addendum D changes (sessions,
-seeding, logging) and milestone 2 (Maia-3 in the engine, mate finding, blunder diagnostics and re-tune). The data
-pipeline (milestone 3) is being built; the blended book and the .exe come later. The full plan is in
+seeding, logging) and milestone 2 (Maia-3 in the engine, mate finding, blunder diagnostics). The blunder re-tune and
+the data pipeline (milestone 3) are in progress; the blended book and the .exe come later. The full plan is in
 [BUILD_BRIEF.md](BUILD_BRIEF.md).
 
 ## Setup (Windows 11)
@@ -78,12 +78,11 @@ with a plain-English summary:
 
 ## Tuning blunders offline
 
-`tools	une_blunders.py` measures, on positions from a saved run, how often a fired blunder roll finds a move
+`tools\tune_blunders.py` measures, on positions from a saved run, how often a fired blunder roll finds a move
 (F2 "execution"), for several glance settings at once, without playing games:
 
 ```powershell
-.\.venv\Scripts\python.exe tools	une_blunders.py reports
-uns\<run> --positions 400 --variant glance_depth=2 --variant glance_depth=3,glance_candidates=14
+.\.venv\Scripts\python.exe tools\tune_blunders.py reports\runs\<run> --positions 400 --variant glance_depth=2 --variant glance_depth=3,glance_candidates=14
 ```
 
 ## Settings
