@@ -1,4 +1,4 @@
-"""Plays test games (Moodfish vs Stockfish) and grades every Moodfish move.
+"""Plays test games (Moodfish vs Stockfish, and vs Maia at fixed ratings) and grades every Moodfish move.
 
 `play_session` runs in a worker process and plays one session's games in order,
 sharing a session state file that belongs to this run only (the user's real one is
@@ -10,6 +10,7 @@ told anything about Moodfish's choices.
 from __future__ import annotations
 
 import json
+import random
 import subprocess
 import sys
 import time
@@ -19,12 +20,33 @@ import chess
 import chess.engine
 import chess.pgn
 
-from moodfish.config import app_dir
+from moodfish.config import app_dir, load_config
 from moodfish.grader import find_stockfish
+from moodfish.maia import start_maia
 
 REPO = app_dir()
 CAP = 1000  # centipawn cap, as in the brief (missing a mate = a 1000 cp loss at most)
 PIECE_VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
+# Decision-log fields copied onto each graded move (F1, F2 and Maia diagnostics).
+LOG_FIELDS = ("blunder_roll", "blunder_fired", "blunder_reason", "blunder_note", "mate_in", "mate_find_roll",
+              "mate_miss_override", "mate_miss_source", "mate_miss_blocked", "prior", "maia_p", "maia_covered")
+
+
+class MaiaOpponent:
+    """A human-like opponent: samples moves from Maia at a fixed rating, with its own seeded dice."""
+
+    def __init__(self):
+        cfg = load_config(REPO / "config.toml", required=True)
+        self.base_elo = cfg["maia"]["base_elo"]
+        self.client = start_maia(dict(cfg, maia=dict(cfg["maia"], enabled=True)))
+
+    def move(self, board: chess.Board, elo: int, rng: random.Random) -> chess.Move:
+        probs = self.client.probabilities(board, elo, self.base_elo)
+        moves = sorted(probs, key=lambda m: m.uci())
+        return rng.choices(moves, weights=[probs[m] for m in moves])[0]
+
+    def close(self):
+        self.client.close()
 
 
 def _popen(cmd, timeout=60.0, cwd=REPO):
@@ -105,10 +127,17 @@ def play_session(session: dict) -> list[dict]:
     state = Path(session["state_file"])
     prepare_session_file(state, session["session_index"])
     results = []
-    for n, spec in enumerate(session["games"]):
-        if n:
-            set_gap(state, session["break_gap_minutes"] if spec["break_before"] else 0.0)
-        results.append(play_game(spec))
+    maia = None
+    try:
+        for n, spec in enumerate(session["games"]):
+            if n:
+                set_gap(state, session["break_gap_minutes"] if spec["break_before"] else 0.0)
+            if spec.get("opp_kind") == "maia" and maia is None:
+                maia = MaiaOpponent()
+            results.append(play_game(spec, maia))
+    finally:
+        if maia is not None:
+            maia.close()
     return results
 
 
@@ -128,7 +157,7 @@ def check_session(rec: dict, spec: dict, event: dict | None, supported: bool) ->
             rec["errors"].append(f"session bookkeeping: {key} is {event.get(key)!r}, expected {want!r}")
 
 
-def play_game(spec: dict) -> dict:
+def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
     """Play and grade one game. Never raises: problems go into the result's `errors`."""
     started = time.perf_counter()
     gid = spec["index"]
@@ -139,7 +168,8 @@ def play_game(spec: dict) -> dict:
     log_path.unlink(missing_ok=True)
 
     rec: dict = {
-        "index": gid, "color": spec["color"], "opp_elo": spec["opp_elo"], "seed": spec["seed"],
+        "index": gid, "color": spec["color"], "opp_kind": spec.get("opp_kind", "sf"), "opp_elo": spec["opp_elo"],
+        "seed": spec["seed"],
         "errors": [], "slow_moves": 0, "max_move_s": 0.0, "moves": [],
     }
     sf = find_stockfish(None)
@@ -159,8 +189,10 @@ def play_game(spec: dict) -> dict:
         if sessions_supported and spec.get("session_file"):
             options["SessionFile"] = spec["session_file"]
         me.configure(options)
-        opp = _popen(str(sf))
-        opp.configure({"Threads": 1, "Hash": 32, "UCI_LimitStrength": True, "UCI_Elo": spec["opp_elo"]})
+        maia_rng = random.Random(f"maia-opponent:{spec['seed']}")
+        if rec["opp_kind"] == "sf":
+            opp = _popen(str(sf))
+            opp.configure({"Threads": 1, "Hash": 32, "UCI_LimitStrength": True, "UCI_Elo": spec["opp_elo"]})
         game_token = f"game{gid}"
         limit_me = chess.engine.Limit(time=spec["movetime"])
         limit_opp = chess.engine.Limit(time=spec["opp_movetime"])
@@ -188,6 +220,8 @@ def play_game(spec: dict) -> dict:
                     break
                 ours.append((board.ply(), fen, move, board.san(move), number))
                 board.push(move)
+            elif rec["opp_kind"] == "maia":
+                board.push(maia.move(board, spec["opp_elo"], maia_rng))
             else:
                 board.push(opp.play(board, limit_opp, game=game_token).move)
 
@@ -257,21 +291,24 @@ def _mate_check(judge, board, move, color, best, row, depth) -> dict:
     """Was a forced checkmate on offer, did Moodfish see it, and was it kept?"""
     mate = best["score"].pov(color).mate()
     available = mate is not None and mate > 0
-    saw = bool(row) and (row.get("kind") == "mate" or any(cp > 90_000 for _, cp in row.get("candidates", [])))
+    saw = bool(row) and (row.get("kind") in ("mate", "mate_miss") or row.get("mate_in") is not None
+                         or any(cp > 90_000 for _, cp in row.get("candidates", [])))
     if not (available or saw):
-        return {"mate_pos": False, "saw_mate": False, "mate_kept": None}
+        return {"mate_pos": False, "saw_mate": False, "mate_kept": None, "allows_mate": None}
     after = board.copy()
     after.push(move)
     # "mate" = Moodfish played the forced mate it had proven; the judge may need far deeper to confirm it.
     kept = after.is_checkmate() or (bool(row) and row.get("kind") == "mate")
     if not kept:
         kept = available and bool(best.get("pv")) and best["pv"][0] == move
+    allows = False
     for d in (depth, depth + 8):
         if kept:
             break
-        m = judge.analyse(board, chess.engine.Limit(depth=d, time=5.0), root_moves=[move])["score"].pov(color).mate()
-        kept = m is not None and m > 0
-    return {"mate_pos": True, "saw_mate": saw, "mate_kept": kept}
+        score = judge.analyse(board, chess.engine.Limit(depth=d, time=5.0), root_moves=[move])["score"].pov(color)
+        kept = score.is_mate() and score.score(mate_score=100_000) > 0
+        allows = score.is_mate() and score.score(mate_score=100_000) < 0
+    return {"mate_pos": True, "saw_mate": saw, "mate_kept": kept, "allows_mate": allows and not kept}
 
 
 def _grade_moves(rec, ours, our_color, judge, spec, rows) -> list[dict]:
@@ -291,7 +328,7 @@ def _grade_moves(rec, ours, our_color, judge, spec, rows) -> list[dict]:
         elif row.get("move") != move.uci():
             rec["errors"].append(f"ply {ply}: log says {row.get('move')} but {move.uci()} was played")
 
-        mate_info = {"mate_pos": False, "saw_mate": False, "mate_kept": None}
+        mate_info = {"mate_pos": False, "saw_mate": False, "mate_kept": None, "allows_mate": None}
         if board.legal_moves.count() == 1:
             best_cp = played_cp = 0
         else:
@@ -314,6 +351,9 @@ def _grade_moves(rec, ours, our_color, judge, spec, rows) -> list[dict]:
             "window": row.get("window") if row else None,
             "budget": row.get("budget") if row else None,
             "form_elo": row.get("form_elo") if row else None,
+            **{k: row.get(k) if row else None for k in LOG_FIELDS},
+            "maia_top_in_candidates": (any(row["maia_top"][0] == u for u, _ in row.get("candidates", []))
+                                       if row and row.get("maia_top") else None),
         }
         if entry["kind"] == "blunder":
             entry["engine"] = {k: row.get(k) for k in ("glance_cp", "glance_best_cp", "best_cp", "played_cp", "loss_cp")}
@@ -331,7 +371,7 @@ def _grade_moves(rec, ours, our_color, judge, spec, rows) -> list[dict]:
 
 def _pgn(board: chess.Board, rec: dict, spec: dict) -> str:
     game = chess.pgn.Game.from_board(board)
-    me, them = "Moodfish", f"Stockfish {spec['opp_elo']}"
+    me, them = "Moodfish", f"{'Maia' if spec.get('opp_kind') == 'maia' else 'Stockfish'} {spec['opp_elo']}"
     white, black = (me, them) if spec["color"] == "white" else (them, me)
     score = {"win": 1.0, "draw": 0.5, "loss": 0.0}.get(rec.get("result"))
     if score is None:

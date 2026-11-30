@@ -143,3 +143,35 @@ def test_default_state_path_per_platform(monkeypatch, tmp_path):
     assert default_state_path() == tmp_path / "xdg" / "moodfish" / "session.json"
     monkeypatch.delenv("XDG_DATA_HOME")
     assert default_state_path() == Path.home() / ".local" / "share" / "moodfish" / "session.json"
+
+
+def test_no_state_carries_over_from_one_sitting_to_the_next(tmp_path):
+    """E4: a new session depends only on the seed and its number, never on what happened before."""
+    def sitting_two(first_sitting):
+        clock = Clock()
+        path = tmp_path / f"{len(list(tmp_path.iterdir()))}.json"
+        first_sitting(lambda: SessionManager(path, CFG, clock).start_game(MASTER), clock)
+        clock.minutes(CFG["session_gap_new_minutes"] + 1)
+        return SessionManager(path, CFG, clock).start_game(MASTER)
+
+    def short(start, clock):
+        start()
+
+    def long_and_tiring(start, clock):
+        for _ in range(12):
+            start()
+            clock.minutes(1)
+        clock.minutes(10)           # a break inside the first sitting
+        start()
+
+    a, b = sitting_two(short), sitting_two(long_and_tiring)
+    assert a == b                                    # form, fatigue, warm-up, seed: all identical
+    assert a.session_index == 2 and a.game_in_session == 1 and a.fatigue_cp == 0 and a.warmup_active
+    forms = [SessionManager(tmp_path / f"form{i}.json", CFG, Clock()).start_game(master_seed(i)[0]).session_form_elo
+             for i in range(1, 600)]
+    pairs = list(zip(forms, forms[1:]))
+    mx = sum(x for x, _ in pairs) / len(pairs)
+    my = sum(y for _, y in pairs) / len(pairs)
+    r = sum((x - mx) * (y - my) for x, y in pairs) / (
+        (sum((x - mx) ** 2 for x, _ in pairs) * sum((y - my) ** 2 for _, y in pairs)) ** 0.5)
+    assert abs(r) < 0.1                              # independent draws from independent seeds

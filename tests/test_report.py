@@ -8,6 +8,7 @@ import random
 import pytest
 
 from conftest import REPO, requires_stockfish
+from test_mate_find import maia_installed
 from moodfish.config import load_config
 from moodfish.report import metrics, page, summary
 from moodfish.report.cli import build_sessions, main
@@ -121,8 +122,9 @@ def test_unspent_blunder_plans_and_endgame_blunders_are_caught():
         games.append(game(i, ms, budget=1))        # every game plans a blunder, none makes one
     res = metrics.analyse(games, CFG, dict(META, games=10))
     c = by_id(res)
-    assert c["counts"]["status"] == "fail"
+    assert c["counts"]["status"] == "na"            # F3: no blundering game to count
     assert c["clean"]["status"] == "fail" and "chance_per_move" in c["clean"]["fix"]
+    assert "target is 50%" in c["clean"]["headline"]
     assert c["accuracy"]["status"] == "fail"       # the endgame is worse here
     games[0]["moves"][50] = move("blunder", "endgame", 300, budget=1)
     c = by_id(metrics.analyse(games, CFG, dict(META, games=10)))
@@ -305,7 +307,7 @@ def test_session_checks_see_shared_form():
     shared = _session_games(lambda k, pos: base[k] + rng.gauss(0, 10))
     c = by_id(metrics.analyse(shared, CFG, dict(META, games=len(shared))))
     assert c["session_in"]["status"] == "pass", c["session_in"]["headline"]
-    assert c["session_out"]["status"] in ("pass", "na")
+    assert c["session_out"]["status"] in ("pass", "na") and "95% interval" in c["session_out"]["headline"]
     unshared = _session_games(lambda k, pos: rng.gauss(0, 50))
     assert by_id(metrics.analyse(unshared, CFG, dict(META, games=len(unshared))))["session_in"]["status"] == "fail"
     drifting = _session_games(lambda k, pos: k * 10 + rng.gauss(0, 5))   # carries over between sessions
@@ -328,24 +330,96 @@ def test_autocorrelation_check_catches_alternating_blunders():
     assert "C18 asks for 100" in short["headline"]
 
 
-def test_mate_check_follows_d4():
-    def spot(kind="mate", kept=True, saw=True):
-        return move(kind, "endgame", 0, mate_pos=True, mate_kept=kept, saw_mate=saw)
-    clean = game(1, [spot() for _ in range(40)])
-    assert by_id(metrics.analyse([clean], CFG, dict(META, games=1)))["mates"]["status"] == "pass"
-    blundered = game(1, [spot() for _ in range(39)] + [spot("blunder", False)])
-    c = by_id(metrics.analyse([blundered], CFG, dict(META, games=1)))["mates"]
-    assert c["status"] == "pass" and "1 through deliberate blunders" in c["headline"]
-    unseen = game(1, [spot() for _ in range(35)] + [spot("normal", False, False) for _ in range(5)])
-    assert by_id(metrics.analyse([unseen], CFG, dict(META, games=1)))["mates"]["status"] == "warn"
-    bug = game(1, [spot() for _ in range(39)] + [spot("normal", False, True)])
-    assert by_id(metrics.analyse([bug], CFG, dict(META, games=1)))["mates"]["status"] == "fail"
+def spot(kind="mate", kept=True, saw=True, **kw):
+    extra = {"mate_find_roll": kind != "mate_miss"} if saw else {}
+    return move(kind, "endgame", 0, mate_pos=True, mate_kept=kept, saw_mate=saw, mate_in=3 if saw else None, **extra, **kw)
+
+
+def test_mate_check_compares_with_the_expected_miss_rate():
+    def check(rows):
+        return by_id(metrics.analyse([game(1, rows)], CFG, dict(META, games=1)))["mates"]
+    on_target = check([spot() for _ in range(85)] + [spot("mate_miss", False, mate_miss_source="maia_top") for _ in range(15)])
+    assert on_target["status"] == "pass" and "expected 15.0%" in on_target["headline"]
+    assert check([spot() for _ in range(100)])["status"] == "fail"       # never misses: 0 vs 15 expected
+    unsafe = check([spot() for _ in range(84)] + [spot("mate_miss", False, allows_mate=True) for _ in range(16)])
+    assert unsafe["status"] == "fail" and "never happen" in unsafe["headline"]
+    # Blunders raise the expected rate: b + (1 - b) x 0.15 with b = 20 / 100 = 0.32.
+    mixed = check([spot() for _ in range(68)] + [spot("blunder", False) for _ in range(20)]
+                  + [spot("mate_miss", False) for _ in range(12)])
+    assert mixed["status"] == "pass" and "expected 32.0%" in mixed["headline"]
+    unseen_only = check([spot() for _ in range(85)] + [spot("mate_miss", False) for _ in range(15)]
+                        + [spot("normal", False, False) for _ in range(5)])
+    assert unseen_only["status"] == "pass" and "5 more moves where only the judge saw a mate" in unseen_only["details"][0]
+    old = check([move("mate", "endgame", 0, mate_pos=True, mate_kept=True, saw_mate=True) for _ in range(30)])
+    assert old["status"] == "na" and "not a pass" in old["headline"]
+    assert check([spot() for _ in range(5)])["status"] == "na"
+
+
+def test_blunder_counts_follow_f3():
+    ok = [game(i, [move()] * 5 + [move("blunder", loss=200, budget=1)], budget=1) for i in range(1, 11)] \
+        + [game(i, [move()] * 6) for i in range(11, 21)]
+    c = by_id(metrics.analyse(ok, CFG, dict(META, games=20)))
+    assert c["clean"]["status"] == "pass" and c["counts"]["status"] == "pass"
+    assert "10 of 20 games (50%) had a blunder" in c["clean"]["headline"]
+
+
+def test_blunder_roll_diagnostics_follow_f2():
+    rows = [move(blunder_roll=True, blunder_fired=False) for _ in range(6)] \
+        + [move(blunder_roll=True, blunder_fired=True, blunder_reason="no_move_in_range") for _ in range(2)] \
+        + [move(blunder_roll=True, blunder_fired=True, blunder_reason="allows_mate")] \
+        + [move("blunder", loss=300, budget=1, blunder_roll=True, blunder_fired=True)]
+    res = metrics.analyse([game(1, rows, budget=1)], CFG, dict(META, games=1, config="config.toml"))
+    r = res["metrics"]["blunder_rolls"]
+    assert (r["eligible"], r["fired"], r["played"], r["execution"]) == (10, 4, 1, 0.25)
+    assert r["reasons"] == {"no_move_in_range": 2, "allows_mate": 1}
+    res["meta"], res["verdict"] = dict(META, games=1, config="config.toml"), metrics.verdict(res["checks"])
+    text = summary.plain_summary(res)
+    assert "Preset config.toml: 4 blunder rolls fired" in text and "allows_mate]: 1" in text
+    assert "Blunder rolls (F2)" in page.render(res, [], None)
+    old = metrics.analyse([game(1, [move()] * 4)], CFG, dict(META, games=1))["metrics"]["blunder_rolls"]
+    assert old == {"logged": False}
+
+
+def test_maia_check_and_strength_on_maia_scale():
+    good = [game(i, [move(prior="maia", maia_covered=0.7, maia_top_in_candidates=True)] * 5) for i in range(1, 3)]
+    c = by_id(metrics.analyse(good, CFG, dict(META, games=2)))["maia"]
+    assert c["status"] == "pass" and "70%" in c["details"][0]
+    bad = [game(1, [move(prior="stand_in")] * 3 + [move(prior="maia")] * 3)]
+    assert by_id(metrics.analyse(bad, CFG, dict(META, games=1)))["maia"]["status"] == "fail"
+    maia_games = [game(i, [move()] * 4, "win" if i % 2 else "loss", opp=1700) for i in range(1, 25)]
+    for g in maia_games:
+        g["opp_kind"] = "maia"
+    sf_games = [game(i, [move()] * 4, "win", opp=1600) for i in range(25, 33)]
+    res = metrics.analyse(maia_games + sf_games, CFG, dict(META, games=32))
+    s = by_id(res)["strength"]
+    assert "Maia's human-rating scale" in s["headline"] and s["status"] == "pass"
+    assert {x["label"] for x in res["metrics"]["levels"]} == {"Maia 1700", "Stockfish 1600"}
+
+
+def test_mate_test_result_is_reported():
+    result = {"expected": 0.85, "maia": True, "problems": [], "by_length": {2: {"rate": 0.856, "trials": 800},
+                                                                           3: {"rate": 0.849, "trials": 800}}}
+    c = by_id(metrics.analyse([game(1, [move()] * 4)], CFG, dict(META, games=1, mate_test=result)))["mate_test"]
+    assert c["status"] == "pass" and "85.6%" in c["headline"]
+    broken = dict(result, problems=["Qg5: this miss lets the opponent mate"])
+    c = by_id(metrics.analyse([game(1, [move()] * 4)], CFG, dict(META, games=1, mate_test=broken)))["mate_test"]
+    assert c["status"] == "fail"
+
+
+def test_across_session_interval_rule():
+    assert metrics.interval_status((-0.08, 0.09)) == "pass"
+    assert metrics.interval_status((0.07, 0.4)) == "fail"
+    assert metrics.interval_status((-0.5, -0.06)) == "fail"
+    assert metrics.interval_status((-0.28, 0.41)) == "na"
+    assert metrics.interval_status(None) == "na"
+    lo, hi = metrics.fisher_interval(0.07, 33)
+    assert lo < -0.25 and hi > 0.35
 
 
 def test_not_built_list_is_reported_and_fix_text_follows_d4():
     res = metrics.analyse([game(i, [move()] * 12, budget=1) for i in range(1, 9)], CFG, dict(META, games=8))
     names = " ".join(x["name"] for x in res["not_built"])
-    assert "Seed sweep" in names and "Config consistency" in names and "Maia" in names
+    assert "Seed sweep" in names and "Config consistency" in names and "strict session independence" in names
     assert sum("milestone 3.5 or later" in x["status"] for x in res["not_built"]) >= 10
     fix = by_id(res)["clean"]["fix"]
     assert "chance_per_move" in fix and "when the game starts" not in fix
@@ -358,9 +432,10 @@ def test_not_built_list_is_reported_and_fix_text_follows_d4():
 
 @requires_stockfish
 def test_end_to_end_run_writes_every_file(tmp_path):
-    code = main(["--games", "2", "--levels", "1320", "--movetime", "0.05", "--opp-movetime", "0.02",
-                 "--judge-depth", "6", "--max-plies", "24", "--workers", "2", "--no-tests",
-                 "--label", "e2e", "--seed", "42", "--out", str(tmp_path)])
+    maia = maia_installed()
+    code = main(["--games", "2", "--levels", "1320", "--maia-levels", "1100" if maia else "", "--movetime", "0.05",
+                 "--opp-movetime", "0.02", "--judge-depth", "6", "--max-plies", "24", "--workers", "2", "--no-tests",
+                 "--no-mate-test", "--label", "e2e", "--seed", "42", "--out", str(tmp_path)])
     assert code == 0
     run = next(tmp_path.iterdir())
     for name in ("report.html", "results.json", "summary.txt", "games.pgn", "moves.jsonl", "manifest.json"):
@@ -372,6 +447,9 @@ def test_end_to_end_run_writes_every_file(tmp_path):
     moves = [json.loads(l) for l in (run / "moves.jsonl").read_text().splitlines()]
     assert moves and all(m["kind"] is not None and m["loss"] >= 0 for m in moves)  # every move matched to its decision-log row
     assert (run / "games.pgn").read_text().count("[Event ") == 2
+    if maia:
+        assert {g["opp_kind"] for g in res["games"]} == {"sf", "maia"}
+        assert any(m["prior"] == "maia" for m in moves) and "Maia 1100" in (run / "games.pgn").read_text()
     # Sessions: each game's place was confirmed by the engine itself, from the run's own state files.
     manifest = json.loads((run / "manifest.json").read_text())
     planned = [g for sess in manifest["sessions"] for g in sess["games"]]

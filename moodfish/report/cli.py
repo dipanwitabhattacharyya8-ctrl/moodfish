@@ -20,13 +20,16 @@ from datetime import datetime
 from pathlib import Path
 
 from moodfish.config import app_dir, load_config
+from moodfish.maia import MaiaError, sidecar_command
 from moodfish.report import metrics, page, summary
+from moodfish.report.matetest import run_mate_test
 from moodfish.report.runner import play_session
 from moodfish.seeding import stream_rng
 from moodfish.session import draw_session_length
 
 REPO = app_dir()
 DEFAULT_LEVELS = "1600,2000,2400"
+DEFAULT_MAIA_LEVELS = "1100,1500,1900"
 
 
 def _git(*args: str, cwd: Path = REPO) -> str | None:
@@ -62,9 +65,11 @@ def _engine_seed(base_seed: int, index: int) -> int:
     return int.from_bytes(digest[:8], "big") % 2_147_483_646 + 1
 
 
-def build_sessions(args, out_dir: Path, config: Path, levels: list[int], base_seed: int,
+def build_sessions(args, out_dir: Path, config: Path, opponents: list, base_seed: int,
                    cfg_session: dict, engine_dir: Path = REPO) -> list[dict]:
-    """The run's plan: every game, grouped into sessions with lengths and breaks drawn from the seed."""
+    """The run's plan: every game, grouped into sessions with lengths and breaks drawn from the seed.
+    `opponents` holds (kind, rating) pairs; a bare number means Stockfish at that rating."""
+    opponents = [o if isinstance(o, (tuple, list)) else ("sf", o) for o in opponents]
     rng = stream_rng(hashlib.sha256(str(base_seed).encode()).digest(), "report-sessions")
     gap = (cfg_session["session_gap_break_minutes"] + cfg_session["session_gap_new_minutes"]) / 2
     sessions: list[dict] = []
@@ -77,8 +82,8 @@ def build_sessions(args, out_dir: Path, config: Path, levels: list[int], base_se
         for n in range(length):
             games.append({
                 "index": i + 1,
-                "opp_elo": levels[i % len(levels)],
-                "color": "white" if (i // len(levels)) % 2 == 0 else "black",
+                "opp_kind": opponents[i % len(opponents)][0], "opp_elo": opponents[i % len(opponents)][1],
+                "color": "white" if (i // len(opponents)) % 2 == 0 else "black",
                 "seed": _engine_seed(base_seed, i + 1),
                 "session_index": k, "game_in_session": n + 1, "session_length": length,
                 "break_before": n > 0 and rng.random() < cfg_session["break_probability"],
@@ -111,11 +116,11 @@ def _manifest(meta: dict, sessions: list[dict], games: list[dict]) -> dict:
             for key in ("event", "time", "config", "game"):
                 info.pop(key, None)
             rows.append({"game": spec["index"], "engine_seed": spec["seed"], "color": spec["color"],
-                         "opp_elo": spec["opp_elo"], "session_index": spec["session_index"],
+                         "opp_kind": spec["opp_kind"], "opp_elo": spec["opp_elo"], "session_index": spec["session_index"],
                          "game_in_session": spec["game_in_session"], "break_before": spec["break_before"],
                          "result": g.get("result"), "engine": info or None})
         out.append({"session_index": s["session_index"], "session_length": len(s["games"]), "games": rows})
-    keep = ("label", "started", "seed", "seed_mode", "config", "commit", "dirty", "levels", "movetime",
+    keep = ("label", "started", "seed", "seed_mode", "config", "commit", "dirty", "levels", "maia_levels", "movetime",
             "opp_movetime", "judge_depth")
     return {**{k: meta.get(k) for k in keep}, "break_gap_minutes": sessions[0]["break_gap_minutes"] if sessions else None,
             "sessions": out}
@@ -124,7 +129,10 @@ def _manifest(meta: dict, sessions: list[dict], games: list[dict]) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="moodfish-report", description="Play test games and write the Moodfish test report.")
     ap.add_argument("--games", type=int, default=40, help="number of games (default 40; the brief's acceptance run is 200)")
-    ap.add_argument("--levels", default=DEFAULT_LEVELS, help="Stockfish UCI_Elo opponents, comma separated")
+    ap.add_argument("--levels", default=DEFAULT_LEVELS, help="Stockfish UCI_Elo opponents, comma separated ('' for none)")
+    ap.add_argument("--maia-levels", default=None,
+                    help=f"Maia opponents at these ratings (default {DEFAULT_MAIA_LEVELS} when Maia is set up; '' for none)")
+    ap.add_argument("--no-mate-test", action="store_true", help="skip F1's repeated-trials mate test")
     ap.add_argument("--label", default=None, help="name for this run, e.g. 'milestone 1'")
     ap.add_argument("--config", default=None, help="Moodfish config file (default: config.toml)")
     ap.add_argument("--engine-dir", default=None, help="test the Moodfish code in another checkout (e.g. a git worktree of an older version)")
@@ -144,6 +152,18 @@ def main(argv: list[str] | None = None) -> int:
     config = Path(args.config).resolve() if args.config else engine_dir / "config.toml"
     cfg = load_config(config, required=bool(args.config))
     levels = [int(x) for x in args.levels.split(",") if x.strip()]
+    try:
+        sidecar_command(load_config(REPO / "config.toml"))
+        maia_ready = True
+    except MaiaError:
+        maia_ready = False
+    maia_text = args.maia_levels if args.maia_levels is not None else (DEFAULT_MAIA_LEVELS if maia_ready else "")
+    maia_levels = [int(x) for x in maia_text.split(",") if x.strip()]
+    if maia_levels and not maia_ready:
+        ap.error("Maia opponents need Maia: run tools/setup_maia.py, or pass --maia-levels ''")
+    opponents = [("sf", x) for x in levels] + [("maia", x) for x in maia_levels]
+    if not opponents:
+        ap.error("no opponents: give --levels or --maia-levels")
     workers = args.workers or max(1, min(args.games, (os.cpu_count() or 4) // 4))
     base_seed = args.seed if args.seed is not None else secrets.randbelow(2**31 - 1)
     label = args.label or f"run {datetime.now():%Y-%m-%d %H:%M}"
@@ -161,10 +181,10 @@ def main(argv: list[str] | None = None) -> int:
         tests = _run_tests(engine_dir)
         print(f"  {'ok' if tests['ok'] else 'FAILED'}: {tests['summary']}", flush=True)
 
-    sessions = build_sessions(args, out_dir, config, levels, base_seed, cfg["session"], engine_dir)
+    sessions = build_sessions(args, out_dir, config, opponents, base_seed, cfg["session"], engine_dir)
     workers = min(workers, len(sessions))
     print(f"Playing {args.games} games in {len(sessions)} sessions, {workers} sessions at a time, "
-          f"vs Stockfish {levels} ...", flush=True)
+          f"vs Stockfish {levels or 'none'}, Maia {maia_levels or 'none'} ...", flush=True)
     games: list[dict] = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
         # Longest sessions first, so one long session does not run alone at the end.
@@ -175,20 +195,33 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 done = fut.result()
             except Exception as e:  # a worker died hard; keep going and report it
-                done = [{"index": s["index"], "color": s["color"], "opp_elo": s["opp_elo"], "seed": s["seed"],
+                done = [{"index": s["index"], "color": s["color"], "opp_kind": s["opp_kind"], "opp_elo": s["opp_elo"],
+                         "seed": s["seed"],
                          "result": "error", "termination": "worker crashed", "errors": [f"{type(e).__name__}: {e}"],
                          "slow_moves": 0, "max_move_s": 0.0, "moves": [], "plies": 0, "pgn": ""}
                         for s in session["games"]]
             for g in done:
                 games.append(g)
                 print(f"  [{len(games)}/{args.games}] session {session['session_index']} game {g['index']} as {g['color']} "
-                      f"vs {g['opp_elo']}: {g.get('result')} ({g.get('termination')}) in {g.get('duration_s', 0)} s"
+                      f"vs {metrics.opponent_label(g.get('opp_kind', 'sf'), g['opp_elo'])}: {g.get('result')} ({g.get('termination')}) in {g.get('duration_s', 0)} s"
                       + (f"  ERRORS: {g['errors'][:2]}" if g["errors"] else ""), flush=True)
     games.sort(key=lambda g: g["index"])
 
+    mate_test = None
+    if not args.no_mate_test and not args.engine_dir and cfg["maia"]["enabled"]:
+        if maia_ready:
+            print("Running the F1 mate test...", flush=True)
+            try:
+                mate_test = run_mate_test(cfg, trials=400)
+            except Exception as e:
+                mate_test = {"skipped": f"{type(e).__name__}: {e}"}
+        else:
+            mate_test = {"skipped": "Maia is not set up"}
+
     meta = {
         "label": label, "started": started_iso, "duration_s": round(time.time() - started, 1),
-        "games": args.games, "levels": levels, "movetime": args.movetime, "opp_movetime": args.opp_movetime,
+        "games": args.games, "levels": levels, "maia_levels": maia_levels, "movetime": args.movetime,
+        "opp_movetime": args.opp_movetime, "mate_test": mate_test,
         "judge_depth": args.judge_depth, "workers": workers, "seed": base_seed,
         "seed_mode": "fixed" if args.seed is not None else "entropy",
         "sessions": len(sessions), "config": _shown_path(config, engine_dir),

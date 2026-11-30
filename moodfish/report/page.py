@@ -5,8 +5,8 @@ from __future__ import annotations
 import math
 from html import escape as esc
 
-from moodfish.report.metrics import PHASES, TARGETS, pawns
-from moodfish.report.summary import LABEL, blunder_story
+from moodfish.report.metrics import PHASES, TARGETS, opponent_label, pawns
+from moodfish.report.summary import LABEL, blunder_story, roll_lines
 
 STATUS_ICON = {"pass": "✓", "warn": "▲", "fail": "✕", "na": "–"}
 STATUS_WORD = {"pass": "Pass", "warn": "Warning", "fail": "Fail", "na": "Not enough data"}
@@ -222,10 +222,26 @@ def _compare_section(results: dict, previous: dict | None) -> str:
               ("Forced mates missed", deep(pm, "mates", "miss_rate"), deep(m, "mates", "miss_rate"), lambda x: f"{x:.1%}"),
               ("Form vs loss correlation", pm.get("form_r"), m.get("form_r"), lambda x: f"{x:+.2f}"),
               ("Within-session form correlation", deep(pm, "sessions", "within_r"), deep(m, "sessions", "within_r"), lambda x: f"{x:+.2f}")]
+    def share(x):
+        return None if not x.get("completed") else 1 - x.get("observed_clean", 0) / x["completed"]
+
+    mrows += [("Share of games with a blunder", share(pm), share(m), lambda x: f"{x:.0%}"),
+              ("Blunder rolls fired per game", deep(pm, "blunder_rolls", "fired_per_game"), deep(m, "blunder_rolls", "fired_per_game"), lambda x: f"{x:.2f}"),
+              ("Fired rolls that became blunders", deep(pm, "blunder_rolls", "execution"), deep(m, "blunder_rolls", "execution"), lambda x: f"{x:.0%}"),
+              ("Estimated strength (Maia scale)", deep(pm, "strength_maia", "est"), deep(m, "strength_maia", "est"), lambda x: f"{x:.0f}")]
     mt = "".join(f"<tr><td>{esc(a)}</td><td class='num'>{esc(num(b, f))}</td><td class='num'>{esc(num(c, f))}</td></tr>" for a, b, c, f in mrows)
     return (f"<h2>Compared with the previous run</h2><div class='card cmp small'>Previous: {esc(previous['meta']['label'])} ({esc(previous['meta']['started'][:16].replace('T', ' '))}, {previous['meta']['games']} games). "
             f"Green = a check improved, red = it got worse.<table><tr><th>Check</th><th>Before</th><th>Now</th></tr>{rows}</table>"
             f"<table style='margin-top:12px'><tr><th>Number</th><th class='num'>Before</th><th class='num'>Now</th></tr>{mt}</table></div>")
+
+
+def opponents_text(meta: dict) -> str:
+    parts = []
+    if meta.get("levels"):
+        parts.append(f"Stockfish limited to {', '.join(str(x) for x in meta['levels'])} (Stockfish's own scale)")
+    if meta.get("maia_levels"):
+        parts.append(f"Maia playing at {', '.join(str(x) for x in meta['maia_levels'])} (human-like opponents)")
+    return " and ".join(parts) or "no opponents"
 
 
 def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
@@ -251,8 +267,9 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
     # ---- results by opponent
     level_rows = ""
     for x in m["levels"]:
-        tip = f"vs Stockfish {x['opp_elo']}: {x['win']} won, {x['draw']} drawn, {x['loss']} lost"
-        level_rows += (f"<tr><td>Stockfish {x['opp_elo']}</td><td class='num'>{x['n']}</td><td>{segmented(x['win'], x['draw'], x['loss'], tip)}</td>"
+        name = x.get("label") or opponent_label(x.get("opp_kind", "sf"), x["opp_elo"])
+        tip = f"vs {name}: {x['win']} won, {x['draw']} drawn, {x['loss']} lost"
+        level_rows += (f"<tr><td>{esc(name)}</td><td class='num'>{x['n']}</td><td>{segmented(x['win'], x['draw'], x['loss'], tip)}</td>"
                        f"<td class='num'>{x['win']}</td><td class='num'>{x['draw']}</td><td class='num'>{x['loss']}</td>"
                        f"<td class='num'>{(x['score'] or 0) * 100:.0f}%</td></tr>")
     results_html = (
@@ -303,7 +320,8 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
     blunder_html = ""
     for b in results["blunders"]:
         g = gmap.get(b["game"], {})
-        who = f"Game {b['game']} (Moodfish as {g.get('color', '?')}, vs Stockfish {g.get('opp_elo', '?')})"
+        who = (f"Game {b['game']} (Moodfish as {g.get('color', '?')}, vs "
+               f"{opponent_label(g.get('opp_kind', 'sf'), g.get('opp_elo', '?'))})")
         blunder_html += (f"<div class='blunder'><b>{esc(who)}, move {b['number']}, {esc(b['phase'] or '?')}.</b> {esc(blunder_story(b, g))}</div>")
     if not blunder_html:
         blunder_html = "<p class='small'>No deliberate blunders were played in this run.</p>"
@@ -315,7 +333,7 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
         avg = "-" if g.get("avg_loss") is None else "%.0f" % g["avg_loss"]
         sess = g.get("session")
         where = "-" if not sess else f"{sess['session_index']}.{sess['game_in_session']}" + (" *" if sess.get("after_break") else "")
-        grows += (f"<tr><td class='num'>{g['index']}</td><td style='white-space:nowrap'>{where}</td><td>{esc(g['color'])}</td><td>Stockfish {g['opp_elo']}</td><td>{res}</td>"
+        grows += (f"<tr><td class='num'>{g['index']}</td><td style='white-space:nowrap'>{where}</td><td>{esc(g['color'])}</td><td>{esc(opponent_label(g.get('opp_kind', 'sf'), g['opp_elo']))}</td><td>{res}</td>"
                   f"<td>{esc(str(g.get('termination', '')))}</td><td class='num'>{(g.get('plies') or 0) // 2}</td>"
                   f"<td class='num'>{g.get('blunders', 0)} / {g.get('budget', '-')}</td><td class='num'>{g.get('book_moves', 0)}</td>"
                   f"<td class='num'>{avg}</td><td class='num'>{g.get('form_elo', '-')}</td></tr>")
@@ -323,14 +341,21 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
     T = TARGETS
     method = (
         "<div class='card small'><ul>"
-        f"<li><b>What was played:</b> {meta['games']} games, Moodfish against Stockfish limited to {', '.join(str(x) for x in meta['levels'])} Elo (Stockfish's own scale), alternating colours, {meta['movetime']} s per Moodfish move and {meta['opp_movetime']} s per opponent move.</li>"
+        f"<li><b>What was played:</b> {meta['games']} games with config {esc(str(meta.get('config')))}, Moodfish against {esc(opponents_text(meta))}, alternating colours, {meta['movetime']} s per Moodfish move.</li>"
         f"<li><b>How moves were graded:</b> a separate Stockfish (the judge) searched every Moodfish position to depth {meta['judge_depth']} and compared the best move with the move played. The difference is the \"loss\", in centipawns (100 = one pawn, capped at 1000). The judge never sees why Moodfish chose its move.</li>"
         "<li><b>Sessions:</b> games are grouped into sittings (about 6 games, drawn at random, with occasional breaks), each with its own temporary session file. Your real Moodfish session file is never touched.</li>"
         "<li><b>Material points:</b> pawn 1, knight 3, bishop 3, rook 5, queen 9.</li>"
         f"<li><b>Small batches are noisy:</b> {meta['games']} games is a smoke test. Brief section 8 asks for 200 games; run <code>python -m moodfish.report --games 200</code> for that.</li>"
-        "<li><b>Not measured yet:</b> how human the play feels. That needs Maia (milestone 2) and the real game data (milestone 3). Playing Maia at fixed ratings arrives with Maia.</li>"
+        "<li><b>Not measured yet:</b> how human the play feels. That needs the real game data (milestone 3).</li>"
+        "<li><b>Credits:</b> Maia-3 by CSSLab, University of Toronto (github.com/CSSLab/maia3); Stockfish by the Stockfish developers. No downloaded game data is used in this report.</li>"
         f"<li><b>Run:</b> {esc(meta['label'])}, engine code version {esc(str(meta.get('commit') or 'unknown'))}{' (with uncommitted changes)' if meta.get('dirty') else ''}, seed {meta['seed']}, {meta['workers']} games at a time, {meta['duration_s'] / 60:.1f} min. {esc(meta.get('note', ''))}</li>"
         "</ul></div>")
+
+    rolls = m.get("blunder_rolls") or {}
+    rolls_html = ""
+    if rolls:
+        items = "".join(f"<li>{esc(line)}</li>" for line in roll_lines(rolls, str(meta.get("config"))))
+        rolls_html = f"<h2>Blunder rolls (F2)</h2><div class='card small'><ul>{items}</ul></div>"
 
     later = "".join(f"<tr><td>{esc(x['name'])}</td><td>{esc(x['status'])}</td><td>{esc(x['why'])}</td></tr>"
                     for x in results.get("not_built", []))
@@ -362,6 +387,8 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
 
 <h2>Every blunder, in plain words</h2>
 <div class="card">{blunder_html}</div>
+
+{rolls_html}
 
 {not_built}
 

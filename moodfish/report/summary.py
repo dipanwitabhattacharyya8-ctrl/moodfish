@@ -36,11 +36,31 @@ def blunder_story(m: dict, game: dict | None) -> str:
     return " ".join(parts)
 
 
+REASONS = {"no_move_in_range": "no good-looking move lost the right amount",
+           "allows_mate": "every suitable move allowed a forced mate", "other": "other (see note)"}
+
+
+def roll_lines(rolls: dict, preset: str) -> list[str]:
+    """F2's per-preset blunder diagnostics in words."""
+    if not rolls.get("logged"):
+        return ["This engine version does not log blunder rolls."]
+    lines = [f"Preset {preset}: {rolls['fired']} blunder rolls fired ({rolls['fired_per_game']:.2f} per game), "
+             f"{rolls['played']} became blunders ({rolls['blunders_per_game']:.2f} per game)."]
+    if rolls["execution"] is not None:
+        lines.append(f"Execution rate (played / fired): {rolls['execution']:.0%}.")
+    if rolls["reasons"]:
+        lines.append("Fired rolls without a blunder: " + "; ".join(
+            f"{REASONS.get(k, k)} [{k}]: {v}" for k, v in sorted(rolls["reasons"].items(), key=lambda kv: -kv[1])) + ".")
+    lines += [f"Note: {n}" for n in rolls.get("notes", [])]
+    return lines
+
+
 def plain_summary(results: dict, previous: dict | None = None) -> str:
     meta, checks, v = results["meta"], results["checks"], results["verdict"]
     lines = [
         f"MOODFISH TEST REPORT: {meta['label']}",
-        f"{meta['games']} games against Stockfish at {', '.join(str(x) for x in meta['levels'])} (its own Elo scale), "
+        f"{meta['games']} games ({meta.get('config', 'config.toml')}) against Stockfish at {', '.join(str(x) for x in meta['levels']) or 'none'}"
+        f" and Maia at {', '.join(str(x) for x in meta.get('maia_levels') or []) or 'none'}, "
         f"{meta['started'][:16].replace('T', ' ')}, took {meta['duration_s'] / 60:.1f} min.",
         "",
         f"Overall: {v['pass']} passed, {v['warn']} warnings, {v['fail']} failed"
@@ -58,6 +78,9 @@ def plain_summary(results: dict, previous: dict | None = None) -> str:
         lines.append(f"  - [{LABEL[c['status']]}] {c['title']}: {c['headline']}")
         if c.get("fix"):
             lines.append(f"      Fix: {c['fix']}")
+    rolls = (results.get("metrics") or {}).get("blunder_rolls")
+    if rolls:
+        lines += ["", "BLUNDER ROLLS (F2)"] + [f"  . {line}" for line in roll_lines(rolls, str(meta.get("config", "config.toml")))]
     if results.get("not_built"):
         lines += ["", "NOT YET BUILT (so not tested)"]
         lines += [f"  . {x['name']}: {x['status']} ({x['why']})" for x in results["not_built"]]
