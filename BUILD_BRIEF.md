@@ -25,11 +25,11 @@ suggests human-like moves. Our code decides which move is actually played.
 | Foundation | Wrapper engine: our program speaks UCI to the chess GUI and decides moves; Stockfish and Maia are tools it calls |
 | Language | Python 3.11+ with `python-chess` |
 | Human-like moves | Maia-3 proposes; Stockfish vetoes moves too far below the best one |
-| Strength | Dynamic: a per-game "form" roll, plus a ramp through the game; endgame is the strongest phase |
+| Strength | ~~Dynamic: a per-game "form" roll, plus a ramp through the game; endgame is the strongest phase~~ Dynamic: a session model (A16, settled in D1–D2), plus a ramp through the game; endgame is the strongest phase |
 | Blunder timing | Per-game dice: some games are clean, others get 1–N blunders |
 | Blunder kind | The losing move a human at the current level is most likely to play (from Maia's probabilities); fallback: a move that "looks fine at a glance" |
 | Extras | Tilt after a blunder; a simulated clock and think-time model were added later (Addendum A3–A4) |
-| Style source | One blended style from the 7 regions, each region weighted equally |
+| Style source | One blended style from the 7 regions, each region weighted equally. Openings: a per-player repertoire (A2), replacing the single book |
 | Bengal | West Bengal (India) + Bangladesh |
 | Era | All of history |
 | Retraining | Yes: retrain Maia on the blend (milestone 6), using the GPU |
@@ -73,7 +73,7 @@ Starting values, to be tuned with the simulator (milestone 5):
 - Form: each game rolls an Elo offset within ±150 and scales the veto window by ±20%. *(Superseded by the session model in Addendum A16.)*
 - Blunder dice: `clean_game_chance` 0.5; otherwise 1–2 blunders; `chance_per_move` 0.05; none before move 8; loss range 150–500 cp.
 - Blunder phase weights: opening 0.3, middlegame 1.0, endgame 0.05.
-- Tilt: after a blunder, for 3–6 moves: −250 Elo and +60 cp veto window, recovering linearly. Optionally also trigger tilt when the opponent's move causes a sudden eval drop of 200 cp or more.
+- Tilt: after a blunder, for 3–6 moves: −250 Elo ~~and +60 cp veto window~~, recovering linearly. *(Window widening dropped: tilt lowers the effective rating only. See Addendum D4.)* Optionally also trigger tilt when the opponent's move causes a sudden eval drop of 200 cp or more.
 
 ## 5. The blended style: offline data pipeline (scripts in `tools/`)
 
@@ -446,9 +446,9 @@ How it applies to this brief (expanded when appending; the items marked *assumpt
   - subtract a warm-up penalty during the first `warmup_games` games, fading to 0;
   - subtract `fatigue_rate_cp_per_game` × the number of games already played in the session;
   - add small per-game noise from the `form` stream.
-- **Breaks:** a session can include short breaks between games (*assumption*). Each break removes a `recovery_after_break` fraction of the fatigue built up so far.
+- **Breaks:** a session can include short breaks between games (*assumption*). Each break removes a `recovery_after_break` fraction of the fatigue built up so far. *(Settled in Addendum D2.)*
 - **Independence across sessions:** each session draws its own state from its own seed, and fatigue resets fully between sessions. An optional `learning_cp_per_session` adds a slow trend across sessions. Its default is 0, which means nothing carries over from one session to the next.
-- **How the cp amounts are applied** (*assumption*): a positive session form raises the effective rating (A10 step 3). Fatigue and warm-up penalties widen the acceptance window by their cp amount (A10 step 6). Confirm whether they should also lower the effective rating.
+- **How the cp amounts are applied** (*assumption*): a positive session form raises the effective rating (A10 step 3). Fatigue and warm-up penalties widen the acceptance window by their cp amount (A10 step 6). Confirm whether they should also lower the effective rating. *(Settled in Addendum D1: session form is in Elo; fatigue and warm-up only widen the window.)*
 
 Config (names from the delta; keys marked "added" make the model complete; all values are starting points to tune):
 
@@ -459,7 +459,7 @@ Config (names from the delta; keys marked "added" make the model complete; all v
   "fatigue_rate_cp_per_game": 8,
   "recovery_after_break": 0.5,
   "warmup_penalty_cp": 30,        // added: size of the warm-up penalty
-  "session_form_sd_cp": 25,       // added: spread of the shared session form
+  "session_form_sd_cp": 25,       // superseded by Addendum D1: session_form_sd_elo = 50
   "break_probability": 0.15,      // added: chance of a break between two games in a session
   "learning_cp_per_session": 0    // added: 0 = sessions are independent
 }
@@ -529,3 +529,73 @@ Insert as step **9.5** (before memory store): C4 (profile filter), C8 (config va
 5. **Profile contamination floor:** requiring the filter to reject at least 2% depends on the corpus. The 7-region corpus (§5) is mostly over-the-board master games, which may contain far fewer engine users than online play, so a fixed 2% floor could force over-rejection there. Consider making the floor configurable per corpus.
 6. **Seed sweep and config validation:** these need a config key for the tolerance and the list of residual metrics (C7), plus the list of contradictions that `validate` must catch (C8).
 7. **Reference detector:** "low ref scores" needs the reference detector from C11.
+
+---
+
+## Addendum D: decisions settled before milestone 1.5 (30 Nov 2026)
+
+> These answer Claude Code's six questions after milestone 1, as reviewed and agreed with the user. They supersede earlier text where they differ.
+
+### D1. Units and session settings
+
+- Session form is in Elo and moves the effective rating.
+- Fatigue and warm-up are in cp. They only widen the acceptance window; they don't lower the rating.
+- `[session]` fields (these replace A16's key names where they differ):
+  - `session_form_sd_elo` (start at 50) and `per_game_noise_elo` (start at 20);
+  - `session_length_games_mean` and `session_length_games_sd`;
+  - `warmup_games` and `warmup_penalty_cp`;
+  - `fatigue_rate_cp_per_game` and `recovery_after_break`;
+  - `session_gap_new_minutes` (30) and `session_gap_break_minutes` (5);
+  - generator only: `break_probability` and `learning_cp_per_session` (default 0).
+
+### D2. Sessions and games in GUI play
+
+- **New game:** `ucinewgame`, or a position whose move history doesn't continue the previous position's. Never a time gap: a human can think for more than 5 minutes inside one game.
+- **Gaps between games:** more than 30 minutes starts a new session; 5–30 minutes counts as a break.
+- **State file:** `%APPDATA%\moodfish\session.json` on Windows. On Linux, `$XDG_DATA_HOME/moodfish/session.json`, or `~/.local/share/moodfish/session.json` if `XDG_DATA_HOME` is unset.
+- The N(μ, σ) session length applies only in `moodfish-rt generate`.
+
+### D3. Clock
+
+- In GUI play there's no waiting. The simulated clock and `think_ms` apply only in `moodfish-rt generate`.
+
+### D4. Blunders and tilt
+
+- The blunder roll comes before the mate probe (between A10 steps 4 and 5).
+- If the roll fires and no move fits, there's no blunder this move. The per-game count isn't used up, and the next move rolls at the normal chance, with no catch-up.
+- **Until milestone 3.5:** normal moves come from Stockfish's candidates inside the veto window. Blunders come from the glance candidates, as now. Never take blunders from the veto-window pool: it's capped below the 150 cp blunder minimum, so blunders would almost never happen.
+- **From milestone 3.5**, when the blunder roll fires:
+  1. Look for a losing move inside the K Maia-sampled moves. If one is in the blunder range, play it.
+  2. Otherwise, replace the lowest-probability move in the set with the glance blunder before choosing, then play it. The set size stays K.
+  3. Log `candidate_set_source`: `"maia"` or `"glance_swap"`.
+  4. Never append a move to `candidate_set` after the fact. The A11 checks (`chosen_move ∈ candidate_set`, and size ≤ `candidate_set_size`) must hold without exceptions.
+- **Tilt** lowers the effective rating only. Section 4's +60 cp window widening is dropped.
+- **Mate misses:** at 1.5 they happen only through blunders, so the miss rate on forced-mate positions is roughly the blunder rate. Measure it in the test report and document it. Calibrate it once M9's find-mate probability is defined.
+
+### D5. Consult and fallback
+
+- **Consult placeholder:** a per-preset `consult_rate`, logged with a reason on every move. The default is 1.0, which is the current behaviour. It stands in for M6's random policy; the full spec's five consult policies replace it at 3.5.
+- **`selection_fallback`:** Stockfish's best move until 3.5, then the highest-probability in-distribution candidate after A5. Log which one fired.
+
+### D6. Naming
+
+- M-numbers (M6 consult, M9 mate probe) refer to the fuller MOODFISH-RT spec. A-numbers are this brief's addenda: A6 is novelty and A9 is the labels.
+
+### D7. Test report scope at milestone 1.5
+
+- **Basic checks:** strength range, blunder-free share, blunder phase, accuracy by phase, tilt, book use, variety, errors.
+- **C18 checks that can run now:** session correlation (once A16 is in), blunder-timing and opening autocorrelation, and the mate-miss rate via blunders.
+- **Seed sweep and config consistency:** only once C7's tolerance and metric list and C8's contradiction list are defined.
+- **Everything else:** report it as "not yet built — milestone 3.5 or later", so the baseline is honest.
+
+### D8. Work order for the next Claude Code session
+
+1. Build milestone 1.5 (the test report) and run it on milestone 1 as the baseline.
+2. Implement what doesn't need Maia or the corpus:
+   - A16 sessions, following D1–D2;
+   - A15 seeding, with the seed logged;
+   - the run manifest and labels (A9 and A16);
+   - the blunder and tilt changes in D4;
+   - consult logging (D5).
+3. Leave A5 candidate sets and the A10 window formula for milestone 3.5, as A13 says.
+4. Re-run the report, compare it with the baseline in plain English, and stop.
