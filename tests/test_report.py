@@ -208,6 +208,7 @@ def test_page_and_summary_render_without_network_or_errors():
     assert "http://" not in html_text and "https://" not in html_text   # fully self-contained
     assert "Every blunder, in plain words" in html_text and "looked fine" in html_text
     prev = json.loads(json.dumps(res))
+    assert page.render(prev, [], None).count("<path class=\"bar\"") == html_text.count("<path class=\"bar\"")  # reloaded from disk
     again = page.render(res, games, prev)
     assert "Compared with the previous run" in again and "Before" in again
     text = summary.plain_summary(res, prev)

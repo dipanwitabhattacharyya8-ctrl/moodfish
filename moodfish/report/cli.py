@@ -193,7 +193,8 @@ def main(argv: list[str] | None = None) -> int:
         "seed_mode": "fixed" if args.seed is not None else "entropy",
         "sessions": len(sessions), "config": _shown_path(config, engine_dir),
         "commit": _git("rev-parse", "--short", "HEAD", cwd=engine_dir),
-        "dirty": bool(_git("status", "--porcelain", cwd=engine_dir)),
+        # Only changes to the engine or its settings matter here, not notes or documents.
+        "dirty": bool(_git("status", "--porcelain", "--", "moodfish", "data", "*.toml", cwd=engine_dir)),
         "branch": _git("rev-parse", "--abbrev-ref", "HEAD", cwd=engine_dir), "tests": tests,
     }
     results = metrics.analyse(games, cfg, meta)

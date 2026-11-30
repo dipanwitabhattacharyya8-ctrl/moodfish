@@ -37,7 +37,7 @@ h1{font-size:26px;margin:0 0 4px}h2{font-size:19px;margin:36px 0 12px}
 details{margin-top:8px;color:var(--ink2);font-size:14px}summary{cursor:pointer;color:var(--ink2)}
 details ul{margin:6px 0 0 18px;padding:0}details .crit{margin:6px 0}
 .fix{margin-top:8px;padding:8px 10px;border-left:3px solid var(--s1);background:var(--page);border-radius:0 6px 6px 0;color:var(--ink)}
-table{border-collapse:collapse;width:100%;font-size:14px}
+table{border-collapse:collapse;width:100%;font-size:14px}.scroll{overflow-x:auto}
 th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--grid);vertical-align:middle}
 th{color:var(--ink2);font-weight:600;font-size:12px}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
@@ -260,10 +260,12 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
         f"<table><tr><th>Opponent</th><th class='num'>Games</th><th>Split</th><th class='num'>Won</th><th class='num'>Drawn</th><th class='num'>Lost</th><th class='num'>Score</th></tr>{level_rows}</table>")
 
     # ---- blunders per game (planned vs played)
-    top_n = max([*m["rolled_dist"].keys(), *m["played_dist"].keys(), 0])
+    rolled_by = {int(k): n for k, n in m["rolled_dist"].items()}
+    played_by = {int(k): n for k, n in m["played_dist"].items()}
+    top_n = max([*rolled_by, *played_by, 0])
     cats = [str(i) for i in range(0, int(top_n) + 1)]
-    rolled = [m["rolled_dist"].get(i, m["rolled_dist"].get(str(i), 0)) for i in range(len(cats))]
-    played = [m["played_dist"].get(i, m["played_dist"].get(str(i), 0)) for i in range(len(cats))]
+    rolled = [rolled_by.get(i, 0) for i in range(len(cats))]
+    played = [played_by.get(i, 0) for i in range(len(cats))]
     def bl(c):
         return f"{c} blunder" + ("" if str(c) == "1" else "s")
     cols = columns([bl(c) for c in cats], [
@@ -312,8 +314,8 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
         res = {"win": "Won", "draw": "Drawn", "loss": "Lost"}.get(g.get("result"), "Error")
         avg = "-" if g.get("avg_loss") is None else "%.0f" % g["avg_loss"]
         sess = g.get("session")
-        where = "-" if not sess else f"{sess['session_index']}.{sess['game_in_session']}" + (" after a break" if sess.get("after_break") else "")
-        grows += (f"<tr><td class='num'>{g['index']}</td><td>{where}</td><td>{esc(g['color'])}</td><td>Stockfish {g['opp_elo']}</td><td>{res}</td>"
+        where = "-" if not sess else f"{sess['session_index']}.{sess['game_in_session']}" + (" *" if sess.get("after_break") else "")
+        grows += (f"<tr><td class='num'>{g['index']}</td><td style='white-space:nowrap'>{where}</td><td>{esc(g['color'])}</td><td>Stockfish {g['opp_elo']}</td><td>{res}</td>"
                   f"<td>{esc(str(g.get('termination', '')))}</td><td class='num'>{(g.get('plies') or 0) // 2}</td>"
                   f"<td class='num'>{g.get('blunders', 0)} / {g.get('budget', '-')}</td><td class='num'>{g.get('book_moves', 0)}</td>"
                   f"<td class='num'>{avg}</td><td class='num'>{g.get('form_elo', '-')}</td></tr>")
@@ -366,8 +368,8 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
 {_compare_section(results, previous)}
 
 <h2>All games</h2>
-<div class="card"><table><tr><th class="num">#</th><th>Session.game</th><th>Moodfish was</th><th>Opponent</th><th>Result</th><th>Ended by</th><th class="num">Moves</th><th class="num">Blunders (played / planned)</th><th class="num">Book moves</th><th class="num">Avg loss (cp)</th><th class="num">Form (Elo)</th></tr>{grows}</table>
-<p class="small" style="margin-top:8px">The full games are saved next to this report in games.pgn and can be opened in any chess program.</p></div>
+<div class="card"><div class="scroll"><table><tr><th class="num">#</th><th>Session.game</th><th>Moodfish was</th><th>Opponent</th><th>Result</th><th>Ended by</th><th class="num">Moves</th><th class="num">Blunders (played / planned)</th><th class="num">Book moves</th><th class="num">Avg loss (cp)</th><th class="num">Form (Elo)</th></tr>{grows}</table></div>
+<p class="small" style="margin-top:8px">The full games are saved next to this report in games.pgn and can be opened in any chess program. * = this game followed a break.</p></div>
 
 <h2>How to read this report</h2>
 {method}
