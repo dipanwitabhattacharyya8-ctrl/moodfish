@@ -763,3 +763,15 @@ Insert as step **9.5** (before memory store): C4 (profile filter), C8 (config va
 2. Add E4's session-independence unit test.
 3. Run the report. Tune blunder execution, then the roll rate (F2–F3), and run the report again.
 4. Compare it with the 1.5 report in plain English. Use F4 to keep "verified" separate from "expected at this stage", and include E5's depth check and F1's mate test. Then stop.
+
+---
+
+## Addendum G: data use and licences (1 Dec 2026)
+
+- **Non-commercial only (user decision).** The cheat detector and everything built from these games are for non-commercial use only. On that basis these sources are fine: Lumbra's Gigabase (non-commercial, with credit), TWIC (personal use only) and the FIDE player list (not to be republished).
+- **Keep source data out of the public repo.** The repo is public, so the downloaded games and anything built from them stay out of it. That includes the blended opening book, the style files, and any report that quotes those games.
+  - Keep them in `X:\moodfish-downloads`, or in a `data/` folder.
+  - Add those files and folders to `.gitignore`.
+- **Credit the sources.** Credit Lumbra's Gigabase and the other game sources in the README, and in every report built from their games.
+- **Commercial use:** if it ever comes up, stop and ask the user before reusing any of this data or the files built from it.
+- **Milestone 3 check:** confirm where the games of Moheschunder Bannerjee and Shyamacharan Ghatak (Bengal, against John Cochrane, 1848–1860) come from. If none of the downloads include them, find a source. It's a small download that can run at normal speed.
