@@ -1,8 +1,9 @@
 # Handoff
 
-**Paused 1 Dec 2026 at the user's request ("another session will continue").** Nothing is running; no report run is
-half-finished. Rule from the user: after each step, commit on `milestone-1-core-engine`, **push**, and update this
-file, before starting anything long. (Nothing else is authorised for pushing; no PR was asked for.)
+**Outgoing session's handoff, 1 Dec 2026 (it was paused at the user's request and stopped at a safe point).**
+Start with "State at handoff" below: **a report run was still going** when this was written. Rule from the user:
+after each step, commit on `milestone-1-core-engine`, **push**, and update this file, before starting anything
+long. (No other branch or PR is authorised.)
 
 ## Tonight's plan (overnight session, 1-2 Dec 2026; the user is asleep and said not to wait)
 Taken over by a new session on another account. Checked first: no python or Stockfish process left running; 133 tests
@@ -21,52 +22,145 @@ passed; branch in sync with origin.
 
 ### Progress log (newest last)
 - (start) plan written.
+- 02:58 outgoing session wrote the thorough handoff below; the overnight session had already started the pre-tuning runs (first finished 02:54, Maia-opponent run in progress).
 
 ### Decisions waiting for the user
-- (none yet)
+- See "Open questions for the user" below: form and tilt do not respond with Maia (question 1), strength went up (question 2), preset mate values (3), weights licence (4), milestone 2 baseline (5). None blocks the plan.
 
-## The task
-Follow Addendum F's order (F5): milestone 2 with E2 + F1 + F2, E4's unit test, the blunder re-tune (F2-F3), run the
-report, compare it with the milestone 1.5 report in plain English (F4: keep "verified" apart from "expected at this
-stage"; include E5's depth check and F1's mate test). **Then stop.**
+## State at handoff (written 1 Dec 2026, about 02:58 IST, by the outgoing session on the first account)
+- Branch `milestone-1-core-engine`. All my work is committed and pushed (my last commit is ff56a64; 1d8be8a is the
+  overnight session's plan). Test suite: 133 pass (45.6 s).
+- **Uncommitted before this handoff (not mine; committed together with this file so nothing is lost; I did not run or
+  change them):** `tools/tune_blunders.py` (5.4 KB, 02:46: F2 step 1, an offline tool that measures blunder execution
+  on saved positions) and an edit to `README.md` (new Maia section, report options, a "Tuning blunders offline"
+  section). **The README edit has two faults to fix:** the path `tools\tune_blunders.py` came out with a TAB and a
+  line break (lines about 81-86: `tools<TAB>une_blunders.py` and `reports` / `uns\<run>`), and its status line already
+  says milestone 2 includes "blunder re-tune", which is not true yet.
+- **A run is going.** The overnight session started it at 02:54:39:
+  `python -m moodfish.report --games 120 --seed 20261201 --levels= --maia-levels 1100,1500,1900 --workers 8 --no-tests --label "m2 before tuning, Maia opponents"`,
+  output folder `reports\runs\20261201-025439-m2-before-tuning-maia-opponents`. It is finished when that folder holds
+  `report.html`, `summary.txt`, `results.json`, `manifest.json`, `games.pgn` and `moves.jsonl` (about 6-8 minutes).
+  While it runs there are about 34 python and 16 Stockfish processes. **Do not run tests, benchmarks or
+  `tune_blunders.py` while a report runs**: moves are timed, so extra load changes the results.
+- The first run (Stockfish opponents, 200 games, same seed as the 1.5 report) finished at 02:54:26 in 8.4 minutes:
+  `reports\runs\20261201-024605-m2-before-tuning`. Its numbers are below.
+- Real `%APPDATA%\moodfish\session.json` has never been created (tests and reports use their own session files).
+- Network is the LAN again; nothing more needs downloading for milestone 2. Downloads (5.23 GB) are in
+  `X:\moodfish-downloads`, and Maia lives in `.venv-maia` (ignored by git) plus `models\` (ignored).
 
-## Done (133 tests pass)
-1. E1 committed; origin/main merged up to Addendum G.
-2. Downloads verified: 170 files + Lumbra's, 5.23 GB in `X:\moodfish-downloads`, 0 problems.
-3. Maia set up (`tools/setup_maia.py`). Sidecar top move = maia3-uci's in 40/40. One core: 5M 10 ms, 23M 25 ms per
-   position (4 threads 6 / 12 ms), start 1.4 s. **23M is the default** (E2).
-4. Engine uses Maia; F2 logging; F1 find roll and deliberate miss.
-5. F1 mate test (`python -m moodfish.report.matetest`, ~10 s): mate-in-2 85.6%, mate-in-3 84.9% (setting 85%), no
-   unsafe misses.
-6. E4 unit test; report: F3 blunder checks, F2 roll diagnostics, F1 mate checks, E4 95% interval, Maia check,
-   Maia opponents (`--maia-levels`, default 1100,1500,1900), mate test run inside each report.
+## What is done (commit map)
+- cde3528 Addendum D: sessions (A16), seeding (A15), consult and fallback logging, D7 report checks, manifest labels.
+- 95c38d4, 98df654: tilt-length fix in the report; `reports\baseline-milestone-1` committed; page fixes.
+- 163ff16 + 5e2571e: E1 (`tools/fetch_downloads.py`, `tools/DOWNLOADS.md`); merged Addendum G.
+- 5a2c298 Maia in the engine: `moodfish/maia_sidecar.py` (JSON lines; run as `.venv-maia\Scripts\python.exe -I`),
+  `moodfish/maia.py` (client), `tools/setup_maia.py` (offline install, copies 5M and 23M to `models\`), `decide.py`
+  (Maia weights over Stockfish's candidates inside the veto window; blunders from glance candidates with Maia choosing
+  the likeliest; F1 find roll and `deliberate_miss`; F2 logging; kinds now include `mate_miss`), `uci.py`
+  (`maia_factory`, game record has `maia`), config `[maia]`, `[mate]`, `[selection]`, seeding stream `mate`.
+- 6282cc4 F1 mate test: `moodfish/report/matetest.py`, `tests/test_mate_find.py` (4 positions from our own games).
+- ff56a64 Report: F3 checks (games with a blunder; blunders per blundering game), F2 roll section, F1 mate check
+  (measured vs expected miss rate), E4 intervals, Maia-in-use check, strength on both scales, Maia opponents
+  (`--maia-levels`, default 1100,1500,1900 when Maia is set up), mate test inside every report, E4 unit test.
 
-## Next
-7. Report run before tuning (not started). To compare like with like, Stockfish only, same seed as the 1.5 report:
-   `.venv\Scripts\python.exe -m moodfish.report --games 200 --seed 20261201 --maia-levels= --label "m2 before tuning" --compare-to reports\runs\20261201-011621-after-addendum-d`
-   Then Maia opponents for the human scale: same with `--games 120 --levels= --maia-levels 1100,1500,1900` (no compare).
-   Open the new report page once: its new sections have not been looked at yet.
-8. Re-tune per preset (`config.toml`, `config-beginner.toml`, `config-strong.toml`): first execution (glance depth,
-   candidates, max loss, loss range; can be measured offline on positions from `moves.jsonl` with
-   `decide.find_glance_blunder`), then `chance_per_move`. Targets for games with a blunder, within 10 points:
-   default 50%, beginner 80%, strong 25% (1 - clean_game_chance). Keep D4's no-catch-up.
-9. Final runs; E5: one run with `--movetime 1` (about 4x longer) and compare "unplanned big mistakes".
-10. README (Maia setup, new options) and BUILD_BRIEF implementation notes for milestone 2 are **not written yet**.
-11. Plain-English comparison, then stop.
+## Half done, and exactly what is left
+1. **Second run** (above): wait for it, then read its `summary.txt`. It has no `--compare-to`.
+2. **New report sections have never been looked at.** Serve a finished run folder (`python -m http.server`) and view
+   `report.html`: check the Blunder rolls section, the mates card, results by opponent (Maia rows), the games table
+   and the compare table.
+3. **Slow-move warning is a measurement artefact, not yet fixed.** All 200 games show exactly one slow move, median
+   2.13 s: the first `play()` of each game includes starting Stockfish twice and Maia (`isready`). Fix: call
+   `me.ping()` right after `me.configure(...)` in `report/runner.py` `play_game`, before the timed loop. Re-check the
+   "Errors" card afterwards.
+4. **Re-tune (F2-F3): not started** apart from `tools/tune_blunders.py`. Findings so far, below.
+5. **E5 depth check: not started.**
+6. **README is partly written** (see the two faults above; credits for Maia, Stockfish and the game sources are still
+   missing) **and the BUILD_BRIEF implementation notes for milestone 2 are not written.** Notes should cover: 23M chosen (E2), the D4 reading, sidecar protocol and settings, F1/F2 details and
+   log fields, report options, the numbers below, the slow-move artefact, the coverage figure.
+7. **`reports/milestone-2-summary.md`** (plain-English comparison, F4 split) **not written.**
 
-## Must know
-- Python `.venv\Scripts\python.exe` (engine) and `.venv-maia` (sidecar). Git `C:\Program Files\Git\cmd\git.exe`;
-  commit messages via `-F <file>`.
-- PowerShell 5.1 drops `""` arguments: write `--maia-levels=`. Foreground sleeps are blocked in the tool shell; run
-  long things in the background. Heredocs sometimes lose backslashes: write edit scripts to a file instead.
-- 1.5 report to compare with: `reports\runs\20261201-011621-after-addendum-d` (local only; 200 games, seed 20261201,
-  8 workers, 0.25 s a move, engine cde3528). Keep `--workers 8`. A 200-game run took 7 min before Maia (not yet
-  timed with Maia).
-- One smoke game with Maia: 5 blunder rolls fired, 1 played. Maia's favourite was among Stockfish's candidates 82% of
-  the time; the allowed moves held 67% of Maia's probability.
-- **Tell the user:** D4 (addendum) says blunders come from glance candidates until 3.5, section 2 says "from Maia's
-  probabilities"; built as glance candidates with Maia picking among them. D4 also limits Maia's normal moves to
-  Stockfish's candidates.
-- Addendum G: non-commercial only; no downloaded data, or anything built from it, in the public repo.
-- Maia-3's weights have no stated licence on the model pages; its code is AGPL-3.0.
-- The network is back on the LAN (Ethernet); nothing more needs downloading.
+## Results of the first run (Stockfish opponents, before tuning) against the 1.5 report (`...011621-after-addendum-d`)
+| | 1.5 report | now |
+|---|---|---|
+| Overall | 10 pass, 4 warn, 2 fail, 1 undecided | 11 pass, 5 warn, 1 fail, 2 undecided |
+| Strength (Stockfish scale) | about 2398 | **about 2578** (60-7-0, 56-9-2, 50-12-4 vs 1600/2000/2400) |
+| Games with a blunder (F3) | 37 of 200 (18.5%) | **25 of 200 (12%)**, target 50% (the one FAIL) |
+| Blunder rolls | not logged | 131 fired (0.66 a game), 27 became blunders: **execution 21%**; all 104 failures `no_move_in_range` |
+| Blunders per blundering game | 1.08 | 1.08, within 1-2 |
+| Unplanned big mistakes | 1.6% | 0.9% (84 of 8,987) |
+| Forced mates | 0 missed of 611 (no find roll) | saw 1,341, missed 139 = 10.4% (expected 15.0%); 14 of 185 mate-in-1 missed; 22 misses blocked (`candidate_set_exhausted`); 0 unsafe |
+| Mate test (F1) | n/a | mate-in-2 85.6%, mate-in-3 84.9% of 800 trials each (setting 85%) |
+| Maia used | n/a | 10,355 of 10,355 decisions; allowed moves held 67% of Maia's probability; its favourite was a Stockfish candidate 84% of the time |
+| Form vs loss | +0.02 | **+0.09** (no visible effect) |
+| Tilt | +7 cp | **-2 cp** (no visible effect) |
+| Sessions | within r +0.87; across undecided | same; across now an interval: r +0.07 (-0.28 to +0.40), +0.20 (-0.15 to +0.51), 33 pairs: undecided |
+
+## Timings measured
+- `tools/setup_maia.py`: 58 s. Engine ready with Maia: 2.1 s (sidecar start 1.4 s). Maia per position, one core: 5M 10 ms,
+  23M 25 ms (4 threads: 6 and 12 ms); equal answers to `maia3-uci` in 40 of 40 positions.
+- 200-game run with Maia (Stockfish opponents, 8 workers): 8.4 min (7.2 before Maia). Test suite 45.6 s. Mate test 7-10 s.
+- Not yet measured: the 120-game Maia-opponent run (expect 6-8 min); E5 at `--movetime 1.0` (about 4x per game, so a
+  100-game run is probably 25-30 min).
+- Earlier: download script 10.5 min (5G at about 110 Mbps; Lichess's server gave only about 5 Mbps per connection).
+  16 parallel games get only 82% of the search per move that 8 get, so keep `--workers 8`.
+
+## Problems hit, and how I got round them
+- PowerShell 5.1 drops `""` arguments: use `--maia-levels=` and `--levels=`.
+- Foreground `Start-Sleep` is blocked in the tool shell: run long things with `run_in_background` or poll.
+- The Bash tool sometimes collapses `\\` in heredocs: put edit scripts in a file (Write tool) or use the Edit tool.
+- `Set-Content -Encoding utf8` adds a BOM (it ended up in a commit subject once): write commit message files with the
+  Write tool and use `git commit -F <file>`.
+- `git push` can exit 1 during a network switch although it worked: confirm with `git ls-remote origin refs/heads/milestone-1-core-engine`.
+- Windows shows stale sizes for files still being written: open with `FileShare.ReadWrite` to read the real size.
+- Each venv python is two processes (launcher plus real), so process counts look doubled.
+- Mate test positions: the first mate-in-2 pick had 13 mating moves (useless); positions were found with a two-stage
+  Stockfish search because multipv over all moves at depth 16 was far too slow.
+- Lichess `.zst` files start with a skippable zstd frame (pzstd); Lumbra's "2.57 GB" is decimal; the chess 1.11.2 package
+  has only a source release; three helper wheels have no checksum on the PyTorch index (PyPI copies are pinned).
+- Old-engine comparisons used `--engine-dir` with a throwaway git worktree (removed). The mate test is skipped then.
+
+## Open questions for the user (also listed under "Decisions waiting for the user")
+1. **Form and tilt still do not show in play even with Maia** (r +0.09, tilt -2 cp), though E6 expected them to respond.
+   The cause is likely D4: Maia only re-weights Stockfish's top 6 inside a tight quality window, so the rating change
+   barely moves the choice. Options: let Maia propose beyond Stockfish's candidates (score its top moves with
+   `root_moves`; D4 and A5 say this waits for 3.5), a larger `tilt.elo_penalty` and `session_form_sd_elo`, or
+   `veto.candidates` above 6. Not decided; the summary should say it plainly.
+2. **Strength went up, not down** (2578 vs 2398 on Stockfish's scale; the config aims at about 1700). Maia weights make
+   the within-window choices sounder and there are fewer blunders. Tuning `base_elo` and the ramp is milestone 5; say so.
+3. Beginner and strong presets got guessed `find_mate_probability` values (0.70 and 0.95).
+4. Maia-3 model pages state no licence for the weights (the code is AGPL-3.0; G makes everything non-commercial).
+   The 79M model was downloaded as a spare and is not used.
+5. Whether to commit a milestone 2 baseline under `reports\baseline-milestone-2` (as for milestone 1).
+(Settled by the user: the blunder reading, glance candidates with Maia choosing among them.)
+
+## Plan for the rest of milestone 2
+A. When run 2 ends: read its summary, view both report pages, then commit and push.
+B. Fix the slow-move artefact (above) with a small test; commit and push.
+C. **Execution first (F2 step 1).** The failures are all `no_move_in_range`: no glance candidate lost 150-500 cp.
+   Use `tools/tune_blunders.py` on positions from the first run's `moves.jsonl` (not while a report runs). Levers, in
+   order: `blunders.glance_max_loss_cp` 80 up to 120-200 (more moves "look fine"), `glance_candidates` 10 up to 15-20,
+   `glance_depth` 2 vs 1 vs 3; touch the loss range (150-500) last. Aim for 80% or more executed, and read some
+   blunder stories in the report to check they still look like human mistakes.
+D. **Then the roll rate (F2 step 2).** About 19.6 eligible rolls a game (3,923 / 200), average phase weight about 0.67,
+   so the effective chance per eligible roll is about 0.033 at `chance_per_move` 0.05. A game that plans a blunder
+   makes one with probability about 1 - (1 - p x w x e)^N; needed for "games with a blunder" within 10 points of
+   1 - clean_game_chance: default 50% (dirty games must blunder at least about 80%), beginner 80% (about 88%), strong
+   25% (about 60%). Rough start: default `chance_per_move` near 0.13-0.15 if execution reaches 0.9. Presets:
+   `config-beginner.toml` (clean 0.2, max 4, 0.08) and `config-strong.toml` (clean 0.75, max 1, 0.03). Verify each with
+   its own run (`--config config-beginner.toml`, `--maia-levels=`, 120-200 games). Keep D4's no-catch-up.
+E. Final runs: default config, 200 games, seed 20261201, `--maia-levels= --compare-to reports\runs\20261201-011621-after-addendum-d`;
+   a Maia-opponent run; **E5:** `--games 100 --movetime 1.0 --seed 20261201 --maia-levels= --no-tests --label "E5 deeper search"`
+   and compare "unplanned big mistakes" with the main run (report it; do not tune for it).
+F. Write the README and BUILD_BRIEF notes; write `reports/milestone-2-summary.md` in plain English with F4's split:
+   *verified* (no crashes or illegal moves, Maia used for every decision, find rate and safe misses, sessions, seeding),
+   *expected at this stage* (strength far above the aim, a thin human feel, undecided across-session check),
+   *waiting for 3.5 or later* (the "not yet built" list). Include E5's result and F1's mate test.
+G. Commit and push after every step and update this file's progress log.
+
+## Commands that matter
+- Tests: `.venv\Scripts\python.exe -m pytest -q` (about 46 s; needs Stockfish and, for two files, Maia).
+- Report: `.venv\Scripts\python.exe -m moodfish.report --games 200 --seed 20261201 --maia-levels= --label "..." [--compare-to <run folder>] [--config <preset>]`;
+  new options `--maia-levels`, `--no-mate-test`, `--engine-dir`. Mate test alone: `python -m moodfish.report.matetest`.
+- Maia set-up from the downloads: `.venv\Scripts\python.exe tools\setup_maia.py`.
+- Git: `C:\Program Files\Git\cmd\git.exe`; identity is the repo-local no-reply one; push only `milestone-1-core-engine`.
+- Addendum G: non-commercial only; keep downloaded data and anything built from it out of the public repo (`.gitignore`
+  already covers `data/*` except `sample_book.json`).
