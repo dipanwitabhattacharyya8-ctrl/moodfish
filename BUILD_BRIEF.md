@@ -612,3 +612,65 @@ Insert as step **9.5** (before memory store): C4 (profile filter), C8 (config va
 1. Do E1: write the download list and script, then stop.
 2. After the user has run the script, do milestone 2, following E2.
 3. Re-tune blunders (E3) and run the report. Compare it with the 1.5 report in plain English, including strength, form and tilt (which should respond once Maia is in) and E5's depth check. Then stop.
+
+---
+
+## Addendum F: additions for milestone 2 (1 Dec 2026)
+
+> Additions from a review of the 1.5 report, checked and agreed with the user. They add to Addendum E and don't change it, except that F5 replaces steps 2–3 of E6.
+
+### F1. Mate finding (M9's find roll), added in milestone 2
+
+- **Find roll:** when we have a forced mate and no blunder fired, play the fastest mate with probability `find_mate_probability` (default 0.85, set per preset).
+- **When the roll fails:** choose from the non-mating moves as in normal selection, but measure loss with scores capped at ±1000 cp, as for blunders. Without the cap, the veto rejects every non-mating move and the fallback plays the mate anyway, so a miss could never happen.
+  - Never pick a move that lets the opponent mate.
+  - If no non-mating move qualifies, play the mate and log `mate_skip_failed`.
+- **Mate-in-1:** if tuning shows unrealistically many missed mate-in-1s, split `find_mate_probability` by mate length.
+- **Test:** in constructed mate-in-2 and mate-in-3 positions, with blunders off, run at least 200 trials each. A move that keeps a forced mate counts as finding it. The find rate must be within 5 percentage points of `find_mate_probability`.
+- **Report:** replace "forced checkmates missed: none ✅" with the measured mate-miss rate next to the expected rate, `blunder + (1 − blunder) × (1 − find_mate_probability)` (D4). The 1.5 baseline reads 0 because it had no find roll. That 0 is expected at that stage, not a pass.
+
+### F2. Blunder diagnostics before the re-tune (E3)
+
+- **Log every blunder roll.** Log whether it fired. When it fired but no blunder was played, also log a reason code:
+  - `no_move_in_range`: no glance candidate was in the blunder loss range;
+  - `allows_mate`: every in-range candidate lets the opponent mate;
+  - from milestone 3.5, also `not_in_candidate_set` and `not_in_distribution`;
+  - `other`, with a note.
+- **Report per preset:**
+  - rolls fired per game;
+  - blunders played per game;
+  - the execution rate (played ÷ fired);
+  - the breakdown of reason codes.
+- **Re-tune in two steps:**
+  1. Fix execution first: glance width and depth, and the loss band.
+  2. Then set the roll rate (`chance_per_move`) to reach the F3 target.
+
+### F3. Blunder metric and targets
+
+- **Metric:** the share of games with at least one blunder, P(≥1), plus the blunders per blundering game compared with [min, max].
+- **Target, per preset or archetype:** 1 − that preset's `clean_game_chance`, within 10 percentage points. Each preset gets its own target this way. The review's archetype names (`subtle_human`, `noisy_tilt`) aren't defined in this brief.
+- **1.5 value (default preset):** 37 of 200 games, P(≥1) = 0.185, against a target of 0.5. All 37 were among the 100 games that planned a blunder ("37 of 100"), so the 82% blunder-free figure and the 37 agree.
+
+### F4. What the 1.5 baseline does and doesn't show
+
+- **Verified at 1.5:**
+  - no crashes, illegal moves or timeouts;
+  - variety between games and book use;
+  - no repeating pattern between games;
+  - seed replay, where a test covers it;
+  - the endgame is the most accurate phase.
+- **Expected values at 1.5, not passes:**
+  - 0 mate misses (there's no find roll yet);
+  - strength far too high (Stockfish stands in for Maia);
+  - weak form and tilt effects (they act through the rating, which the stand-in barely uses);
+  - a low blunder share.
+- **Waiting for milestone 2 (needs Maia or F1–F3):** the strength target, form and tilt effects, within-session correlation, the blunder re-tune, and the mate-miss rate.
+- **Waiting for milestone 3.5 or later (modules not built yet):** think-time and log-normal timing checks, outcome realism, rating blend, rating trajectory, profile contamination, and reference-detector agreement.
+- **Still to add (E4):** the unit test that no session state carries over between sittings.
+
+### F5. Order for milestone 2 (replaces steps 2–3 of E6)
+
+1. After the user has run the E1 download script, do milestone 2, following E2, and add the F1 find roll and the F2 logging.
+2. Add E4's session-independence unit test.
+3. Run the report. Tune blunder execution, then the roll rate (F2–F3), and run the report again.
+4. Compare it with the 1.5 report in plain English. Use F4 to keep "verified" separate from "expected at this stage", and include E5's depth check and F1's mate test. Then stop.
