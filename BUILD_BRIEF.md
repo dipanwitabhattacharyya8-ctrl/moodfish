@@ -562,3 +562,53 @@ Insert as step **9.5** (before memory store): C4 (profile filter), C8 (config va
    - consult logging (D5).
 3. Leave A5 candidate sets and the A10 window formula for milestone 3.5, as A13 says.
 4. Re-run the report, compare it with the baseline in plain English, and stop.
+
+---
+
+## Addendum E: decisions after the milestone 1.5 report (1 Dec 2026)
+
+> Based on the 200-game before/after report. These supersede earlier text where they differ.
+
+### E1. Downloads before milestone 2
+
+- Before milestone 2, write one download list (what, source, size) and one script. The script fetches everything milestones 2 and 3 need into a folder outside the repo:
+  - PyTorch (CPU build);
+  - the Maia-3 package and models;
+  - the Maia-2 package and weights, as a fallback;
+  - the FIDE player list;
+  - the game databases from section 5.2.
+- Show the user the list with its total size, then stop. The user runs the script during a one-hour, high-speed top-up.
+- The downloads for milestone 6 (ROCm PyTorch for training) come later, in a separate top-up.
+
+### E2. Maia for play
+
+- Start with Maia-3's 5M model on the CPU.
+- Also time the 23M model on the CPU, and use it if each position still takes under about 0.5 s.
+- The GPU isn't used for play.
+
+### E3. Blunder rate
+
+- The 1.5 report found that only 37 of the 100 games that planned a blunder actually made one. As a result, 82% of games had no blunder, against a target of about 50%.
+- Re-tune straight after milestone 2, not at milestone 5, because Maia changes which blunder moves are available.
+- Raise `chance_per_move`, and widen the glance search if needed, until the share of blunder-free games is within 10 percentage points of `clean_game_chance` (§8).
+- Keep D4's no-catch-up rule.
+
+### E4. Across-session independence check
+
+- A 200-game run has only about 33 sittings, which can't pin r down to ±0.05. So the check reports a 95% confidence interval instead of a bare r:
+  - pass if the interval lies within −0.1 to +0.1;
+  - fail if the interval lies entirely outside −0.05 to +0.05;
+  - otherwise report "undecided: more sittings needed".
+- Independence comes from the seeding (A15), so it can also be tested directly. Add a unit test that no session state carries over from one sitting to the next.
+- C18's strict |r| < 0.05 is checked in an occasional large run before a corpus is frozen. That needs roughly 1,500 or more sittings, which is about 9,000 games.
+
+### E5. Accidental big mistakes
+
+- 1.6% of moves lose a lot without the blunder dice choosing them.
+- After milestone 2, run the report once with a deeper veto search, to see whether search depth is the cause, and report the result. Don't tune for it yet.
+
+### E6. Order
+
+1. Do E1: write the download list and script, then stop.
+2. After the user has run the script, do milestone 2, following E2.
+3. Re-tune blunders (E3) and run the report. Compare it with the 1.5 report in plain English, including strength, form and tilt (which should respond once Maia is in) and E5's depth check. Then stop.
