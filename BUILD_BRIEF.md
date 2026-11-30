@@ -434,3 +434,47 @@ Acceptance tests (derived from the delta's requirements):
 - **Fatigue:** after the warm-up games, mean cp-loss rises with the game's position in the session.
 - **Warm-up:** the first `warmup_games` games of a session have higher mean cp-loss than the games straight after them.
 - **Breaks:** on average, the game right after a break has lower cp-loss than the game before it.
+
+---
+
+## Addendum C: build order v1.5 and acceptance tests (C17–C18)
+
+> Appended on 30 Nov 2026 at the user's request. C17 and C18 are the user's text, with light formatting only. They refer to items C1–C13, build steps 9.5–9.7, "v1.5" and a "v2 memory store", none of which are in this brief yet. Ask the user for the definitions of C1–C16 before starting step 9.5.
+
+### How these references map onto this brief
+
+| C17/C18 says | In this brief |
+|---|---|
+| Steps 9.5–9.7 (v1.5) | After milestone 5 (simulator and tuning), before milestone 6 (retraining) |
+| v2 memory store | Not defined in this brief |
+| §15 acceptance tests | §8 Acceptance checks, plus the tests in Addendum A |
+| C1 detector loop, C2 account/session, C3 outcome, C4 profile filter, C5 rating blend, C6 log-normal timing, C7 seed sweep, C8 config validation, C9 SF cache + parallelism, C11 ref agreement, C12 rating distribution, C13 autocorrelation | Not defined in this brief yet. These existing parts look closest (guesses to confirm): C2 ↔ A16 sessions; C4 ↔ the human profile corpus; C6 ↔ A4 timing; C7 ↔ A15 seeding; C13 ↔ the A15/A16 autocorrelation checks |
+
+### C17. Build-order insert (v1.5, before v2 memory)
+
+Insert as step **9.5** (before memory store): C4 (profile filter), C8 (config validation), C9 (SF cache + parallelism). Then **step 9.6**: C2 (account/session), C3 (outcome), C5 (rating blend), C6 (log-normal timing). Then **step 9.7**: C1 (detector loop), C13 (autocorrelation), C11 (ref agreement), C7 (seed sweep), C12 (rating distribution). Then v2 memory store as before.
+
+### C18. Acceptance tests (append to §15)
+
+- Session correlation: within-session form r > 0.2; across-session r < 0.05.
+- Rating trajectory: account IPR within ±50 of `account_rating_at_game_time` for ≥80% of games.
+- Outcome realism: resign rate within ±15% of config; draw rate within ±15%; forfeit rate within ±20%.
+- Profile contamination: filter rejects ≥2% of raw corpus (cheaters exist).
+- Rating blend: novelty positions show mean cp-loss higher than non-novelty (leakage present).
+- Log-normal timing: per-game think_ms skew > 0.5, P99/P50 > 3.0.
+- Seed sweep: between-seed variance of residual metrics < config tolerance.
+- Config consistency: all listed contradictions raise on `validate`.
+- Ref-detector agreement: ≥1 game per 100 has high residual flags + low ref scores (unknown-unknown surfaced).
+- Autocorrelation: |lag-1 r| < 0.1 on blunder timing and opening choice across 100 games.
+
+### Notes when appending
+
+1. **Session thresholds:** C18's "within-session form r > 0.2; across-session r < 0.05" replaces A16's looser tests (positive and significant; |r| ≤ 0.1). Read "across-session r < 0.05" as |r| < 0.05.
+2. **Autocorrelation and sessions:**
+   - |lag-1 r| < 0.1 on blunder timing across 100 games only holds if blunder rates don't depend on session form or fatigue. Keep session effects on the rating and the acceptance window (A16), not on the blunder dice.
+   - Opening choice can't correlate when it never changes (`consistent: true` with one system per colour). Report it as N/A, as in Addendum A note 4.
+3. **IPR:** "account IPR" (intrinsic performance rating) isn't defined here. Agree how to compute it, for example as a rating fitted from cp-loss on the human profile corpus.
+4. **Outcome realism:** the tolerances are read as relative. For example, a configured 10% draw rate passes between 8.5% and 11.5%.
+5. **Profile contamination floor:** requiring the filter to reject at least 2% depends on the corpus. The 7-region corpus (§5) is mostly over-the-board master games, which may contain far fewer engine users than online play, so a fixed 2% floor could force over-rejection there. Consider making the floor configurable per corpus.
+6. **Seed sweep and config validation:** these need a config key for the tolerance and the list of residual metrics (C7), plus the list of contradictions that `validate` must catch (C8).
+7. **Reference detector:** "low ref scores" needs the reference detector from C11.
