@@ -22,6 +22,15 @@ py -3 -m venv .venv
 
 This creates `.venv\Scripts\moodfish.exe`, which a chess GUI can use as a UCI engine.
 
+## Downloads for milestones 2 and 3
+
+The list, with sources, sizes and terms, is in [tools/DOWNLOADS.md](tools/DOWNLOADS.md). One script fetches it into a
+folder outside the repository, resumes if interrupted and verifies what it got. One file you click yourself.
+
+```powershell
+.\.venv\Scripts\python.exe tools\fetch_downloads.py
+```
+
 ## Test report (milestone 1.5)
 
 You don't need to judge the chess yourself. The report plays Moodfish against Stockfish, grades every

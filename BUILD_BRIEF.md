@@ -222,6 +222,18 @@ Starting values, to be tuned with the simulator (milestone 5):
 - **Parallel games:** keep `--workers 8` on the 16-core machine. In a benchmark, 16 engines thinking at once got only
   82% of the positions per move that 8 got, so timed results would change.
 
+**E1 (download list and script): done.** `tools/DOWNLOADS.md` is the list; `tools/fetch_downloads.py` fetches it into
+`moodfish-downloads` on the repository's drive (about 5.4 GB). Found while checking the sources (1 Dec 2026):
+
+- **Maia-2 needs Python 3.10–3.12 and PyTorch 2.8**, so the fallback includes the Python 3.12.10 installer and its own
+  wheel folder (`wheels/py312`). Maia-3 runs on the project's Python 3.13 (`wheels/py313`).
+- **Maia-3** is not on PyPI: the script takes the source at a pinned commit, plus the 5M, 23M and 79M checkpoints
+  (79M is a spare; E2 plans 5M and 23M).
+- **Lumbra's Gigabase** (OTB Complete) has a consent step and an automation check, so the user downloads it in the
+  browser; the script only verifies it.
+- **Licences to respect:** Lumbra CC BY-NC 4.0 and TWIC "personal use only" (no commercial use); FIDE lists are not to be
+  republished; Lichess broadcasts are CC BY-SA 4.0; Maia-3's code is AGPL-3.0.
+
 ## 8. Acceptance checks
 
 - Over 200 simulated games with default settings:
