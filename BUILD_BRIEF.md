@@ -73,7 +73,7 @@ Starting values, to be tuned with the simulator (milestone 5):
 - Form: each game rolls an Elo offset within ±150 and scales the veto window by ±20%. *(Superseded by the session model in Addendum A16.)*
 - Blunder dice: `clean_game_chance` 0.5; otherwise 1–2 blunders; `chance_per_move` 0.05; none before move 8; loss range 150–500 cp.
 - Blunder phase weights: opening 0.3, middlegame 1.0, endgame 0.05.
-- Tilt: after a blunder, for 3–6 moves: −250 Elo ~~and +60 cp veto window~~, recovering linearly. *(Window widening dropped: tilt lowers the effective rating only. See Addendum D4.)* Optionally also trigger tilt when the opponent's move causes a sudden eval drop of 200 cp or more.
+- Tilt: after a blunder, for 3–6 moves: −250 Elo and a 60 cp wider veto window, both recovering linearly. *(Addendum D4 dropped the window widening; Addendum H1 restored it.)* Optionally also trigger tilt when the opponent's move causes a sudden eval drop of 200 cp or more.
 
 ## 5. The blended style: offline data pipeline (scripts in `tools/`)
 
@@ -698,3 +698,50 @@ Insert as step **9.5** (before memory store): C4 (profile filter), C8 (config va
 - **Credit the sources.** Credit Lumbra's Gigabase and the other game sources in the README, and in every report built from their games.
 - **Commercial use:** if it ever comes up, stop and ask the user before reusing any of this data or the files built from it.
 - **Milestone 3 check:** confirm where the games of Moheschunder Bannerjee and Shyamacharan Ghatak (Bengal, against John Cochrane, 1848–1860) come from. If none of the downloads include them, find a source. It's a small download that can run at normal speed.
+
+---
+
+## Addendum H: decisions after the design review (1 Dec 2026)
+
+> From an outside review of the design summary, checked against this brief. The user asked for these to be settled before the overnight run on 1 Dec. They supersede earlier text where they differ. The list at the end is pending the user's decision: don't act on it.
+
+### H1. Tilt also widens the veto window (reverses part of D4)
+
+- The fixed veto window caps how much a lower rating can show. In the 1.5 reports, tilt's extra loss fell from +16 to +7 cp when D4 dropped the window widening.
+- During tilt, the veto window also widens by `tilt.veto_extra_cp` (default 60, as in section 4), fading out linearly with the rating penalty. Tilt still lowers the rating.
+- Measure it in milestone 2. The report before tuning (F5 step 3) runs with rating-only tilt. Turn the widening on before the final runs, and report tilt's extra loss for both. There's no fixed target, because there's no human tilt data yet.
+- With the widening, a tilted move can lose 150 cp or more without the dice choosing it. Count those as tilt mistakes in the report, separate from the unexplained ones (E5).
+
+### H2. Mate misses come from Maia's whole distribution
+
+F1's deliberate miss takes Maia's top K non-mating moves from Maia's probabilities over all legal moves. Don't take them from Stockfish's candidate list: in a mating position its top moves may all mate, which would block nearly every miss.
+
+### H3. A second blunder source if execution stays low (refines D4 until 3.5)
+
+- Until milestone 3.5, blunders come from the glance candidates, and Maia picks the most likely one among them.
+- If widening the glance search (F2 step 1) still leaves many fired rolls unplayed, add section 2's primary source to the pool: moves in the blunder loss band that Maia rates at least `blunders.maia_min_prob` likely (start at 0.02, then tune). Play the move Maia rates most likely in the combined pool, and log its source (`glance` or `maia`).
+
+### H4. Tests and report changes in milestone 2
+
+- **Seed determinism test:** two runs must produce identical moves and identical decision logs, apart from timestamps and timings. Run them with the same `Seed`, a fresh session state, Stockfish `Threads = 1`, Maia on the CPU and fixed-depth searches (time limits aren't deterministic).
+- **E5, made more direct:** log Moodfish's own loss estimate for every played move. For each unplanned big mistake, the report shows it next to the judge's loss, so it's clear whether the engine misjudged the move. Keep E5's deeper-search run.
+- **Unplanned big mistakes** are part of human-like play. The aim is a human-like rate, not zero, so don't tune them away.
+- **Within-session correlation:** report it with its 95% interval, like E4's across-session check.
+- **Strength estimate:** state the time odds next to it (0.25 s against 0.1 s a move). A time-limited opponent can play weaker than its `UCI_Elo` label, which would make Moodfish look stronger than it is. The Maia opponents give the human-scale estimate.
+
+### H5. Smaller decisions
+
+- **No Maia-2 fallback:** Maia-3 works. Keep the downloads, but don't build Maia-2 support. If Maia is unavailable, F1's glance fallback still applies.
+- **Milestone 3:** keep per-region move counts in the blended book, so milestone 3.5 can draw per-player repertoires from it. Style extraction stays in milestone 3, because the blended style is a locked decision.
+- **Era:** no era weighting for now. The corpus report's per-era counts will show whether old games need less weight.
+
+### Pending the user's decision (don't act on these)
+
+- **Milestones 9.5–9.7:** the review proposes cutting them to two items (account and outcome labels; a detector loop), and dropping the v2 memory store, the seed sweep, the Stockfish cache and the rating-distribution check. The definitions of these items are still missing from this brief.
+- **Detector loop:** the review suggests moving it to right after milestone 3, so that it can judge the corpus.
+- **Retraining (milestone 6, a locked decision):** the review suggests cutting it. Decide after milestone 5.
+- **Novelty:** measure only the distance from the repertoire until a human profile corpus exists.
+- **Long think, then a mediocre move:** keep A4's mechanism until milestone 3.5's test shows whether complexity-linked think times produce the pattern on their own.
+- **Repertoires:** draw them from the blended book.
+- **Profile filter test (C18):** replace "rejects at least 2%" with a false-positive rate under 1% on master games, plus a separate check of 0.5–2% rejections on mixed online games.
+- **Large across-session run** (about 9,000 games, roughly 5 hours): keep it optional, for before a corpus is frozen.
