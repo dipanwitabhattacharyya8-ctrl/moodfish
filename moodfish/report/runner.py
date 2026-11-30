@@ -1,8 +1,10 @@
-"""Plays one test game (Moodfish vs Stockfish) and grades every Moodfish move.
+"""Plays test games (Moodfish vs Stockfish) and grades every Moodfish move.
 
-`play_game` runs in a worker process. Each game gets its own Moodfish process
-(so its dice are its own), its own opponent and its own judge. The judge is a
-separate Stockfish that is never told anything about Moodfish's choices.
+`play_session` runs in a worker process and plays one session's games in order,
+sharing a session state file that belongs to this run only (the user's real one is
+never touched). Each game gets its own Moodfish process (so its dice are its own),
+its own opponent and its own judge. The judge is a separate Stockfish that is never
+told anything about Moodfish's choices.
 """
 
 from __future__ import annotations
@@ -25,11 +27,11 @@ CAP = 1000  # centipawn cap, as in the brief (missing a mate = a 1000 cp loss at
 PIECE_VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
 
 
-def _popen(cmd, timeout=60.0):
+def _popen(cmd, timeout=60.0, cwd=REPO):
     kwargs = {}
     if sys.platform == "win32":
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-    return chess.engine.SimpleEngine.popen_uci(cmd, timeout=timeout, cwd=str(REPO), **kwargs)
+    return chess.engine.SimpleEngine.popen_uci(cmd, timeout=timeout, cwd=str(cwd), **kwargs)
 
 
 def _cp(score: chess.engine.PovScore, color: chess.Color) -> int:
@@ -80,6 +82,52 @@ def _read_log(path: Path) -> list[dict]:
     return rows
 
 
+def prepare_session_file(path: Path, session_index: int) -> None:
+    """A state file that makes the engine's next game open session number `session_index`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"index": session_index - 1, "last_activity": 0.0, "games": 0,
+                                "session_form_elo": 0.0, "fatigue_cp": 0.0, "session_seed_hex": ""}),
+                    encoding="utf-8")
+
+
+def set_gap(path: Path, minutes: float) -> None:
+    """Pretend `minutes` passed since the previous game (how the generator makes breaks)."""
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return  # the engine will start a new session, and the mismatch is reported
+    state["last_activity"] = time.time() - minutes * 60
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+
+def play_session(session: dict) -> list[dict]:
+    """Play one session's games in order."""
+    state = Path(session["state_file"])
+    prepare_session_file(state, session["session_index"])
+    results = []
+    for n, spec in enumerate(session["games"]):
+        if n:
+            set_gap(state, session["break_gap_minutes"] if spec["break_before"] else 0.0)
+        results.append(play_game(spec))
+    return results
+
+
+def check_session(rec: dict, spec: dict, event: dict | None, supported: bool) -> None:
+    """Did the engine's own session bookkeeping agree with what was arranged?"""
+    rec["session_plan"] = {k: spec.get(k) for k in ("session_index", "game_in_session", "session_length", "break_before")}
+    rec["session"] = None
+    if not supported:
+        return
+    if event is None:
+        rec["errors"].append("the engine logged no game record")
+        return
+    rec["session"] = dict(event, session_length=spec.get("session_length"))
+    for key, want in (("session_index", spec["session_index"]), ("game_in_session", spec["game_in_session"]),
+                      ("after_break", spec["break_before"])):
+        if event.get(key) != want:
+            rec["errors"].append(f"session bookkeeping: {key} is {event.get(key)!r}, expected {want!r}")
+
+
 def play_game(spec: dict) -> dict:
     """Play and grade one game. Never raises: problems go into the result's `errors`."""
     started = time.perf_counter()
@@ -101,11 +149,16 @@ def play_game(spec: dict) -> dict:
         return rec
 
     me = opp = judge = None
+    sessions_supported = False
     board = chess.Board()
     ours: list[tuple[int, str, chess.Move, str, int]] = []  # ply, fen, move, san, move number
     try:
-        me = _popen([sys.executable, "-m", "moodfish"], timeout=60)
-        me.configure({"ConfigFile": spec["config"], "Seed": spec["seed"], "LogFile": str(log_path)})
+        me = _popen([sys.executable, "-m", "moodfish"], timeout=60, cwd=spec.get("engine_dir") or REPO)
+        options = {"ConfigFile": spec["config"], "Seed": spec["seed"], "LogFile": str(log_path)}
+        sessions_supported = "SessionFile" in me.options  # older engine versions have no sessions
+        if sessions_supported and spec.get("session_file"):
+            options["SessionFile"] = spec["session_file"]
+        me.configure(options)
         opp = _popen(str(sf))
         opp.configure({"Threads": 1, "Hash": 32, "UCI_LimitStrength": True, "UCI_Elo": spec["opp_elo"]})
         game_token = f"game{gid}"
@@ -156,9 +209,14 @@ def play_game(spec: dict) -> dict:
                     except Exception:
                         pass
 
+    rows = _read_log(log_path)
+    if spec.get("session_index") is not None and ours:
+        check_session(rec, spec, next((r for r in rows if r.get("event") == "game"), None), sessions_supported)
+
     try:
         if judge is not None:
-            rec["moves"] = _grade_moves(rec, ours, our_color, judge, spec, log_path)
+            move_rows = [r for r in rows if "fen" in r]
+            rec["moves"] = _grade_moves(rec, ours, our_color, judge, spec, move_rows)
     except Exception as e:
         rec["errors"].append(f"grading: {type(e).__name__}: {e}")
     finally:
@@ -195,8 +253,28 @@ def _finish_result(rec, board, our_color, spec, judge) -> None:
     rec["result"] = "win" if cp >= 300 else "loss" if cp <= -300 else "draw"
 
 
-def _grade_moves(rec, ours, our_color, judge, spec, log_path) -> list[dict]:
-    rows = _read_log(log_path)
+def _mate_check(judge, board, move, color, best, row, depth) -> dict:
+    """Was a forced checkmate on offer, did Moodfish see it, and was it kept?"""
+    mate = best["score"].pov(color).mate()
+    available = mate is not None and mate > 0
+    saw = bool(row) and (row.get("kind") == "mate" or any(cp > 90_000 for _, cp in row.get("candidates", [])))
+    if not (available or saw):
+        return {"mate_pos": False, "saw_mate": False, "mate_kept": None}
+    after = board.copy()
+    after.push(move)
+    # "mate" = Moodfish played the forced mate it had proven; the judge may need far deeper to confirm it.
+    kept = after.is_checkmate() or (bool(row) and row.get("kind") == "mate")
+    if not kept:
+        kept = available and bool(best.get("pv")) and best["pv"][0] == move
+    for d in (depth, depth + 8):
+        if kept:
+            break
+        m = judge.analyse(board, chess.engine.Limit(depth=d, time=5.0), root_moves=[move])["score"].pov(color).mate()
+        kept = m is not None and m > 0
+    return {"mate_pos": True, "saw_mate": saw, "mate_kept": kept}
+
+
+def _grade_moves(rec, ours, our_color, judge, spec, rows) -> list[dict]:
     depth = spec["judge_depth"]
     j = 0
     moves = []
@@ -213,6 +291,7 @@ def _grade_moves(rec, ours, our_color, judge, spec, log_path) -> list[dict]:
         elif row.get("move") != move.uci():
             rec["errors"].append(f"ply {ply}: log says {row.get('move')} but {move.uci()} was played")
 
+        mate_info = {"mate_pos": False, "saw_mate": False, "mate_kept": None}
         if board.legal_moves.count() == 1:
             best_cp = played_cp = 0
         else:
@@ -223,7 +302,9 @@ def _grade_moves(rec, ours, our_color, judge, spec, log_path) -> list[dict]:
             else:
                 one = judge.analyse(board, chess.engine.Limit(depth=depth), root_moves=[move])
                 played_cp = _cp(one["score"], our_color)
+            mate_info = _mate_check(judge, board, move, our_color, best, row, depth)
         entry = {
+            **mate_info,
             "ply": ply, "number": number, "san": san, "uci": move.uci(), "fen": fen,
             "best_cp": best_cp, "played_cp": played_cp, "loss": max(0, best_cp - played_cp),
             "kind": row.get("kind") if row else None,

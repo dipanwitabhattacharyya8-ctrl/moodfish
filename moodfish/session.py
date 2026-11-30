@@ -1,0 +1,131 @@
+"""Sessions (Addendum A16, settled in D1 and D2).
+
+A human plays in sessions: games inside one session share a form offset, and fatigue builds
+up over them; a long gap starts a fresh session. In GUI play the engine tracks this itself:
+
+    * a new game starts on `ucinewgame`, or when the position doesn't continue the previous one
+      (never because of a time gap: a human can think for minutes inside one game);
+    * more than `session_gap_new_minutes` since the last activity starts a new session;
+    * `session_gap_break_minutes` to that counts as a break (fatigue partly recovers);
+    * the state lives in a JSON file (`%APPDATA%\\moodfish\\session.json` on Windows).
+
+The N(mean, sd) session length applies only to the test generator (`draw_session_length`).
+Session form is in Elo and moves the effective rating; warm-up and fatigue are in cp and only
+widen the acceptance window.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import sys
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Callable
+
+from moodfish.seeding import session_seed, stream_rng
+
+
+def default_state_path() -> Path:
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    else:
+        base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / "moodfish" / "session.json"
+
+
+@dataclass
+class SessionState:
+    index: int
+    last_activity: float
+    games: int               # games started in this session
+    session_form_elo: float
+    fatigue_cp: float
+    session_seed_hex: str
+
+
+@dataclass
+class SessionInfo:
+    """What one game needs to know about its session (also the per-game labels)."""
+    session_index: int
+    game_in_session: int
+    session_form_elo: float
+    fatigue_cp: float
+    warmup_cp: float
+    warmup_active: bool
+    after_break: bool
+    new_session: bool
+    session_seed_hex: str
+
+    def labels(self) -> dict:
+        d = asdict(self)
+        d["session_length"] = None  # only the generator knows the planned length
+        return d
+
+
+def draw_session_length(cfg_session: dict, rng: random.Random) -> int:
+    """Generator only: session_length ~ N(mean, sd), rounded, at least 1."""
+    return max(1, round(rng.gauss(cfg_session["session_length_games_mean"], cfg_session["session_length_games_sd"])))
+
+
+class SessionManager:
+    def __init__(self, path: Path | str, cfg_session: dict, clock: Callable[[], float] = time.time):
+        self.path = Path(path)
+        self.cfg = cfg_session
+        self.clock = clock
+        self.state: SessionState | None = None
+
+    # ----- file ---------------------------------------------------------
+    def _load(self) -> SessionState | None:
+        try:
+            return SessionState(**json.loads(self.path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            return None  # missing or damaged: start a fresh session
+
+    def _save(self) -> None:
+        if self.state is None:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(asdict(self.state)), encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError:
+            pass  # a read-only profile must not stop the engine from playing
+
+    # ----- the model ------------------------------------------------------
+    def start_game(self, master: bytes) -> SessionInfo:
+        c, now = self.cfg, self.clock()
+        st = self._load()
+        gap_min = (now - st.last_activity) / 60 if st else float("inf")
+        new_session = st is None or gap_min > c["session_gap_new_minutes"]
+        after_break = False
+        if new_session:
+            index = (st.index + 1) if st else 1
+            seed = session_seed(master, index)
+            form = stream_rng(seed, "session").gauss(0.0, c["session_form_sd_elo"])
+            st = SessionState(index, now, 0, form, 0.0, seed.hex())
+        else:
+            if st.games >= 1:
+                st.fatigue_cp += c["fatigue_rate_cp_per_game"]  # the previous game wore the player down
+            after_break = gap_min >= c["session_gap_break_minutes"]
+            if after_break:
+                st.fatigue_cp *= 1.0 - c["recovery_after_break"]
+        st.games += 1
+        st.last_activity = now
+        warm_games = c["warmup_games"]
+        warm = 0.0
+        if warm_games > 0 and st.games <= warm_games:
+            warm = c["warmup_penalty_cp"] * (1.0 - (st.games - 1) / warm_games)
+        self.state = st
+        self._save()
+        return SessionInfo(st.index, st.games, st.session_form_elo, st.fatigue_cp, warm,
+                           warm > 0, after_break, new_session, st.session_seed_hex)
+
+    def touch(self) -> None:
+        """Record activity (every move), so a long game never looks like a gap between games."""
+        if self.state is not None:
+            self.state.last_activity = self.clock()
+            self._save()

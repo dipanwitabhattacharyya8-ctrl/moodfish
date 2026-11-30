@@ -38,8 +38,9 @@ def open_engine(config, **options):
     return eng
 
 
-def play_selfplay(config, seed, plies):
-    eng = open_engine(config, Seed=seed)
+def play_selfplay(config, seed, plies, session_file):
+    # Reproducing a game needs the same seed AND the same session state, so each run starts fresh.
+    eng = open_engine(config, Seed=seed, SessionFile=str(session_file))
     board = chess.Board()
     moves = []
     try:
@@ -72,9 +73,9 @@ def test_identifies_and_plays_legal_game_against_stockfish(fast_config):
         sf.quit()
 
 
-def test_seeded_games_are_reproducible(fast_config):
-    a = play_selfplay(fast_config, seed=1234, plies=24)
-    b = play_selfplay(fast_config, seed=1234, plies=24)
+def test_seeded_games_are_reproducible(fast_config, tmp_path):
+    a = play_selfplay(fast_config, seed=1234, plies=24, session_file=tmp_path / "a.json")
+    b = play_selfplay(fast_config, seed=1234, plies=24, session_file=tmp_path / "b.json")
     assert a == b
 
 

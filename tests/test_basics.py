@@ -86,22 +86,20 @@ def test_extends_loop_and_bad_values(tmp_path):
 
 def test_mood_dice_distribution():
     cfg = load_config(REPO / "config.toml", required=True)
-    rng = random.Random(42)
-    moods = [Mood.roll(cfg, rng) for _ in range(4000)]
+    from moodfish.seeding import game_streams, master_seed
+    master = master_seed(42)[0]
+    moods = [Mood.roll(cfg, game_streams(master, i)) for i in range(1, 4001)]
     clean = sum(m.blunders_total == 0 for m in moods) / len(moods)
     assert abs(clean - cfg["blunders"]["clean_game_chance"]) < 0.03
     dirty = [m.blunders_total for m in moods if m.blunders_total]
     assert set(dirty) == {1, 2}
-    assert all(-150 <= m.form_elo <= 150 for m in moods)
-    assert all(0.8 <= m.veto_scale <= 1.2 for m in moods)
-    # Good form tightens the veto window.
-    for m in moods[:50]:
-        assert (m.form_elo > 0) == (m.veto_scale < 1.0) or m.form_elo == 0
+    # Without a session, form is only the per-game noise (sd 20 Elo).
+    assert all(abs(m.form_elo) < 120 for m in moods)
 
 
 def test_tilt_recovers_linearly():
     cfg = load_config(REPO / "config.toml", required=True)
-    m = Mood(0, 1.0, 1, 1)
+    m = Mood(0, 1, 1)
     m.start_tilt(cfg, random.Random(3))
     n = m.tilt_length
     assert 3 <= n <= 6

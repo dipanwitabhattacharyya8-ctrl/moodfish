@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import random
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 import chess
@@ -11,10 +12,15 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
+# Tests (and the engines they start) must never touch the user's real session file.
+os.environ["APPDATA"] = tempfile.mkdtemp(prefix="moodfish-test-appdata-")
+os.environ["XDG_DATA_HOME"] = os.environ["APPDATA"]
+
 from moodfish.config import load_config  # noqa: E402
 from moodfish.decide import Game  # noqa: E402
 from moodfish.grader import find_stockfish  # noqa: E402
 from moodfish.mood import Mood  # noqa: E402
+from moodfish.seeding import game_streams, master_seed  # noqa: E402
 
 
 class FakeGrader:
@@ -63,9 +69,9 @@ def cfg():
 
 
 def make_game(cfg, seed=1, blunders=0, form=0.0):
-    rng = random.Random(seed)
-    mood = Mood(form_elo=form, veto_scale=1.0, blunders_total=blunders, blunders_left=blunders)
-    return Game(mood, rng)
+    streams = game_streams(master_seed(seed + 1)[0], 1)  # +1: Seed 0 would mean "entropy"
+    mood = Mood(form_elo=form, blunders_total=blunders, blunders_left=blunders)
+    return Game(mood, streams)
 
 
 def stockfish_path():

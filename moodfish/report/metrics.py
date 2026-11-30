@@ -35,7 +35,32 @@ TARGETS = {
     "unplanned_warn": 0.02,
     "form_r": 0.3,                  # correlation between form roll and per-game loss
     "phase_min_blunders": 20,       # fewer blunders than this: a phase share is mostly luck
+    "session_within_r": 0.2,        # C18: form correlation between neighbouring games of a session, above this
+    "session_across_r": 0.05,       # C18: ...and across session boundaries, below this
+    "autocorr_r": 0.1,              # C18: blunder timing and opening choice, below this
+    "autocorr_games": 100,          # C18: "across 100 games"
+    "min_pairs": 20,                # fewest pairs before any correlation is judged
+    "min_mate_positions": 20,
+    "mate_unseen_share": 0.02,      # my own line: misses because the quick search saw no mate
 }
+
+# D7: everything else is reported as not yet built, so a clean report never implies it was tested.
+LATER = "not yet built - milestone 3.5 or later"
+NOT_BUILT = [
+    ("Seed sweep (C18, C7)", "needs C7's tolerance and list of metrics", LATER),
+    ("Config consistency (C18, C8)", "needs C8's list of contradictions", LATER),
+    ("Rating trajectory (C18)", "the account rating and IPR are not defined yet", LATER),
+    ("Outcome realism: resigns, draws, forfeits (C18, C3)", "the engine does not resign, offer draws or run out of time yet", LATER),
+    ("Profile contamination filter (C18, C4)", "needs the game corpus", LATER),
+    ("Rating blend on unfamiliar positions (C18, C5, A6)", "needs the novelty score", LATER),
+    ("Log-normal think time (C18, C6, A4)", "there is no think-time model yet", LATER),
+    ("Reference-detector agreement (C18, C1, C11)", "there is no reference detector", LATER),
+    ("Repertoire, regime change, clock, time pressure, long-think, candidate set, novelty (A11)",
+     "needs the repertoire, clock, timing, novelty and candidate-set modules", LATER),
+    ("Fatigue, warm-up and break effects on play (A16)", "not in D7's list for this milestone", LATER),
+    ("Think-time autocorrelation (A15)", "there is no think-time model yet", LATER),
+    ("Opponents at human ratings (Maia)", "needs the Maia sidecar", "not yet built - milestone 2"),
+]
 
 
 def pl(n: int, word: str) -> str:
@@ -50,6 +75,194 @@ def pawns(cp: float, sign: bool = True) -> str:
 def chk(cid, title, status, headline, details=None, criterion="", fix=None, data=None) -> dict:
     return {"id": cid, "title": title, "status": status, "headline": headline,
             "details": details or [], "criterion": criterion, "fix": fix, "data": data or {}}
+
+
+# ---------------------------------------------------------------- correlations
+
+def pearson(pairs: list[tuple[float, float]]) -> float | None:
+    """Correlation of (x, y) pairs; None when there are too few or one side never changes."""
+    if len(pairs) < 3:
+        return None
+    xs, ys = [p[0] for p in pairs], [p[1] for p in pairs]
+    if len(set(xs)) < 2 or len(set(ys)) < 2:
+        return None
+    return statistics.correlation(xs, ys)
+
+
+def lagged(series: list, lag: int) -> list[tuple]:
+    return list(zip(series[:-lag], series[lag:]))
+
+
+def categorical_autocorr(series: list, lag: int = 1) -> float | None:
+    """Lag correlation for choices (A note 4): each category as a yes/no series, covariances pooled.
+    None (shown as N/A) when the choice never changes."""
+    pairs = lagged(series, lag)
+    if len(pairs) < 3:
+        return None
+    freq = {c: n / len(series) for c, n in Counter(series).items()}
+    var = sum(p * (1 - p) for p in freq.values())
+    if var <= 0:
+        return None
+    cov = sum(sum(((a == c) - p) * ((b == c) - p) for a, b in pairs) / len(pairs) for c, p in freq.items())
+    return cov / var
+
+
+def near_zero(r: float | None, n: int, limit: float) -> str:
+    """Judge a correlation that should be zero, without pretending small samples can prove it.
+    pass: below the limit. na: above it but within what chance gives for n pairs.
+    warn / fail: more than 2 / 3 times the chance spread (1/sqrt(n))."""
+    if r is None or n < TARGETS["min_pairs"]:
+        return "na"
+    if abs(r) < limit:
+        return "pass"
+    spread = 1 / math.sqrt(n)
+    return "na" if abs(r) < 2 * spread else "warn" if abs(r) < 3 * spread else "fail"
+
+
+def worst(statuses: list[str]) -> str:
+    order = ("fail", "warn", "na", "pass")
+    return min(statuses, key=order.index) if statuses else "na"
+
+
+def _r(r: float | None) -> str:
+    return "N/A" if r is None else f"{r:+.2f}"
+
+
+def session_checks(ok_games: list[dict]) -> tuple[list[dict], dict]:
+    T = TARGETS
+    games = sorted((g for g in ok_games if g.get("session")), key=lambda g: g["index"])
+    crit_in = (f"C18: the form of neighbouring games inside a session correlates above r = {T['session_within_r']} "
+               f"(needs {T['min_pairs']}+ pairs).")
+    crit_out = (f"C18 (and A16): across session boundaries |r| stays below {T['session_across_r']}. A result above that "
+                "but within chance for the sample size is reported as not enough data.")
+    if not games:
+        why = "This version of the engine has no sessions (Addendum A16 was not built yet), so there is nothing to measure."
+        return ([chk("session_in", "Games within a session go together", "na", why, criterion=crit_in),
+                 chk("session_out", "Separate sessions are independent", "na", why, criterion=crit_out)], {})
+
+    by_session: dict[int, list[dict]] = {}
+    for g in games:
+        by_session.setdefault(g["session"]["session_index"], []).append(g)
+    order = [sorted(by_session[k], key=lambda g: g["session"]["game_in_session"]) for k in sorted(by_session)]
+    form = lambda g: g["session"]["form_elo"]
+    mean = lambda xs: sum(xs) / len(xs)
+
+    within = [(form(a), form(b)) for sess in order for a, b in lagged(sess, 1)] if order else []
+    r_in = pearson(within)
+    # The same pairs on play itself: average loss, minus the typical loss against that opponent and colour.
+    level: dict[tuple, list[float]] = {}
+    for g in games:
+        if g.get("avg_loss") is not None:
+            level.setdefault((g["opp_elo"], g["color"]), []).append(g["avg_loss"])
+    rel = lambda g: g["avg_loss"] - mean(level[(g["opp_elo"], g["color"])])
+    acc_pairs = [(rel(a), rel(b)) for sess in order for a, b in lagged(sess, 1)
+                 if a.get("avg_loss") is not None and b.get("avg_loss") is not None]
+    r_acc = pearson(acc_pairs)
+
+    limit = T["session_within_r"]
+    if r_in is None or len(within) < T["min_pairs"]:
+        st_in = "na"
+    elif r_in > limit:
+        st_in = "pass"
+    else:
+        st_in = "warn" if r_in + 2 / math.sqrt(len(within)) > limit else "fail"
+    head_in = (f"{len(games)} games in {len(order)} sessions. Neighbouring games in a session have form correlation r = {_r(r_in)} "
+               f"over {len(within)} pairs (target above {limit}).")
+    c_in = chk("session_in", "Games within a session go together", st_in, head_in,
+               [f"In actual play (average loss per game, adjusted for opponent) the same pairs give r = {_r(r_acc)}. "
+                "The form number is shared by design; whether it shows in the moves is a different matter, "
+                "and with the stand-in for Maia it barely does.",
+                f"Sessions in this run held {min(len(x) for x in order)} to {max(len(x) for x in order)} games; "
+                f"{sum(1 for g in games if g['session'].get('after_break'))} games followed a break."],
+               crit_in, fix="Check how session form is carried from game to game." if st_in in ("warn", "fail") else None)
+
+    boundary = [(form(a[-1]), form(b[0])) for a, b in lagged(order, 1)]
+    means = lagged([mean([form(g) for g in sess]) for sess in order], 1)
+    r_b, r_m = pearson(boundary), pearson(means)
+    st_out = worst([near_zero(r_b, len(boundary), T["session_across_r"]), near_zero(r_m, len(means), T["session_across_r"])])
+    losses = [mean([g["avg_loss"] for g in sess if g.get("avg_loss") is not None] or [0.0]) for sess in order]
+    blunders = [sum(g["blunders"] for g in sess) / len(sess) for sess in order]
+    head_out = (f"Last game of one session vs first game of the next: r = {_r(r_b)}; consecutive sessions' average form: "
+                f"r = {_r(r_m)} ({len(boundary)} pairs; target within +/-{T['session_across_r']}).")
+    if len(boundary) < T["min_pairs"]:
+        head_out += f" Too few sessions to judge: need at least {T['min_pairs']} pairs."
+    elif st_out == "na":
+        head_out += (f" That is within chance for so few sessions (about +/-{2 / math.sqrt(len(boundary)):.2f}), "
+                     "and proving the target would take well over a thousand sessions.")
+    c_out = chk("session_out", "Separate sessions are independent", st_out, head_out,
+                [f"Same consecutive-session comparison for average loss: r = {_r(pearson(lagged(losses, 1)))}; "
+                 f"for blunders per game: r = {_r(pearson(lagged(blunders, 1)))}.",
+                 "Each session draws its form from its own seed, so independence also follows from how it is built."],
+                crit_out, fix="Check that sessions do not share seeds or fatigue." if st_out in ("warn", "fail") else None)
+    return [c_in, c_out], {"sessions": len(order), "within_r": r_in, "within_pairs": len(within), "within_accuracy_r": r_acc,
+                           "boundary_r": r_b, "means_r": r_m, "across_pairs": len(boundary)}
+
+
+def autocorr_check(ok_games: list[dict]) -> tuple[dict, dict]:
+    T = TARGETS
+    games = sorted(ok_games, key=lambda g: g["index"])
+    had = [1 if g["blunders"] else 0 for g in games]
+    first = [next(m["number"] for m in g["moves"] if m["kind"] == "blunder") for g in games if g["blunders"]]
+    openings = [g["moves"][0]["uci"] for g in games if g["color"] == "white" and g["moves"]]
+    rows = []
+    for name, series, fn in (("whether a game has a blunder", had, lambda s, k: pearson(lagged(s, k))),
+                             ("the move of the first blunder", first, lambda s, k: pearson(lagged(s, k))),
+                             ("the first move as White", openings, categorical_autocorr)):
+        r1 = fn(series, 1) if len(series) > 1 else None
+        r2 = fn(series, 2) if len(series) > 2 else None
+        n = max(len(series) - 1, 0)
+        constant = len(series) > 2 and len(set(series)) == 1
+        rows.append({"name": name, "r1": r1, "r2": r2, "pairs": n, "constant": constant,
+                     "status": None if constant else near_zero(r1, n, T["autocorr_r"])})
+    judged = [x["status"] for x in rows if x["status"] is not None]
+    st = worst(judged)
+    if len(games) < T["autocorr_games"] and st == "pass":
+        st = "na"
+    parts = "; ".join(f"{x['name']}: " + ("N/A (never changes)" if x["constant"] else f"r = {_r(x['r1'])} over {x['pairs']} pairs")
+                      for x in rows)
+    head = f"From one game to the next: {parts}. Target: within +/-{T['autocorr_r']}."
+    if len(games) < T["autocorr_games"]:
+        head += f" C18 asks for {T['autocorr_games']} games; this run has {len(games)}."
+    elif st == "na":
+        head += " Anything above the target here is within chance for the number of pairs, so it cannot be settled yet."
+    return (chk("autocorr", "No pattern from game to game (blunder timing, openings)", st, head,
+                [f"Two games apart (lag 2): " + "; ".join(f"{x['name']} r = {_r(x['r2'])}" for x in rows) + "."],
+                f"C18: |lag-1 r| below {T['autocorr_r']} on blunder timing and opening choice across {T['autocorr_games']} games. "
+                "Above it but within chance for the sample size = not enough data; beyond 2x / 3x chance = warn / fail.",
+                fix="Check that every game draws from its own random streams (A15)." if st in ("warn", "fail") else None),
+            {"series": rows})
+
+
+def mate_check(ok_games: list[dict], moves: list[dict], blunder_moves: list[dict]) -> tuple[dict, dict]:
+    T = TARGETS
+    spots = [m for m in moves if m.get("mate_pos")]
+    misses = [m for m in spots if not m.get("mate_kept")]
+    deliberate = [m for m in misses if m["kind"] == "blunder"]
+    unseen = [m for m in misses if m["kind"] != "blunder" and not m.get("saw_mate")]
+    seen = [m for m in misses if m["kind"] != "blunder" and m.get("saw_mate")]
+    decisions = [m for m in moves if m["kind"] in JUDGED | {"mate"}]
+    rate = len(blunder_moves) / len(decisions) if decisions else 0.0
+    data = {"positions": len(spots), "misses": len(misses), "deliberate": len(deliberate), "unseen": len(unseen),
+            "seen_not_played": len(seen), "miss_rate": len(misses) / len(spots) if spots else None, "blunder_rate": rate}
+    if len(spots) < T["min_mate_positions"]:
+        st, head = "na", f"Only {len(spots)} moves had a forced checkmate on offer; need {T['min_mate_positions']} to judge."
+    else:
+        st = "fail" if seen else "warn" if len(unseen) / len(spots) > T["mate_unseen_share"] else "pass"
+        head = (f"A forced checkmate was on offer on {len(spots):,} moves and Moodfish let it slip on {len(misses)} "
+                f"({len(misses) / len(spots):.1%}): {len(deliberate)} through deliberate blunders, {len(unseen)} because its own quick "
+                f"search did not see the mate, {len(seen)} although it saw it. For comparison, {rate:.1%} of all its decisions were blunders.")
+    fix = None
+    if seen:
+        fix = "Moodfish saw a mate and played something else without it being a planned blunder: that is a bug in the mate step."
+    elif st == "warn":
+        fix = ("The extra misses come from searches too short to find the mate at this test speed (0.25 s a move). A run with --movetime 1 "
+               "would confirm it. D4 leaves calibrating the miss rate until M9's find-mate probability is defined.")
+    return (chk("mates", "Missed forced checkmates", st, head,
+                ["Measured with the judge Stockfish. A 'miss' means the move played no longer forces mate; "
+                 "playing a mate Moodfish had found itself counts as kept."],
+                f"D4: misses should happen only through blunders, so the miss rate is roughly the blunder rate. Fail if a seen mate was "
+                f"dropped without a blunder; warn if more than {T['mate_unseen_share']:.0%} are missed for lack of search (my own line).",
+                fix), data)
 
 
 # ---------------------------------------------------------------- strength
@@ -95,6 +308,11 @@ def strength_text(e: dict) -> str:
 
 
 # ---------------------------------------------------------------- helpers
+
+BLUNDER_FIX = ("A blunder needs both a lucky per-move roll and a suitable move, and D4 says a missed chance is not made up later, "
+               "so many games that planned a blunder never make one. At tuning (milestone 5): raise blunders.chance_per_move, "
+               "or loosen the glance settings so more positions offer a suitable move.")
+
 
 def share_status(observed: float, target: float, n: int) -> str:
     diff = abs(observed - target)
@@ -277,10 +495,12 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
             far = strength["hi"] < centre - T["strength_band"]
         else:
             far = abs(strength["est"] - centre) > T["strength_band"]
-        st = "warn" if far else "pass"
+        one_sided = strength["kind"] != "range"
+        st = "warn" if far else "na" if one_sided else "pass"
         direction = "stronger" if (strength["kind"] == "at_least" or (strength["est"] or 0) > centre) else "weaker"
         head = (f"Moodfish plays at {txt} on Stockfish's own rating scale. "
                 + (f"That is much {direction} than the {centre:.0f} the config aims for." if far
+                   else f"With results this one-sided it cannot be compared with the {centre:.0f} the config aims for." if one_sided
                    else f"That is close to the {centre:.0f} the config aims for."))
         checks.append(chk("strength", "Estimated strength", st, head,
                           [lv_text, "Stockfish's rating scale is not the same as human ratings (the brief warns about this), so treat the number as a rough guide until Maia is in."],
@@ -303,8 +523,7 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
     head = (f"{observed_clean} of {n} games ({obs_share:.0%}) were actually blunder-free; the config asks for {clean_target:.0%}.")
     fix5 = None
     if st != "pass":
-        fix5 = ("Blunders only happen when a per-move roll comes up AND a suitable move exists, so many games that planned blunders never made them. "
-                "Fix: pick the blunder moments when the game starts (and retry until a suitable move shows up) instead of rolling on every move.")
+        fix5 = BLUNDER_FIX
     checks.append(chk("clean", "Blunder-free games (as played)", st, head,
                       [f"{len(dirty) - len(short)} of {len(dirty)} games that planned blunders really made at least {bl['min']}."] if dirty else [],
                       "Brief section 8: the share of blunder-free games is within 10 percentage points of clean_game_chance (judged with luck allowed for small batches).",
@@ -327,7 +546,7 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
                       [f"Blunders played per game: " + ", ".join(f"{pl(k, 'blunder')}: {pl(v, 'game')}" for k, v in sorted(played_dist.items())),
                        f"Total {len(blunder_moves)} blunders in {n} games ({len(blunder_moves) / n:.2f} per game)." if n else ""],
                       f"Brief section 8: games that plan blunders play between min ({bl['min']}) and max ({bl['max']}). Fail if any game goes over max; warn if up to {T['short_dirty_warn']:.0%} of planned games under-deliver; fail beyond that.",
-                      fix="Same fix as above: schedule the blunders at the start of the game so a planned blunder is not lost." if short else None))
+                      fix=BLUNDER_FIX if short else None))
 
     # 7. phase of blunders
     total_b = len(blunder_moves)
@@ -402,9 +621,9 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
                 + ("Form visibly changes how well it plays." if st == "pass" else "Form has little visible effect on play." if st == "warn" else "Good form is playing WORSE."))
     checks.append(chk("form", "Strength varies from game to game", st, head,
                       criterion=f"Brief section 1: strength varies per game. Pass if the correlation is {-T['form_r']:+.1f} or lower (20+ games); fail if it is {T['form_r']:+.1f} or higher.",
-                      fix=("In this stand-in the Elo only nudges a probability temperature, so a +/-150 roll barely changes which moves are picked. "
-                           "It becomes real once Maia supplies Elo-specific moves (milestone 2); until then I would not tune it. "
-                           "(Addendum A16 also replaces the per-game form with sessions.)") if st != "pass" else None))
+                      fix=("In this stand-in the Elo only nudges a probability temperature, so a form swing of some tens of Elo barely "
+                           "changes which moves are picked. It becomes real once Maia supplies Elo-specific moves (milestone 2); "
+                           "until then I would not tune it.") if st != "pass" else None))
 
     # 9. tilt
     tm = metrics["tilt"]
@@ -423,8 +642,9 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
     checks.append(chk("tilt", "Tilt after a blunder", st, head,
                       [f"{pl(tm['n'], 'tilted move')} after {pl(tm['runs'], 'blunder')}."],
                       f"Pass if tilted moves lose at least {T['tilt_extra_cp']} cp more than normal moves in the same phases (needs {T['min_tilt_moves']}+ tilted moves) and each tilt lasts {T['tilt_len'][0]}-{T['tilt_len'][1]} moves.",
-                      fix=("In this stand-in a 250 Elo drop only raises a probability temperature by about 20 cp, so tilt is nearly invisible by construction. "
-                           "It becomes real once Maia supplies Elo-specific moves (milestone 2). Until then, the quick lever is a larger tilt.veto_extra_cp, but I would wait for Maia.") if st in ("warn", "fail") else None))
+                      fix=("Tilt now only lowers the rating (D4), and in this stand-in a 250 Elo drop merely raises a probability "
+                           "temperature by about 20 cp, so the effect is small by construction. It becomes real once Maia supplies "
+                           "Elo-specific moves (milestone 2). The only lever before then is tilt.elo_penalty; I would wait.") if st in ("warn", "fail") else None))
 
     # 10. book
     if book is None:
@@ -451,10 +671,14 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
                       f"Pass if at least {T['unique_game_share']:.0%} of games are unique.",
                       fix="Check that random seeds differ between games." if st == "warn" else None))
 
-    blunder_list = []
-    for m in blunder_moves:
-        blunder_list.append(m)
-    return {"metrics": metrics, "checks": checks, "blunders": blunder_list,
+    # 12-15. D4 / D7: mate misses, sessions, autocorrelation
+    mate_card, metrics["mates"] = mate_check(ok_games, all_moves, blunder_moves)
+    session_cards, metrics["sessions"] = session_checks(ok_games)
+    auto_card, metrics["autocorr"] = autocorr_check(ok_games)
+    checks += [mate_card, *session_cards, auto_card]
+
+    return {"metrics": metrics, "checks": checks, "blunders": blunder_moves,
+            "not_built": [{"name": n, "why": w, "status": st_} for n, w, st_ in NOT_BUILT],
             "games": [{k: v for k, v in g.items() if k not in ("moves", "pgn")} for g in games]}
 
 

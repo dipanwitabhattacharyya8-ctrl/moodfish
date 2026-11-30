@@ -137,7 +137,10 @@ def test_debug_and_log_file(tmp_path):
     out.wait_for("bestmove")
     assert any(l.startswith("info string moodfish") for l in out.lines())
     assert any(l.startswith("info depth") and " pv " in l for l in out.lines())
-    rec = json.loads(log.read_text().splitlines()[0])
+    rows = [json.loads(l) for l in log.read_text().splitlines()]
+    assert rows[0]["event"] == "game" and len(rows[0]["master_seed"]) == 64  # the manifest line (A15/A16)
+    rec = rows[1]
+    assert rec["consult"] is True and "consult_rate" in rec["consult_reason"]
     assert rec["kind"] in {"normal", "fallback"} and rec["move"] in deep
 
 
@@ -169,3 +172,113 @@ def test_missing_config_file_reports_error(tmp_path):
     e.handle("isready")
     assert any("config file not found" in l for l in out.lines())
     assert out.lines()[-1] == "readyok"
+
+
+# ----- new games and sessions (Addendum D2) ----------------------------------
+
+class AnyPositionGrader(FakeGrader):
+    """Scores whatever moves are legal in the position it is given."""
+
+    def __init__(self):
+        super().__init__({})
+
+    def analyse(self, board, limit, multipv=1, root_moves=None, _glance=False):
+        self.deep = {m.uci(): Cp(0) for m in board.legal_moves}
+        return super().analyse(board, limit, multipv, root_moves)
+
+
+def session_engine(tmp_path):
+    e, out, _ = engine(AnyPositionGrader(), SessionFile=str(tmp_path / "session.json"))
+
+    def play(position):
+        e.handle(f"position {position}")
+        before = sum(l.startswith("bestmove") for l in out.lines())
+        e.handle("go depth 1")
+        end = time.time() + 5
+        while sum(l.startswith("bestmove") for l in out.lines()) == before:
+            assert time.time() < end, out.lines()
+            time.sleep(0.005)
+        assert not any("error" in l for l in out.lines()), out.lines()
+        return e.game_index
+
+    return e, play
+
+
+def test_continuing_positions_stay_in_one_game(tmp_path):
+    e, play = session_engine(tmp_path)
+    assert play("startpos") == 1
+    assert play("startpos moves e2e4 e7e5") == 1
+    assert play("startpos moves e2e4 e7e5 g1f3 b8c6") == 1
+    assert play("startpos moves e2e4 e7e5") == 1                      # takeback
+    assert play("startpos moves e2e4 e7e5 f1c4 f8c5") == 1            # then a different move
+    assert e.session_info.game_in_session == 1
+
+
+def test_a_position_that_does_not_continue_is_a_new_game(tmp_path):
+    e, play = session_engine(tmp_path)
+    assert play("startpos moves e2e4 e7e5") == 1
+    assert play("startpos moves d2d4 d7d5") == 2                      # different history
+    assert play("startpos") == 3                                      # back to the start
+    assert e.session_info.game_in_session == 3 and e.session_info.session_index == 1
+
+
+def test_fen_only_gui_stays_in_one_game(tmp_path):
+    e, play = session_engine(tmp_path)
+    board = chess.Board()
+    for pair in (("e2e4", "e7e5"), ("g1f3", "b8c6"), ("f1b5", "a7a6")):
+        assert play(f"fen {board.fen()}") == 1
+        for uci in pair:
+            board.push_uci(uci)
+    assert play(f"fen {board.fen()}") == 1
+    assert play("fen 4k3/8/8/8/8/8/4P3/4K3 w - - 0 1") == 2           # unrelated position
+
+
+def test_ucinewgame_counts_a_game_only_when_a_move_is_asked_for(tmp_path):
+    e, play = session_engine(tmp_path)
+    e.handle("ucinewgame")
+    e.handle("ucinewgame")
+    assert e.game is None and e.game_index == 0                        # no phantom games
+    assert not (tmp_path / "session.json").exists()
+    assert play("startpos") == 1
+    e.handle("ucinewgame")
+    e.handle("ucinewgame")
+    assert play("startpos") == 2
+    assert e.session_info.game_in_session == 2
+
+
+def test_session_file_option_is_used_and_survives_a_restart(tmp_path):
+    e, play = session_engine(tmp_path)
+    play("startpos")
+    form = e.session_info.session_form_elo
+    e.shutdown()
+    again, play_again = session_engine(tmp_path)
+    play_again("startpos")
+    assert again.session_info.game_in_session == 2
+    assert again.session_info.session_form_elo == form
+    assert again.session_info.fatigue_cp > 0
+
+
+def test_move_log_carries_session_and_pending_labels(tmp_path):
+    log = tmp_path / "log.jsonl"
+    e, play = session_engine(tmp_path)
+    e.handle(f"setoption name LogFile value {log}")
+    e.handle("setoption name Seed value 77")
+    play("startpos moves h2h4")
+    event, row = [json.loads(l) for l in log.read_text().splitlines()]
+    assert event["event"] == "game" and event["seed_mode"] == "fixed" and event["seed_option"] == 77
+    for key in ("session_index", "game_in_session", "session_form_elo", "fatigue_cp", "warmup_active",
+                "after_break", "game_seed", "budget"):
+        assert key in event, key
+    for key in ("in_repertoire", "novelty_score", "candidate_set", "think_ms", "clock_remaining_ms",
+                "zeitnot_active", "long_think_fired"):
+        assert key in row and row[key] is None, key                    # filled in at milestone 3.5
+    assert row["session_index"] == 1 and "consult_reason" in row
+
+
+def test_entropy_seed_is_logged_in_hex(tmp_path):
+    log = tmp_path / "log.jsonl"
+    e, play = session_engine(tmp_path)
+    e.handle(f"setoption name LogFile value {log}")
+    play("startpos moves h2h4")
+    event = json.loads(log.read_text().splitlines()[0])
+    assert event["seed_mode"] == "entropy" and len(bytes.fromhex(event["master_seed"])) == 32

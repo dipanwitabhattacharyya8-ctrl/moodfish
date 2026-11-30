@@ -35,9 +35,26 @@ DEFAULTS: dict[str, Any] = {
     },
     "strength": {
         "ramp": {"opening": 0, "middlegame": 100, "endgame": 500},
-        "form_elo": 150,
-        "form_veto": 0.2,
     },
+    # Addendum A16 with D1/D2: session form is in Elo and moves the rating; warm-up and
+    # fatigue are in cp and only widen the acceptance window.
+    "session": {
+        "state_file": "",                  # empty = %APPDATA%\moodfish\session.json
+        "session_form_sd_elo": 50,
+        "per_game_noise_elo": 20,
+        "session_length_games_mean": 6,    # generator only
+        "session_length_games_sd": 2,      # generator only
+        "warmup_games": 1,
+        "warmup_penalty_cp": 30,
+        "fatigue_rate_cp_per_game": 8,
+        "recovery_after_break": 0.5,
+        "session_gap_new_minutes": 30,
+        "session_gap_break_minutes": 5,
+        "break_probability": 0.15,         # generator only
+        "learning_cp_per_session": 0,      # generator only; 0 = sessions are independent
+    },
+    # D5: stand-in for M6's random policy. 1.0 = always check the engine (the old behaviour).
+    "consult": {"consult_rate": 1.0},
     # Milestone 1 stand-in for Maia: a softmax over Stockfish's candidates,
     # with a temperature (in centipawns) that falls as the Elo rises.
     "prior": {
@@ -65,8 +82,7 @@ DEFAULTS: dict[str, Any] = {
     "tilt": {
         "min_moves": 3,
         "max_moves": 6,
-        "elo_penalty": 250,
-        "veto_extra_cp": 60,
+        "elo_penalty": 250,          # tilt lowers the effective rating only (D4); no window widening
         "on_eval_drop": False,
         "eval_drop_cp": 200,
     },
@@ -163,6 +179,16 @@ def validate(cfg: dict) -> None:
         problems.append("tilt.min_moves must be between 1 and tilt.max_moves")
     if cfg["veto"]["candidates"] < 1:
         problems.append("veto.candidates must be at least 1")
+    s = cfg["session"]
+    if not 0.0 <= cfg["consult"]["consult_rate"] <= 1.0:
+        problems.append("consult.consult_rate must be between 0 and 1")
+    if not 0.0 <= s["recovery_after_break"] <= 1.0:
+        problems.append("session.recovery_after_break must be between 0 and 1")
+    if s["session_gap_break_minutes"] > s["session_gap_new_minutes"]:
+        problems.append("session.session_gap_break_minutes must not exceed session_gap_new_minutes")
+    if min(s["session_form_sd_elo"], s["per_game_noise_elo"], s["warmup_games"], s["warmup_penalty_cp"],
+           s["fatigue_rate_cp_per_game"]) < 0:
+        problems.append("session values must not be negative")
     for section in ("phases.depth", "strength.ramp", "veto.max_loss_cp", "blunders.phase_weight"):
         a, k = section.split(".")
         missing = [p for p in PHASES if p not in cfg[a][k]]

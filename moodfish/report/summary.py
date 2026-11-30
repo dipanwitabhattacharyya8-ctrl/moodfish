@@ -58,6 +58,9 @@ def plain_summary(results: dict, previous: dict | None = None) -> str:
         lines.append(f"  - [{LABEL[c['status']]}] {c['title']}: {c['headline']}")
         if c.get("fix"):
             lines.append(f"      Fix: {c['fix']}")
+    if results.get("not_built"):
+        lines += ["", "NOT YET BUILT (so not tested)"]
+        lines += [f"  . {x['name']}: {x['status']} ({x['why']})" for x in results["not_built"]]
     if previous:
         lines += ["", f"VERSUS PREVIOUS RUN ({previous['meta']['label']})"]
         prev = {c["id"]: c["status"] for c in previous["checks"]}

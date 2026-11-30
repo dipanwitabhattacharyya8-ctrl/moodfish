@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import random
 
 import pytest
 
 from conftest import REPO, requires_stockfish
 from moodfish.config import load_config
 from moodfish.report import metrics, page, summary
-from moodfish.report.cli import build_specs, main
+from moodfish.report.cli import build_sessions, main
+from moodfish.report.runner import check_session, prepare_session_file, set_gap
 
 CFG = load_config(REPO / "config.toml", required=True)
 META = {"label": "unit", "started": "2026-01-01T00:00:00", "duration_s": 60.0, "games": 0, "levels": [1600],
@@ -59,6 +61,12 @@ def test_share_status_allows_for_luck_in_small_batches():
     assert metrics.share_status(0.65, 0.5, 400) == "fail"  # the same gap is not luck over 400 games
 
 
+def test_one_sided_results_do_not_pass_the_strength_check():
+    g = [game(i, [move()] * 4, "win", opp=1600) for i in range(1, 4)]
+    c = by_id(metrics.analyse(g, CFG, dict(META, games=3)))["strength"]
+    assert c["status"] == "na" and "one-sided" in c["headline"]
+
+
 def test_tilt_lengths_and_cut_short_runs():
     ms = [move("normal"), move("blunder"), move(tilt=1.0), move(tilt=0.7), move(tilt=0.4), move(tilt=0.1), move()]
     assert metrics.tilt_lengths(ms) == [(4, False)]
@@ -104,7 +112,7 @@ def test_unspent_blunder_plans_and_endgame_blunders_are_caught():
     res = metrics.analyse(games, CFG, dict(META, games=10))
     c = by_id(res)
     assert c["counts"]["status"] == "fail"
-    assert c["clean"]["status"] == "fail" and "when the game starts" in c["clean"]["fix"]
+    assert c["clean"]["status"] == "fail" and "chance_per_move" in c["clean"]["fix"]
     assert c["accuracy"]["status"] == "fail"       # the endgame is worse here
     games[0]["moves"][50] = move("blunder", "endgame", 300, budget=1)
     c = by_id(metrics.analyse(games, CFG, dict(META, games=10)))
@@ -208,13 +216,131 @@ def test_blunder_story_explains_why_it_looked_fine():
     assert "forced checkmate" in summary.blunder_story(mate, None)
 
 
-def test_specs_alternate_colours_and_cycle_levels():
+def test_plan_groups_games_into_sessions():
     class A:
-        games, movetime, opp_movetime, judge_depth, max_plies = 12, 0.1, 0.1, 8, 100
-    specs = build_specs(A, REPO / "reports" / "x", REPO / "config.toml", [1600, 2000, 2400], 5)
+        games, movetime, opp_movetime, judge_depth, max_plies = 120, 0.1, 0.1, 8, 100
+    args = (A, REPO / "reports" / "x", REPO / "config.toml", [1600, 2000, 2400], 5, CFG["session"])
+    sessions = build_sessions(*args)
+    specs = [g for sess in sessions for g in sess["games"]]
+    assert [s["index"] for s in specs] == list(range(1, 121))
     assert [s["opp_elo"] for s in specs[:6]] == [1600, 2000, 2400, 1600, 2000, 2400]
     assert [s["color"] for s in specs[:6]] == ["white"] * 3 + ["black"] * 3
-    assert len({s["seed"] for s in specs}) == 12 and all(s["seed"] > 0 for s in specs)
+    assert len({s["seed"] for s in specs}) == 120 and all(s["seed"] > 0 for s in specs)
+    assert 14 <= len(sessions) <= 28                                  # about 6 games each
+    assert len({s["state_file"] for s in sessions}) == len(sessions)
+    for k, sess in enumerate(sessions, 1):
+        assert sess["session_index"] == k and sess["break_gap_minutes"] == 17.5
+        assert [g["game_in_session"] for g in sess["games"]] == list(range(1, len(sess["games"]) + 1))
+        assert not sess["games"][0]["break_before"]
+    assert any(g["break_before"] for g in specs)
+    assert build_sessions(*args) == sessions                          # same seed, same plan
+
+
+def test_session_file_preparation_and_bookkeeping_check(tmp_path):
+    path = tmp_path / "s" / "session.json"
+    prepare_session_file(path, 4)
+    from moodfish.seeding import master_seed
+    from moodfish.session import SessionManager
+    info = SessionManager(path, CFG["session"]).start_game(master_seed(1)[0])
+    assert (info.session_index, info.game_in_session, info.after_break) == (4, 1, False)
+    set_gap(path, 17.5)
+    info = SessionManager(path, CFG["session"]).start_game(master_seed(2)[0])
+    assert (info.session_index, info.game_in_session, info.after_break) == (4, 2, True)
+    set_gap(path, 0)
+    info = SessionManager(path, CFG["session"]).start_game(master_seed(3)[0])
+    assert (info.game_in_session, info.after_break) == (3, False)
+
+    spec = {"session_index": 4, "game_in_session": 2, "session_length": 5, "break_before": True}
+    good = {"event": "game", "session_index": 4, "game_in_session": 2, "after_break": True}
+    rec = {"errors": []}
+    check_session(rec, spec, good, True)
+    assert rec["errors"] == [] and rec["session"]["session_length"] == 5
+    rec = {"errors": []}
+    check_session(rec, spec, dict(good, game_in_session=1), True)
+    assert "game_in_session" in rec["errors"][0]
+    rec = {"errors": []}
+    check_session(rec, spec, None, False)                             # an older engine: not an error
+    assert rec["errors"] == [] and rec["session"] is None
+
+
+def test_correlation_helpers():
+    assert metrics.pearson([(1, 1), (2, 2), (3, 3)]) == pytest.approx(1.0)
+    assert metrics.pearson([(1, 5), (2, 5), (3, 5)]) is None
+    assert metrics.categorical_autocorr(["a"] * 20) is None           # never changes: N/A
+    assert metrics.categorical_autocorr(list("ab") * 30) == pytest.approx(-1.0, abs=0.05)
+    assert metrics.categorical_autocorr(list("a" * 30 + "b" * 30)) > 0.9
+    assert metrics.near_zero(0.03, 500, 0.05) == "pass"
+    assert metrics.near_zero(0.2, 30, 0.05) == "na"                   # within chance for 30 pairs
+    assert metrics.near_zero(0.15, 200, 0.1) == "warn"
+    assert metrics.near_zero(0.5, 200, 0.1) == "fail"
+    assert metrics.near_zero(0.9, 5, 0.1) == "na"
+    assert metrics.worst(["pass", "na", "fail"]) == "fail" and metrics.worst(["pass", "na"]) == "na"
+
+
+def _session_games(form_of, n_sessions=30, length=6):
+    games, index = [], 1
+    for k in range(1, n_sessions + 1):
+        for pos in range(1, length + 1):
+            g = game(index, [move()] * 4)
+            g["session"] = {"session_index": k, "game_in_session": pos, "form_elo": form_of(k, pos), "after_break": False}
+            games.append(g)
+            index += 1
+    return games
+
+
+def test_session_checks_see_shared_form():
+    rng = random.Random(3)
+    base = {k: rng.gauss(0, 50) for k in range(1, 31)}
+    shared = _session_games(lambda k, pos: base[k] + rng.gauss(0, 10))
+    c = by_id(metrics.analyse(shared, CFG, dict(META, games=len(shared))))
+    assert c["session_in"]["status"] == "pass", c["session_in"]["headline"]
+    assert c["session_out"]["status"] in ("pass", "na")
+    unshared = _session_games(lambda k, pos: rng.gauss(0, 50))
+    assert by_id(metrics.analyse(unshared, CFG, dict(META, games=len(unshared))))["session_in"]["status"] == "fail"
+    drifting = _session_games(lambda k, pos: k * 10 + rng.gauss(0, 5))   # carries over between sessions
+    assert by_id(metrics.analyse(drifting, CFG, dict(META, games=len(drifting))))["session_out"]["status"] == "fail"
+    old = [game(i, [move()] * 4) for i in range(1, 5)]
+    c = by_id(metrics.analyse(old, CFG, dict(META, games=4)))
+    assert c["session_in"]["status"] == "na" and "no sessions" in c["session_in"]["headline"]
+
+
+def test_autocorrelation_check_catches_alternating_blunders():
+    games = []
+    for i in range(1, 121):
+        blunders = [move("blunder", loss=200, budget=1)] if i % 2 else [move()]
+        g = game(i, [move()] * 3 + blunders)
+        g["moves"][0]["uci"] = "e2e4" if i % 3 else "d2d4"
+        games.append(g)
+    c = by_id(metrics.analyse(games, CFG, dict(META, games=120)))["autocorr"]
+    assert c["status"] == "fail" and "r = -1.00" in c["headline"]
+    short = by_id(metrics.analyse(games[:40], CFG, dict(META, games=40)))["autocorr"]
+    assert "C18 asks for 100" in short["headline"]
+
+
+def test_mate_check_follows_d4():
+    def spot(kind="mate", kept=True, saw=True):
+        return move(kind, "endgame", 0, mate_pos=True, mate_kept=kept, saw_mate=saw)
+    clean = game(1, [spot() for _ in range(40)])
+    assert by_id(metrics.analyse([clean], CFG, dict(META, games=1)))["mates"]["status"] == "pass"
+    blundered = game(1, [spot() for _ in range(39)] + [spot("blunder", False)])
+    c = by_id(metrics.analyse([blundered], CFG, dict(META, games=1)))["mates"]
+    assert c["status"] == "pass" and "1 through deliberate blunders" in c["headline"]
+    unseen = game(1, [spot() for _ in range(35)] + [spot("normal", False, False) for _ in range(5)])
+    assert by_id(metrics.analyse([unseen], CFG, dict(META, games=1)))["mates"]["status"] == "warn"
+    bug = game(1, [spot() for _ in range(39)] + [spot("normal", False, True)])
+    assert by_id(metrics.analyse([bug], CFG, dict(META, games=1)))["mates"]["status"] == "fail"
+
+
+def test_not_built_list_is_reported_and_fix_text_follows_d4():
+    res = metrics.analyse([game(i, [move()] * 12, budget=1) for i in range(1, 9)], CFG, dict(META, games=8))
+    names = " ".join(x["name"] for x in res["not_built"])
+    assert "Seed sweep" in names and "Config consistency" in names and "Maia" in names
+    assert sum("milestone 3.5 or later" in x["status"] for x in res["not_built"]) >= 10
+    fix = by_id(res)["clean"]["fix"]
+    assert "chance_per_move" in fix and "when the game starts" not in fix
+    res["meta"], res["verdict"] = dict(META, games=8), metrics.verdict(res["checks"])
+    assert "NOT YET BUILT" in summary.plain_summary(res)
+    assert "Not yet built, so not tested" in page.render(res, [], None)
 
 
 # ----------------------------------------------------------------- a real (short) run
@@ -226,7 +352,7 @@ def test_end_to_end_run_writes_every_file(tmp_path):
                  "--label", "e2e", "--seed", "42", "--out", str(tmp_path)])
     assert code == 0
     run = next(tmp_path.iterdir())
-    for name in ("report.html", "results.json", "summary.txt", "games.pgn", "moves.jsonl"):
+    for name in ("report.html", "results.json", "summary.txt", "games.pgn", "moves.jsonl", "manifest.json"):
         assert (run / name).stat().st_size > 0, name
     res = json.loads((run / "results.json").read_text())
     assert res["meta"]["label"] == "e2e" and res["meta"]["seed"] == 42
@@ -235,3 +361,12 @@ def test_end_to_end_run_writes_every_file(tmp_path):
     moves = [json.loads(l) for l in (run / "moves.jsonl").read_text().splitlines()]
     assert moves and all(m["kind"] is not None and m["loss"] >= 0 for m in moves)  # every move matched to its decision-log row
     assert (run / "games.pgn").read_text().count("[Event ") == 2
+    # Sessions: each game's place was confirmed by the engine itself, from the run's own state files.
+    manifest = json.loads((run / "manifest.json").read_text())
+    planned = [g for sess in manifest["sessions"] for g in sess["games"]]
+    assert len(planned) == 2 and list((run / "sessions").glob("session*.json"))
+    for g in planned:
+        assert g["engine"]["session_index"] == g["session_index"] and g["engine"]["game_in_session"] == g["game_in_session"]
+        assert g["engine"]["seed_option"] == g["engine_seed"] and len(g["engine"]["master_seed"]) == 64
+    assert all("mate_pos" in m for m in moves)
+    assert str(tmp_path) not in manifest["config"]

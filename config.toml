@@ -30,14 +30,33 @@ opening = 12
 middlegame = 14
 endgame = 18
 
-[strength]
-form_elo = 150            # each game rolls an Elo offset within +-form_elo
-form_veto = 0.2           # ...and scales the veto window by up to +-20%
-
 [strength.ramp]
 opening = 0
 middlegame = 100
 endgame = 500
+
+# Sessions (Addendum A16, decided in D1/D2). Games in one session share a form offset (Elo, moves the
+# rating); warm-up and fatigue (cp) only widen the acceptance window. A new game starts on ucinewgame
+# or when the position doesn't continue the last one. Never on a time gap.
+[session]
+state_file = ''                    # empty = %APPDATA%\moodfish\session.json (the UCI option SessionFile overrides)
+session_form_sd_elo = 50           # spread of the shared session form
+per_game_noise_elo = 20            # each game's own wobble around the session form
+warmup_games = 1                   # the first games of a session are a little worse...
+warmup_penalty_cp = 30             # ...by this much extra window, fading to 0
+fatigue_rate_cp_per_game = 8       # extra window per game already played in the session
+recovery_after_break = 0.5         # a break removes this fraction of the fatigue
+session_gap_new_minutes = 30       # a gap longer than this starts a new session
+session_gap_break_minutes = 5      # 5 to 30 minutes counts as a break
+# Used by the test generator only:
+session_length_games_mean = 6
+session_length_games_sd = 2
+break_probability = 0.15
+learning_cp_per_session = 0        # 0 = nothing carries over between sessions
+
+# D5: placeholder for M6's consult policy. 1.0 = always check the engine (current behaviour).
+[consult]
+consult_rate = 1.0
 
 [prior]
 # Milestone 1 stand-in for Maia: softmax over Stockfish's candidates.
@@ -74,8 +93,7 @@ endgame = 0.05
 [tilt]
 min_moves = 3
 max_moves = 6
-elo_penalty = 250
-veto_extra_cp = 60
+elo_penalty = 250         # tilt lowers the effective rating only (D4)
 on_eval_drop = false      # also tilt when the opponent's move drops our eval by eval_drop_cp
 eval_drop_cp = 200
 

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -18,26 +19,28 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
-from moodfish.config import app_dir, default_config_path, load_config
+from moodfish.config import app_dir, load_config
 from moodfish.report import metrics, page, summary
-from moodfish.report.runner import play_game
+from moodfish.report.runner import play_session
+from moodfish.seeding import stream_rng
+from moodfish.session import draw_session_length
 
 REPO = app_dir()
 DEFAULT_LEVELS = "1600,2000,2400"
 
 
-def _git(*args: str) -> str | None:
+def _git(*args: str, cwd: Path = REPO) -> str | None:
     exe = shutil.which("git") or r"C:\Program Files\Git\cmd\git.exe"
     try:
-        out = subprocess.run([exe, *args], cwd=REPO, capture_output=True, text=True, timeout=20)
+        out = subprocess.run([exe, *args], cwd=cwd, capture_output=True, text=True, timeout=20)
         return out.stdout.strip() if out.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
 
 
-def _run_tests() -> dict:
+def _run_tests(cwd: Path = REPO) -> dict:
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=REPO,
+    p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=cwd,
                        capture_output=True, text=True, creationflags=flags)
     tail = [l for l in p.stdout.strip().splitlines() if l.strip()]
     return {"ok": p.returncode == 0, "summary": tail[-1].strip(" =") if tail else "no output"}
@@ -54,18 +57,68 @@ def _previous_run(runs_dir: Path, current: Path) -> dict | None:
     return None
 
 
-def build_specs(args, out_dir: Path, config: Path, levels: list[int], base_seed: int) -> list[dict]:
-    specs = []
-    for i in range(args.games):
-        specs.append({
-            "index": i + 1,
-            "opp_elo": levels[i % len(levels)],
-            "color": "white" if (i // len(levels)) % 2 == 0 else "black",
-            "seed": (base_seed + i * 7919) % 2_147_483_646 + 1,
-            "config": str(config), "movetime": args.movetime, "opp_movetime": args.opp_movetime,
-            "judge_depth": args.judge_depth, "max_plies": args.max_plies, "out_dir": str(out_dir),
-        })
-    return specs
+def _engine_seed(base_seed: int, index: int) -> int:
+    digest = hashlib.sha256(f"{base_seed}:{index}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") % 2_147_483_646 + 1
+
+
+def build_sessions(args, out_dir: Path, config: Path, levels: list[int], base_seed: int,
+                   cfg_session: dict, engine_dir: Path = REPO) -> list[dict]:
+    """The run's plan: every game, grouped into sessions with lengths and breaks drawn from the seed."""
+    rng = stream_rng(hashlib.sha256(str(base_seed).encode()).digest(), "report-sessions")
+    gap = (cfg_session["session_gap_break_minutes"] + cfg_session["session_gap_new_minutes"]) / 2
+    sessions: list[dict] = []
+    i = 0
+    while i < args.games:
+        k = len(sessions) + 1
+        length = min(draw_session_length(cfg_session, rng), args.games - i)
+        state_file = str(out_dir / "sessions" / f"session{k:03d}.json")
+        games = []
+        for n in range(length):
+            games.append({
+                "index": i + 1,
+                "opp_elo": levels[i % len(levels)],
+                "color": "white" if (i // len(levels)) % 2 == 0 else "black",
+                "seed": _engine_seed(base_seed, i + 1),
+                "session_index": k, "game_in_session": n + 1, "session_length": length,
+                "break_before": n > 0 and rng.random() < cfg_session["break_probability"],
+                "session_file": state_file, "engine_dir": str(engine_dir),
+                "config": str(config), "movetime": args.movetime, "opp_movetime": args.opp_movetime,
+                "judge_depth": args.judge_depth, "max_plies": args.max_plies, "out_dir": str(out_dir),
+            })
+            i += 1
+        sessions.append({"session_index": k, "state_file": state_file, "break_gap_minutes": gap, "games": games})
+    return sessions
+
+
+def _shown_path(path: Path, root: Path) -> str:
+    """Paths as shown in saved reports: relative, so no user folder names end up in them."""
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return path.name
+
+
+def _manifest(meta: dict, sessions: list[dict], games: list[dict]) -> dict:
+    """What a replay needs (A15/A16): the seeds, and each game's place in its session."""
+    done = {g["index"]: g for g in games}
+    out = []
+    for s in sessions:
+        rows = []
+        for spec in s["games"]:
+            g = done.get(spec["index"], {})
+            info = dict(g.get("session") or {})
+            for key in ("event", "time", "config", "game"):
+                info.pop(key, None)
+            rows.append({"game": spec["index"], "engine_seed": spec["seed"], "color": spec["color"],
+                         "opp_elo": spec["opp_elo"], "session_index": spec["session_index"],
+                         "game_in_session": spec["game_in_session"], "break_before": spec["break_before"],
+                         "result": g.get("result"), "engine": info or None})
+        out.append({"session_index": s["session_index"], "session_length": len(s["games"]), "games": rows})
+    keep = ("label", "started", "seed", "seed_mode", "config", "commit", "dirty", "levels", "movetime",
+            "opp_movetime", "judge_depth")
+    return {**{k: meta.get(k) for k in keep}, "break_gap_minutes": sessions[0]["break_gap_minutes"] if sessions else None,
+            "sessions": out}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -74,6 +127,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--levels", default=DEFAULT_LEVELS, help="Stockfish UCI_Elo opponents, comma separated")
     ap.add_argument("--label", default=None, help="name for this run, e.g. 'milestone 1'")
     ap.add_argument("--config", default=None, help="Moodfish config file (default: config.toml)")
+    ap.add_argument("--engine-dir", default=None, help="test the Moodfish code in another checkout (e.g. a git worktree of an older version)")
+    ap.add_argument("--compare-to", default=None, help="run folder to compare with (default: the latest earlier run)")
     ap.add_argument("--movetime", type=float, default=0.25, help="seconds per Moodfish move")
     ap.add_argument("--opp-movetime", type=float, default=0.1, help="seconds per opponent move")
     ap.add_argument("--judge-depth", type=int, default=12, help="depth of the judging Stockfish")
@@ -85,7 +140,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--open", action="store_true", help="open the finished report in the default browser")
     args = ap.parse_args(argv)
 
-    config = Path(args.config) if args.config else default_config_path()
+    engine_dir = Path(args.engine_dir).resolve() if args.engine_dir else REPO
+    config = Path(args.config).resolve() if args.config else engine_dir / "config.toml"
     cfg = load_config(config, required=bool(args.config))
     levels = [int(x) for x in args.levels.split(",") if x.strip()]
     workers = args.workers or max(1, min(args.games, (os.cpu_count() or 4) // 4))
@@ -102,40 +158,53 @@ def main(argv: list[str] | None = None) -> int:
     tests = None
     if not args.no_tests:
         print("Running the unit tests first...", flush=True)
-        tests = _run_tests()
+        tests = _run_tests(engine_dir)
         print(f"  {'ok' if tests['ok'] else 'FAILED'}: {tests['summary']}", flush=True)
 
-    print(f"Playing {args.games} games, {workers} at a time, vs Stockfish {levels} ...", flush=True)
-    specs = build_specs(args, out_dir, config, levels, base_seed)
+    sessions = build_sessions(args, out_dir, config, levels, base_seed, cfg["session"], engine_dir)
+    workers = min(workers, len(sessions))
+    print(f"Playing {args.games} games in {len(sessions)} sessions, {workers} sessions at a time, "
+          f"vs Stockfish {levels} ...", flush=True)
     games: list[dict] = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(play_game, s): s for s in specs}
+        # Longest sessions first, so one long session does not run alone at the end.
+        futures = {pool.submit(play_session, s): s
+                   for s in sorted(sessions, key=lambda s: -len(s["games"]))}
         for fut in as_completed(futures):
-            s = futures[fut]
+            session = futures[fut]
             try:
-                g = fut.result()
+                done = fut.result()
             except Exception as e:  # a worker died hard; keep going and report it
-                g = {"index": s["index"], "color": s["color"], "opp_elo": s["opp_elo"], "seed": s["seed"],
-                     "result": "error", "termination": "worker crashed", "errors": [f"{type(e).__name__}: {e}"],
-                     "slow_moves": 0, "max_move_s": 0.0, "moves": [], "plies": 0, "pgn": ""}
-            games.append(g)
-            print(f"  [{len(games)}/{args.games}] game {g['index']} as {g['color']} vs {g['opp_elo']}: "
-                  f"{g.get('result')} ({g.get('termination')}) in {g.get('duration_s', 0)} s"
-                  + (f"  ERRORS: {g['errors'][:2]}" if g["errors"] else ""), flush=True)
+                done = [{"index": s["index"], "color": s["color"], "opp_elo": s["opp_elo"], "seed": s["seed"],
+                         "result": "error", "termination": "worker crashed", "errors": [f"{type(e).__name__}: {e}"],
+                         "slow_moves": 0, "max_move_s": 0.0, "moves": [], "plies": 0, "pgn": ""}
+                        for s in session["games"]]
+            for g in done:
+                games.append(g)
+                print(f"  [{len(games)}/{args.games}] session {session['session_index']} game {g['index']} as {g['color']} "
+                      f"vs {g['opp_elo']}: {g.get('result')} ({g.get('termination')}) in {g.get('duration_s', 0)} s"
+                      + (f"  ERRORS: {g['errors'][:2]}" if g["errors"] else ""), flush=True)
     games.sort(key=lambda g: g["index"])
 
     meta = {
         "label": label, "started": started_iso, "duration_s": round(time.time() - started, 1),
         "games": args.games, "levels": levels, "movetime": args.movetime, "opp_movetime": args.opp_movetime,
-        "judge_depth": args.judge_depth, "workers": workers, "seed": base_seed, "config": str(config),
-        "commit": _git("rev-parse", "--short", "HEAD"), "dirty": bool(_git("status", "--porcelain")),
-        "branch": _git("rev-parse", "--abbrev-ref", "HEAD"), "tests": tests,
+        "judge_depth": args.judge_depth, "workers": workers, "seed": base_seed,
+        "seed_mode": "fixed" if args.seed is not None else "entropy",
+        "sessions": len(sessions), "config": _shown_path(config, engine_dir),
+        "commit": _git("rev-parse", "--short", "HEAD", cwd=engine_dir),
+        "dirty": bool(_git("status", "--porcelain", cwd=engine_dir)),
+        "branch": _git("rev-parse", "--abbrev-ref", "HEAD", cwd=engine_dir), "tests": tests,
     }
     results = metrics.analyse(games, cfg, meta)
     results["meta"] = meta
     results["verdict"] = metrics.verdict(results["checks"])
 
-    previous = _previous_run(runs_dir, out_dir)
+    if args.compare_to:
+        previous = json.loads((Path(args.compare_to) / "results.json").read_text(encoding="utf-8"))
+    else:
+        previous = _previous_run(runs_dir, out_dir)
+    (out_dir / "manifest.json").write_text(json.dumps(_manifest(meta, sessions, games), indent=1), encoding="utf-8")
     (out_dir / "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
     (out_dir / "games.pgn").write_text("\n\n".join(g["pgn"] for g in games if g.get("pgn")) + "\n", encoding="utf-8")
     with open(out_dir / "moves.jsonl", "w", encoding="utf-8") as f:

@@ -1,33 +1,36 @@
-"""Per-game mood: form roll, blunder budget and tilt (BUILD_BRIEF section 4)."""
+"""Per-game mood: form, blunder budget and tilt (BUILD_BRIEF section 4, Addenda A16 and D).
+
+Form comes from the session (see session.py): the session's Elo offset plus a little per-game noise.
+Warm-up and fatigue (cp) only widen the acceptance window. Tilt lowers the effective rating only.
+"""
 
 from __future__ import annotations
 
 import random
 from dataclasses import dataclass
 
+from moodfish.session import SessionInfo
+
 
 @dataclass
 class Mood:
     form_elo: float
-    veto_scale: float
     blunders_total: int
     blunders_left: int
+    warmup_cp: float = 0.0
+    fatigue_cp: float = 0.0
     tilt_length: int = 0
     tilt_left: int = 0
 
     @classmethod
-    def roll(cls, cfg: dict, rng: random.Random) -> "Mood":
-        s = cfg["strength"]
-        b = cfg["blunders"]
-        spread = float(s["form_elo"])
-        offset = rng.uniform(-spread, spread) if spread > 0 else 0.0
-        # Good form: higher Elo and a tighter veto window; bad form: the reverse.
-        veto_scale = 1.0 - s["form_veto"] * (offset / spread) if spread > 0 else 1.0
-        if rng.random() < b["clean_game_chance"]:
-            n = 0
-        else:
-            n = rng.randint(b["min"], b["max"])
-        return cls(form_elo=offset, veto_scale=veto_scale, blunders_total=n, blunders_left=n)
+    def roll(cls, cfg: dict, streams: dict[str, random.Random], info: SessionInfo | None = None) -> "Mood":
+        s, b = cfg["session"], cfg["blunders"]
+        noise = streams["form"].gauss(0.0, s["per_game_noise_elo"]) if s["per_game_noise_elo"] > 0 else 0.0
+        form = (info.session_form_elo if info else 0.0) + noise
+        rng = streams["blunder"]
+        n = 0 if rng.random() < b["clean_game_chance"] else rng.randint(b["min"], b["max"])
+        return cls(form_elo=form, blunders_total=n, blunders_left=n,
+                   warmup_cp=info.warmup_cp if info else 0.0, fatigue_cp=info.fatigue_cp if info else 0.0)
 
     @property
     def tilting(self) -> bool:

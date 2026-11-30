@@ -147,3 +147,59 @@ def test_seeded_decisions_are_reproducible(cfg):
     a = [decide(MID.copy(), make_game(cfg, s), cfg, FakeGrader(DEEP)).move for s in range(30)]
     b = [decide(MID.copy(), make_game(cfg, s), cfg, FakeGrader(DEEP)).move for s in range(30)]
     assert a == b
+
+
+# ----- Addendum D4 and D5 ----------------------------------------------------
+
+def test_tilt_lowers_the_rating_but_does_not_widen_the_window(cfg):
+    calm, tilted = make_game(cfg).mood, make_game(cfg).mood
+    tilted.tilt_length = tilted.tilt_left = 4
+    assert current_elo(cfg, 1600, "middlegame", tilted) == current_elo(cfg, 1600, "middlegame", calm) - 250
+    assert veto_window(cfg, "middlegame", tilted) == veto_window(cfg, "middlegame", calm)
+
+
+def test_warmup_and_fatigue_widen_the_window_but_not_the_rating(cfg):
+    fresh, tired = make_game(cfg).mood, make_game(cfg).mood
+    tired.warmup_cp, tired.fatigue_cp = 30, 16
+    assert veto_window(cfg, "endgame", tired) == veto_window(cfg, "endgame", fresh) + 46
+    assert current_elo(cfg, 1600, "endgame", tired) == current_elo(cfg, 1600, "endgame", fresh)
+
+
+def test_deferred_blunder_keeps_the_count_and_does_not_catch_up(cfg):
+    c = dict(cfg, blunders=dict(cfg["blunders"], chance_per_move=1.0))
+    nothing_fits = dict(DEEP, d3h7=Cp(-900), c3d5=Cp(-1500))
+    game = make_game(c, blunders=1)
+    d = decide(MID.copy(), game, c, FakeGrader(nothing_fits, GLANCE))
+    assert d.details["blunder_deferred"] and game.mood.blunders_left == 1 and not game.mood.tilting
+    # The next move rolls at the normal chance: with chance 0 nothing happens despite the "debt".
+    never = dict(c, blunders=dict(c["blunders"], chance_per_move=0.0))
+    assert decide(MID.copy(), game, never, FakeGrader(DEEP, GLANCE)).kind != "blunder"
+    assert game.mood.blunders_left == 1
+
+
+def test_consult_is_logged_with_a_reason_on_every_move(cfg):
+    d = decide(MID.copy(), make_game(cfg), cfg, FakeGrader(DEEP))
+    assert d.details["consult"] is True and d.details["consult_reason"] == "consult_rate 1: always"
+    board = chess.Board("7k/8/8/8/8/8/6q1/7K w - - 0 40")
+    only = decide(board, make_game(cfg), cfg, FakeGrader({}))
+    assert only.details == {"consult": False, "consult_reason": "only legal move"}
+    book = Book({chess.Board().epd(): {"games": 5, "moves": {"b1c3": 5}}})
+    in_book = decide(chess.Board(), make_game(cfg), cfg, FakeGrader({}), book)
+    assert in_book.details["consult_reason"] == "in book"
+
+
+def test_not_consulting_skips_the_veto(cfg):
+    c = dict(cfg, consult={"consult_rate": 0.0}, prior=dict(cfg["prior"], temperature_at_600=2000.0, temperature_at_2600=2000.0))
+    played = {decide(MID.copy(), make_game(c, s), c, FakeGrader(DEEP)).move.uci() for s in range(200)}
+    assert "f3e5" in played  # 160 cp worse than the best: only possible without the veto
+    d = decide(MID.copy(), make_game(c), c, FakeGrader(DEEP))
+    assert d.details["consult"] is False and ">=" in d.details["consult_reason"]
+
+
+def test_selection_fallback_is_stockfish_best_and_logged(cfg):
+    style = {p: {"capture": 0.0, "check": 0.0, "castle": 0.0, "pawn_push": 0.0} for p in cfg["style"]}
+    c = dict(cfg, style=style)
+    only_special = {"e1g1": Cp(40), "a2a3": Cp(25)}  # castle and pawn push, both weighted to zero
+    d = decide(MID.copy(), make_game(c), c, FakeGrader(only_special))
+    assert d.kind == "fallback" and d.move.uci() == "e1g1"
+    assert d.details["selection_fallback"] == "stockfish_best"

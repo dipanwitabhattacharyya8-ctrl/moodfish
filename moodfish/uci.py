@@ -13,17 +13,24 @@ from typing import Callable, TextIO
 import chess
 import chess.engine
 
-from moodfish import __version__
+from moodfish import __version__, seeding
 from moodfish.book import Book
 from moodfish.config import ConfigError, default_config_path, load_config, resolve_path
 from moodfish.decide import ELO_MAX, ELO_MIN, Decision, Game, decide
 from moodfish.grader import Grader, find_stockfish
 from moodfish.mood import Mood
+from moodfish.session import SessionInfo, SessionManager, default_state_path
 from moodfish.timeman import GoParams, parse_go, think_time
 
 ENGINE_NAME = f"Moodfish {__version__}"
 
 GraderFactory = Callable[[dict], object]
+
+# Addendum A9 per-move labels whose modules arrive in milestone 3.5. They are logged as null
+# so the record shape stays the same when they start being filled in.
+PENDING_LABELS = ("in_repertoire", "repertoire_system", "book_exit_reason", "novelty_score",
+                  "candidate_set_size", "candidate_set", "think_ms", "clock_remaining_ms",
+                  "zeitnot_active", "long_think_fired")
 
 
 def default_grader_factory(cfg: dict) -> Grader:
@@ -40,7 +47,14 @@ class UciEngine:
         self.out = out or sys.stdout
         self._out_lock = threading.Lock()
         self.grader_factory = grader_factory
-        self.options = {"ConfigFile": "", "BaseElo": None, "Seed": 0, "Debug": False, "LogFile": ""}
+        self.options = {"ConfigFile": "", "BaseElo": None, "Seed": 0, "Debug": False, "LogFile": "",
+                        "SessionFile": ""}
+        self._master: bytes | None = None           # A15: 32 bytes, fixed per process and Seed value
+        self._master_for: int | None = None
+        self._seed_mode = "entropy"
+        self.session: SessionManager | None = None
+        self.session_info: SessionInfo | None = None
+        self._pos_key: tuple | None = None          # (start, moves) of the last position command
         self.cfg: dict | None = None
         self._cfg_key: tuple | None = None
         self.grader = None
@@ -116,14 +130,54 @@ class UciEngine:
                     self.error(f"book: {exc}")
             self._book_key = bkey
 
+    def _master_seed(self) -> bytes:
+        seed = int(self.options["Seed"])
+        if self._master is None or self._master_for != seed:
+            self._master, self._seed_mode = seeding.master_seed(seed)
+            self._master_for = seed
+        return self._master
+
+    def _session_path(self) -> Path:
+        if self.options["SessionFile"]:
+            return Path(self.options["SessionFile"])
+        configured = resolve_path(self.cfg, self.cfg["session"]["state_file"])
+        return configured or default_state_path()
+
     def new_game(self) -> None:
         self.ensure_ready()
         self.game_index += 1
-        seed = int(self.options["Seed"])
-        rng = random.Random(f"{seed}:{self.game_index}") if seed else random.Random()
-        self.game = Game(Mood.roll(self.cfg, rng), rng)
+        master = self._master_seed()
+        streams = seeding.game_streams(master, self.game_index)
+        self.session = SessionManager(self._session_path(), self.cfg["session"])
+        self.session_info = self.session.start_game(master)
+        self.game = Game(Mood.roll(self.cfg, streams, self.session_info), streams)
+        self._write_manifest(master)
         if self.grader is not None and hasattr(self.grader, "new_game"):
             self.grader.new_game()
+
+    def _write_manifest(self, master: bytes) -> None:
+        """One 'game' record per game: what is needed to replay it (A15) and its session labels (A16)."""
+        mood, info = self.game.mood, self.session_info
+        record = {
+            "event": "game", "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "game": self.game_index,
+            "engine": ENGINE_NAME, "seed_mode": self._seed_mode, "seed_option": int(self.options["Seed"]),
+            "master_seed": master.hex(), "game_seed": seeding.game_seed(master, self.game_index).hex(),
+            "config": str(self._cfg_key[0]) if self._cfg_key else None,
+            "budget": mood.blunders_total, "form_elo": round(mood.form_elo, 1),
+            **info.labels(),
+        }
+        self._write_log(record)
+        if self.debug:
+            self.send(f"info string moodfish game {self.game_index}: session {info.session_index} game {info.game_in_session}, "
+                      f"form {mood.form_elo:+.0f} Elo, fatigue {info.fatigue_cp:.0f} cp, "
+                      f"blunders planned {mood.blunders_total}, seed {self._seed_mode}")
+
+    def end_game(self) -> None:
+        """The game is over. The next one is only counted (session, fatigue, dice) when a move
+        is actually asked for, so a GUI that sends `ucinewgame` twice adds no phantom game."""
+        self.ensure_ready()  # picks up config edits
+        self.game = None
+        self._pos_key = None
 
     def _close_grader(self) -> None:
         if self.grader is not None and hasattr(self.grader, "close"):
@@ -153,7 +207,7 @@ class UciEngine:
             self.cmd_setoption(args)
         elif cmd == "ucinewgame":
             self.stop_search()
-            self.new_game()
+            self.end_game()
         elif cmd == "position":
             self.stop_search()
             self.cmd_position(args)
@@ -182,6 +236,7 @@ class UciEngine:
         self.send("option name Seed type spin default 0 min 0 max 2147483647")
         self.send("option name Debug type check default false")
         self.send("option name LogFile type string default <empty>")
+        self.send("option name SessionFile type string default <empty>")
         self.send("uciok")
 
     def cmd_setoption(self, args: list[str]) -> None:
@@ -220,19 +275,38 @@ class UciEngine:
             if not args:
                 raise ValueError("empty position command")
             if args[0] == "startpos":
-                board, rest = chess.Board(), args[1:]
+                board, rest, start = chess.Board(), args[1:], "startpos"
             elif args[0] == "fen":
                 end = args.index("moves") if "moves" in args else len(args)
                 board, rest = chess.Board(" ".join(args[1:end])), args[end:]
+                start = board.fen()
             else:
                 raise ValueError(f"bad position command: {' '.join(args)}")
-            if rest and rest[0] == "moves":
-                for uci in rest[1:]:
-                    board.push_uci(uci)
+            moves = rest[1:] if rest and rest[0] == "moves" else []
+            for uci in moves:
+                board.push_uci(uci)
         except ValueError as e:
             self.error(str(e))
             return
+        key = (start, tuple(moves))
+        # D2: a position that doesn't continue the previous one is a new game (never a time gap).
+        if self.game is not None and not self._continues(self._pos_key, self.board, key, board):
+            self.game = None
+        self._pos_key = key
         self.board = board
+
+    @staticmethod
+    def _continues(prev_key: tuple | None, prev: chess.Board, key: tuple, board: chess.Board) -> bool:
+        if prev_key is None:
+            return True
+        if prev_key[0] == key[0]:
+            a, b = prev_key[1], key[1]
+            if not b and a:
+                return False  # back to the start position: a new game, not a takeback
+            return a[:len(b)] == b or b[:len(a)] == a  # same game, or a takeback
+        # Some GUIs send only the current position as a FEN. It continues the game if it can be
+        # reached from the previous position in at most two moves.
+        return _reachable(prev, board, 2)
 
     # ----- searching ----------------------------------------------------------
     @property
@@ -245,6 +319,8 @@ class UciEngine:
             self.ensure_ready()
         if self.game is None:
             self.new_game()  # GUI sent position/go without ucinewgame
+        if self.session is not None:
+            self.session.touch()  # a long game must never look like a gap between games
         params = parse_go(args)
         self._stop = threading.Event()
         if self.grader is not None and hasattr(self.grader, "reset_abort"):
@@ -300,14 +376,24 @@ class UciEngine:
                       f"blunders_left {self.game.mood.blunders_left} tilt {self.game.mood.tilt_left}")
         self._log(board, d)
 
-    def _log(self, board: chess.Board, d: Decision) -> None:
+    def _write_log(self, record: dict) -> None:
         path = self.options["LogFile"] or (self.cfg and self.cfg["output"]["log_file"])
         if not path:
             return
         path = resolve_path(self.cfg, path) if self.cfg else Path(path)
+        try:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record) + "\n")
+        except OSError as e:
+            self.error(f"log: {e}")
+
+    def _log(self, board: chess.Board, d: Decision) -> None:
+        info = self.session_info
         record = {
             "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "game": self.game_index,
+            "session_index": info.session_index if info else None,
+            "game_in_session": info.game_in_session if info else None,
             "fen": board.fen(),
             "move": d.move.uci(),
             "kind": d.kind,
@@ -318,14 +404,30 @@ class UciEngine:
             # This game's dice, on every row, so the test report can compare plan and outcome.
             "budget": self.game.mood.blunders_total,
             "form_elo": round(self.game.mood.form_elo),
-            "veto_scale": round(self.game.mood.veto_scale, 3),
+            **dict.fromkeys(PENDING_LABELS),
             **d.details,
         }
-        try:
-            with open(path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(record) + "\n")
-        except OSError as e:
-            self.error(f"log: {e}")
+        self._write_log(record)
+
+
+def _reachable(prev: chess.Board, target: chess.Board, plies: int) -> bool:
+    goal = target.epd()
+    board = prev.copy(stack=False)
+
+    def walk(depth: int) -> bool:
+        if board.epd() == goal:
+            return True
+        if depth == 0:
+            return False
+        for move in list(board.legal_moves):
+            board.push(move)
+            found = walk(depth - 1)
+            board.pop()
+            if found:
+                return True
+        return False
+
+    return walk(plies)
 
 
 def main() -> None:

@@ -208,6 +208,20 @@ def _compare_section(results: dict, previous: dict | None) -> str:
              ("Blunder-free games", pm["observed_clean"], m["observed_clean"], str),
              ("Average loss, middlegame (cp)", pm["phase_all"]["middlegame"]["mean"], m["phase_all"]["middlegame"]["mean"], lambda x: f"{x:.0f}"),
              ("Average loss, endgame (cp)", pm["phase_all"]["endgame"]["mean"], m["phase_all"]["endgame"]["mean"], lambda x: f"{x:.0f}")]
+    def deep(src, *keys):
+        for k in keys:
+            src = (src or {}).get(k)
+        return src
+
+    def tilt_gap(x):
+        t = x.get("tilt") or {}
+        return None if t.get("mean") is None or t.get("baseline") is None else t["mean"] - t["baseline"]
+    mrows += [("Estimated strength (Stockfish scale)", deep(pm, "strength", "est"), deep(m, "strength", "est"), lambda x: f"{x:.0f}"),
+              ("Extra loss while tilted (cp)", tilt_gap(pm), tilt_gap(m), lambda x: f"{x:+.0f}"),
+              ("Unplanned big mistakes", deep(pm, "unplanned", "share"), deep(m, "unplanned", "share"), lambda x: f"{x:.1%}"),
+              ("Forced mates missed", deep(pm, "mates", "miss_rate"), deep(m, "mates", "miss_rate"), lambda x: f"{x:.1%}"),
+              ("Form vs loss correlation", pm.get("form_r"), m.get("form_r"), lambda x: f"{x:+.2f}"),
+              ("Within-session form correlation", deep(pm, "sessions", "within_r"), deep(m, "sessions", "within_r"), lambda x: f"{x:+.2f}")]
     mt = "".join(f"<tr><td>{esc(a)}</td><td class='num'>{esc(num(b, f))}</td><td class='num'>{esc(num(c, f))}</td></tr>" for a, b, c, f in mrows)
     return (f"<h2>Compared with the previous run</h2><div class='card cmp small'>Previous: {esc(previous['meta']['label'])} ({esc(previous['meta']['started'][:16].replace('T', ' '))}, {previous['meta']['games']} games). "
             f"Green = a check improved, red = it got worse.<table><tr><th>Check</th><th>Before</th><th>Now</th></tr>{rows}</table>"
@@ -297,7 +311,9 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
     for g in results["games"]:
         res = {"win": "Won", "draw": "Drawn", "loss": "Lost"}.get(g.get("result"), "Error")
         avg = "-" if g.get("avg_loss") is None else "%.0f" % g["avg_loss"]
-        grows += (f"<tr><td class='num'>{g['index']}</td><td>{esc(g['color'])}</td><td>Stockfish {g['opp_elo']}</td><td>{res}</td>"
+        sess = g.get("session")
+        where = "-" if not sess else f"{sess['session_index']}.{sess['game_in_session']}" + (" after a break" if sess.get("after_break") else "")
+        grows += (f"<tr><td class='num'>{g['index']}</td><td>{where}</td><td>{esc(g['color'])}</td><td>Stockfish {g['opp_elo']}</td><td>{res}</td>"
                   f"<td>{esc(str(g.get('termination', '')))}</td><td class='num'>{(g.get('plies') or 0) // 2}</td>"
                   f"<td class='num'>{g.get('blunders', 0)} / {g.get('budget', '-')}</td><td class='num'>{g.get('book_moves', 0)}</td>"
                   f"<td class='num'>{avg}</td><td class='num'>{g.get('form_elo', '-')}</td></tr>")
@@ -307,11 +323,17 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
         "<div class='card small'><ul>"
         f"<li><b>What was played:</b> {meta['games']} games, Moodfish against Stockfish limited to {', '.join(str(x) for x in meta['levels'])} Elo (Stockfish's own scale), alternating colours, {meta['movetime']} s per Moodfish move and {meta['opp_movetime']} s per opponent move.</li>"
         f"<li><b>How moves were graded:</b> a separate Stockfish (the judge) searched every Moodfish position to depth {meta['judge_depth']} and compared the best move with the move played. The difference is the \"loss\", in centipawns (100 = one pawn, capped at 1000). The judge never sees why Moodfish chose its move.</li>"
+        "<li><b>Sessions:</b> games are grouped into sittings (about 6 games, drawn at random, with occasional breaks), each with its own temporary session file. Your real Moodfish session file is never touched.</li>"
         "<li><b>Material points:</b> pawn 1, knight 3, bishop 3, rook 5, queen 9.</li>"
         f"<li><b>Small batches are noisy:</b> {meta['games']} games is a smoke test. Brief section 8 asks for 200 games; run <code>python -m moodfish.report --games 200</code> for that.</li>"
         "<li><b>Not measured yet:</b> how human the play feels. That needs Maia (milestone 2) and the real game data (milestone 3). Playing Maia at fixed ratings arrives with Maia.</li>"
-        f"<li><b>Run:</b> {esc(meta['label'])}, code version {esc(str(meta.get('commit') or 'unknown'))}{' (with uncommitted changes)' if meta.get('dirty') else ''}, seed {meta['seed']}, {meta['workers']} games at a time, {meta['duration_s'] / 60:.1f} min.</li>"
+        f"<li><b>Run:</b> {esc(meta['label'])}, engine code version {esc(str(meta.get('commit') or 'unknown'))}{' (with uncommitted changes)' if meta.get('dirty') else ''}, seed {meta['seed']}, {meta['workers']} games at a time, {meta['duration_s'] / 60:.1f} min.</li>"
         "</ul></div>")
+
+    later = "".join(f"<tr><td>{esc(x['name'])}</td><td>{esc(x['status'])}</td><td>{esc(x['why'])}</td></tr>"
+                    for x in results.get("not_built", []))
+    not_built = (f"<h2>Not yet built, so not tested</h2><div class='card'><table><tr><th>Check</th><th>Status</th><th>Why</th></tr>{later}</table></div>"
+                 if later else "")
 
     body = f"""
 <div class="wrap">
@@ -339,10 +361,12 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
 <h2>Every blunder, in plain words</h2>
 <div class="card">{blunder_html}</div>
 
+{not_built}
+
 {_compare_section(results, previous)}
 
 <h2>All games</h2>
-<div class="card"><table><tr><th class="num">#</th><th>Moodfish was</th><th>Opponent</th><th>Result</th><th>Ended by</th><th class="num">Moves</th><th class="num">Blunders (played / planned)</th><th class="num">Book moves</th><th class="num">Avg loss (cp)</th><th class="num">Form (Elo)</th></tr>{grows}</table>
+<div class="card"><table><tr><th class="num">#</th><th>Session.game</th><th>Moodfish was</th><th>Opponent</th><th>Result</th><th>Ended by</th><th class="num">Moves</th><th class="num">Blunders (played / planned)</th><th class="num">Book moves</th><th class="num">Avg loss (cp)</th><th class="num">Form (Elo)</th></tr>{grows}</table>
 <p class="small" style="margin-top:8px">The full games are saved next to this report in games.pgn and can be opened in any chess program.</p></div>
 
 <h2>How to read this report</h2>
