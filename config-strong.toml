@@ -14,4 +14,4 @@ endgame = 25
 [blunders]
 clean_game_chance = 0.75
 max = 1
-chance_per_move = 0.03
+chance_per_move = 0.12

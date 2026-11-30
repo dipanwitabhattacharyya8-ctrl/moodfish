@@ -94,13 +94,16 @@ endgame = 40
 clean_game_chance = 0.5
 min = 1
 max = 2
-chance_per_move = 0.05
+chance_per_move = 0.12    # tuned in milestone 2 (F2 step 2); was 0.05
 first_move = 8
 min_loss_cp = 150
 max_loss_cp = 500
-glance_depth = 2          # "looks fine at a glance" search depth
-glance_candidates = 10
-glance_max_loss_cp = 80   # at glance depth, the move must look this close to the best
+# H3: the blunder is Maia's most likely move in the loss band that Maia gives at least this much probability;
+# only if none qualifies are the glance candidates below used.
+maia_min_prob = 0.01
+glance_depth = 2          # "looks fine at a glance" search depth (the fallback source)
+glance_candidates = 20    # was 10 (F2 step 1: widened so that more fired rolls find a move)
+glance_max_loss_cp = 200  # at glance depth, the move must look this close to the best (was 80)
 
 [blunders.phase_weight]
 opening = 0.3

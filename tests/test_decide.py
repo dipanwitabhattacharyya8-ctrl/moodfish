@@ -363,7 +363,7 @@ def test_h3_blunder_comes_from_maia_first_and_the_source_is_logged(cfg):
 
 def test_h3_a_move_below_maia_min_prob_is_not_a_maia_blunder(cfg):
     c = blunder_cfg(cfg)
-    assert c["blunders"]["maia_min_prob"] == 0.02
+    c = dict(c, blunders=dict(c["blunders"], maia_min_prob=0.02))
     d = decide(MID.copy(), make_game(c, blunders=1), c, FakeGrader(DEEP, GLANCE), maia=fake_maia({"f3e5": 0.019}))
     # Nothing qualifies, so the glance candidates are used (Maia then picks among them).
     assert d.kind == "blunder" and d.details["blunder_source"] == "glance" and d.move.uci() == "d3h7"

@@ -1,5 +1,5 @@
 """Measure blunder execution offline (F2 step 1): of the positions where a blunder roll could fire,
-how often does `find_glance_blunder` actually find a move?
+how often does `find_blunder` (H3: Maia first, glance candidates as the fallback) actually find a move?
 
 It takes positions from a saved run's `moves.jsonl` (move number >= first_move, not book or forced),
 analyses each once at the phase depth, then tries each variant of the glance settings on the same
@@ -10,9 +10,10 @@ is running.
         --variant glance_depth=2,glance_candidates=10,glance_max_loss_cp=80 \\
         --variant glance_depth=3,glance_candidates=14,glance_max_loss_cp=120
 
-Each --variant is a comma list of [blunders] keys to override. The first variant should be the current
-setting. Output: per variant the execution rate (found / positions), by phase, the reason codes,
-and the share of found moves whose loss is in each band.
+Each --variant is a comma list of [blunders] keys to override (maia_min_prob, min_loss_cp, max_loss_cp,
+glance_depth, glance_candidates, glance_max_loss_cp). The first variant should be the current setting.
+Output: per variant the execution rate (found / positions), by phase, how often the source was Maia or the
+glance fallback, the reason codes, and the loss of the moves found. Needs the Maia sidecar (tools/setup_maia.py).
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from moodfish import decide  # noqa: E402
 from moodfish.config import load_config  # noqa: E402
 from moodfish.grader import Grader, find_stockfish  # noqa: E402
+from moodfish.maia import start_maia  # noqa: E402
 from moodfish.phase import detect_phase  # noqa: E402
 
 _state: dict = {}
@@ -44,6 +46,7 @@ def _init(config_path: str, variants: list[dict]) -> None:
     _state["cfg"] = cfg
     _state["variants"] = variants
     _state["grader"] = Grader(sf, 1, 64)
+    _state["maia"] = start_maia(cfg) if cfg["maia"]["enabled"] else None
 
 
 def _one(fen: str) -> dict:
@@ -57,13 +60,17 @@ def _one(fen: str) -> dict:
     cands = decide.candidates_from(
         grader.analyse(board, chess.engine.Limit(depth=depth), multipv=min(cfg["veto"]["candidates"], legal)),
         board.turn)
+    base = cfg["maia"]["base_elo"]
+    elo = min(2600, max(600, base + cfg["strength"]["ramp"][phase]))
+    probs = _state["maia"].probabilities(board, round(elo), base) if _state["maia"] else None
     out = {"phase": phase, "results": []}
     for override in _state["variants"]:
         vcfg = dict(cfg)
         vcfg["blunders"] = {**cfg["blunders"], **override}
-        res = decide.find_glance_blunder(board, cands, vcfg, grader, None, depth, None)
+        res = decide.find_blunder(board, cands, vcfg, grader, None, depth, probs)
         loss = (cands[0].capped - res.found.capped) if res.found else None
-        out["results"].append({"found": res.found is not None, "reason": res.reason, "loss": loss})
+        out["results"].append({"found": res.found is not None, "reason": res.reason, "loss": loss,
+                               "source": res.source})
     return out
 
 
@@ -116,7 +123,8 @@ def main() -> None:
                 continue
             found = sum(1 for x in rs if x["found"])
             reasons = Counter(x["reason"] for x in rs if not x["found"])
-            print(f"  {phase:10s} n={len(rs):4d} executed {found / len(rs):5.1%}  not found: {dict(reasons)}")
+            sources = Counter(x["source"] for x in rs if x["found"])
+            print(f"  {phase:10s} n={len(rs):4d} executed {found / len(rs):5.1%}  from {dict(sources)}  not found: {dict(reasons)}")
             total_w += weights[phase] * len(rs)
             found_w += weights[phase] * found
         if total_w:
