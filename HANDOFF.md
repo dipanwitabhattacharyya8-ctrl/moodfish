@@ -19,12 +19,13 @@ the blunder re-tune (F2-F3), run the report, compare it with the milestone 1.5 r
    tests added). Smoke game: no errors, Maia's top move is among Stockfish's candidates 82% of the time, allowed
    moves cover 67% of Maia's probability; 5 blunder rolls fired, 1 played.
 
+5. F1 mate test (`python -m moodfish.report.matetest`, in `tests/test_mate_find.py`). With Maia, 400 trials a
+   position: mate-in-2 85.6% found, mate-in-3 84.9% (expected 85%), no unsafe misses. 127 tests pass.
+
 ## In progress
-5. F1 mate test: need mate-in-2/3 positions (script `find_mates.py` in the scratchpad was running), then
-   `moodfish/report/matetest.py` + a test with 200+ trials each, blunders off.
+6. E4 unit test and report change (95% interval); report: F1/F2/F3 checks, Maia-in-use check, Maia opponents.
 
 ## Next
-6. E4 unit test and report change (95% interval); report: F1/F2/F3 checks, Maia-in-use check, Maia opponents.
 7. Report run (before tuning). 8. Re-tune per preset (execution first, then `chance_per_move`). 9. Final runs,
    E5 depth check (`--movetime 1.0`). 10. Plain-English comparison, then stop.
 
