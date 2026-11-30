@@ -20,6 +20,22 @@ passed; branch in sync with origin.
    step that does not depend on it, carry on.
 6. After every step: commit, push, update this file; keep the tests passing.
 
+### Plan change from the user (Addendum H, merged from origin/main at 03:30; H3 was updated once more the same night)
+The user's later messages replace the "glance candidates with Maia choosing among them" reading. Follow Addendum H for the rest of
+milestone 2 and for milestone 3 (do not act on its "pending" list; do not redo finished work):
+- **H3 (new locked order):** on a fired blunder roll, play the move Maia rates most likely among moves **in the blunder loss band with
+  Maia probability >= `blunders.maia_min_prob` (start 0.02)**; only if none qualifies, fall back to the glance candidates (Maia picks
+  among them). Log the source (`maia` or `glance`). Tune `maia_min_prob` and the loss band **before** the glance settings.
+  (Before this, blunders were built glance-only; changed to this.)
+- **H1:** `tilt.veto_extra_cp` (60) widens the window while tilting, fading with the rating penalty. The pre-tuning runs above are the
+  rating-only baseline; turn it on before the final runs, report tilt's extra loss both ways; count tilted moves that lose 150+ cp as
+  "tilt mistakes", apart from unexplained ones.
+- **H2:** mate misses from Maia's top K non-mating moves over all legal moves (already built that way; add a test).
+- **H4:** seed determinism test; log the engine's own loss estimate for every played move and show it beside the judge's loss for each
+  unplanned big mistake (do not tune those away: aim for human-like, not zero); within-session correlation with 95% interval; state the time
+  odds (0.25 s vs 0.1 s) next to the strength estimate. Keep E5's `--movetime 1` run.
+- **H5:** no Maia-2 fallback. Milestone 3: keep per-region move counts in the blended book. No era weighting.
+
 ### Progress log (newest last)
 - (start) plan written.
 - 02:58 outgoing session wrote the thorough handoff below; the overnight session had already started the pre-tuning runs (first finished 02:54, Maia-opponent run in progress).
