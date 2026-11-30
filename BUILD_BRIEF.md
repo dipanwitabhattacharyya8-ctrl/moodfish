@@ -70,7 +70,7 @@ Starting values, to be tuned with the simulator (milestone 5):
 - `base_elo`: UCI option, default 1600.
 - Phase ramp: opening +0, middlegame +100, endgame +500.
 - Veto window (`max_loss_cp`): opening 80, middlegame 100, endgame 40. Stockfish depth: 12 / 14 / 18.
-- Form: each game rolls an Elo offset within ±150 and scales the veto window by ±20%.
+- Form: each game rolls an Elo offset within ±150 and scales the veto window by ±20%. *(Superseded by the session model in Addendum A16.)*
 - Blunder dice: `clean_game_chance` 0.5; otherwise 1–2 blunders; `chance_per_move` 0.05; none before move 8; loss range 150–500 cp.
 - Blunder phase weights: opening 0.3, middlegame 1.0, endgame 0.05.
 - Tilt: after a blunder, for 3–6 moves: −250 Elo and +60 cp veto window, recovering linearly. Optionally also trigger tilt when the opponent's move causes a sudden eval drop of 200 cp or more.
@@ -379,3 +379,58 @@ moodfish-rt replay   --game-id ... --run-dir ...  # uses logged seed
    - Use a non-parametric test (for example Mann–Whitney U) for the p < 0.01 checks.
    - Measure `expected_remaining_fraction` per time control from the human corpus.
 8. **The UCI `Seed` option (§6):** 0 maps to `{"mode": "entropy"}`; any other value N maps to `{"mode": "fixed", "value": N}`.
+
+### A16. Session model (replaces per-game form)
+
+User's delta:
+
+> `form` is per-game with `drift_per_game_cp`. Replace with a session model: `session_length ~ N(μ,σ)`, `warmup_games`, `fatigue_rate_cp_per_game`, `recovery_after_break`. Games within a session must correlate; games across sessions must not (unless the model includes learning).
+
+How it applies to this brief (expanded when appending; the items marked *assumption* need the user's confirmation):
+
+- **What it replaces:** the per-game form roll in §4, `form` in A10 step 3, and "fatigue folded into form drift".
+- **Sessions:** the generator plays games in sessions. Each session draws `session_length ~ N(session_length_mean, session_length_sd)`, rounded to a whole number and at least 1. It also draws a session form offset that all of its games share. That shared state is what makes games within a session correlate.
+- **Form of one game:**
+  - start from the session form offset;
+  - subtract a warm-up penalty during the first `warmup_games` games, fading to 0;
+  - subtract `fatigue_rate_cp_per_game` × the number of games already played in the session;
+  - add small per-game noise from the `form` stream.
+- **Breaks:** a session can include short breaks between games (*assumption*). Each break removes a `recovery_after_break` fraction of the fatigue built up so far.
+- **Independence across sessions:** each session draws its own state from its own seed, and fatigue resets fully between sessions. An optional `learning_cp_per_session` adds a slow trend across sessions. Its default is 0, which means nothing carries over from one session to the next.
+- **How the cp amounts are applied** (*assumption*): a positive session form raises the effective rating (A10 step 3). Fatigue and warm-up penalties widen the acceptance window by their cp amount (A10 step 6). Confirm whether they should also lower the effective rating.
+
+Config (names from the delta; keys marked "added" make the model complete; all values are starting points to tune):
+
+```json
+"session": {
+  "session_length_mean": 6, "session_length_sd": 2,
+  "warmup_games": 1,
+  "fatigue_rate_cp_per_game": 8,
+  "recovery_after_break": 0.5,
+  "warmup_penalty_cp": 30,        // added: size of the warm-up penalty
+  "session_form_sd_cp": 25,       // added: spread of the shared session form
+  "break_probability": 0.15,      // added: chance of a break between two games in a session
+  "learning_cp_per_session": 0    // added: 0 = sessions are independent
+}
+```
+
+Seeding (extends A15):
+
+- `session_seed = sha256(master_seed ‖ "session" ‖ session_index)`, with its own `session` stream for the session's length, form and breaks.
+- Per-game seeds stay as defined in A15.
+- Record each game's `session_index` and `game_in_session` in the manifest, so `replay` can rebuild the session state.
+
+Labels (extends A9). Per game: `session_index`, `game_in_session`, `session_length`, `session_form_cp`, `fatigue_cp`, `warmup_active`, `after_break`.
+
+Amendment to A15's cross-game autocorrelation check. Correlation within a session is now intended, so:
+
+- The |r| > 0.1 flag applies only across session boundaries: between consecutive sessions' mean values, and between the last game of one session and the first game of the next.
+- Within a session, compare lag-1 and lag-2 r against the human profile corpus, not against zero.
+
+Acceptance tests (derived from the delta's requirements):
+
+- **Within-session correlation:** lag-1 r of per-game accuracy inside sessions is positive and significant.
+- **Independence across sessions:** with `learning_cp_per_session` at 0, consecutive sessions' mean accuracy, mean think time and blunder count all have |r| ≤ 0.1.
+- **Fatigue:** after the warm-up games, mean cp-loss rises with the game's position in the session.
+- **Warm-up:** the first `warmup_games` games of a session have higher mean cp-loss than the games straight after them.
+- **Breaks:** on average, the game right after a break has lower cp-loss than the game before it.
