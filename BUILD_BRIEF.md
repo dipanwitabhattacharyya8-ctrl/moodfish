@@ -21,7 +21,7 @@ suggests human-like moves. Our code decides which move is actually played.
 
 | Topic | Decision |
 |---|---|
-| Use | Offline only, for fun: a human-like engine played locally in a chess app. It can also generate simulated games (Addenda A and J). Cheat-detector work is parked (Addendum J). Never used in online games against people |
+| Use | For fun: a human-like engine played locally in a chess app, and on a private site for invited friends who know what they're playing (Addendum N1). It can also generate simulated games (Addenda A and J). Cheat-detector work is parked (Addendum J). Never used on other sites, or against people who don't know it's an engine |
 | Foundation | Wrapper engine: our program speaks UCI to the chess GUI and decides moves; Stockfish and Maia are tools it calls |
 | Language | Python 3.11+ with `python-chess` |
 | Human-like moves | Maia-3 proposes; Stockfish vetoes moves too far below the best one |
@@ -1138,3 +1138,81 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 - **L4:** exception rows for Japan and South Korea were added from web lookups (FIDE's transfer list was not reachable); remaining flagged players are listed in `data/players_exceptions.csv`. Upper-bound error: Japan 1.6%, South Korea 3.7%.
 - **L5:** blunder roll rates: default 0.30, beginner 0.42, strong 0.15. The default run is `reports/baseline-before-3.5`. To settle with the user: strong measures 2423 against an aim of 2300 (lever: lower base or the endgame ramp, milestone 5).
 
+---
+
+## Addendum M: labels, checks and prototypes (1 Dec 2026)
+
+> From the user and the outside reviewer, after Addendum L's first results. These add to L without changing its steps; the session running L doesn't need to act on them.
+
+### M1. Strength labels
+
+- Anywhere a rating is shown to the user (app levels, settings, report summaries), show the playing strength: base + 100, as one number with a note, for example "Club player: about 1700, stronger in endgames". The `BaseElo` option itself is unchanged.
+
+### M2. Session spread
+
+- The test report shows how widely sessions differ: the spread of each session's average effective rating and of each session's performance, next to `session_form_sd_elo`.
+
+### M3. Retraining checks (milestone 6)
+
+- The measure is section 5.4's: top-1 move match on held-out region games, compared with base Maia.
+- **Stopping point:** after about an hour of training, the retrained model must be at least 0.5 percentage points ahead of base Maia. If not, stop and report.
+- **Pass:** at least 1 point ahead overall, and no region worse than base Maia.
+- These numbers are provisional; revisit them before milestone 6.
+
+### M4. Strength tolerance
+
+- Addendum L keeps "within about 100 points of the aim". Milestone 5's final tuning targets within about 50.
+
+### M5. Beginner preset
+
+- If L5 still shows the beginner preset about 50 or more points above its aim, lower its base by that amount. Don't raise the blunder rate to fix strength: it has its own target (F3).
+
+### M6. Prototypes outside the repo
+
+- These live outside the repo and aren't part of the build:
+  - the Moodfish app, `X:\moodfish-play`: a PyInstaller window that runs a frozen engine copy over UCI, with a desktop shortcut;
+  - the next-move page, `X:\moodfish-next-move`: a local page where hand-set positions count as move 20;
+  - frozen engine copies `X:\moodfish-frozen-i`, `-l1` and `-l2`.
+- Take a new frozen copy after each job. Don't change the copies or the app from inside the repo.
+- Piece images (`X:\moodfish-assets`, the app's `custom-pieces`) are never committed.
+- Milestone 4 will be redefined around the app before it starts.
+
+### M7. Known issue
+
+- `test_session_form_is_spread_as_configured` still expects a spread of about 50. L3 raised `session_form_sd_elo` to 100 (measured 107), so update the test to the configured value if L5 hasn't already.
+
+---
+
+## Addendum N: decisions after Addendum L (1 Dec 2026)
+
+> From the user, after Addendum L's summary (last commit 65a37e1). These supersede earlier text where they differ, including section 2's "Use" row and J1.
+
+### N1. Private site for friends
+
+- Moodfish may be played on a private site that runs on the user's PC (`X:\moodfish-online`), reached through a link that only invited email addresses can use. Friends there know what they're playing.
+- In agreed engine duels on that site, the user's side may be played by Full power (Stockfish 19 at full settings). Friends use their own engines on their own devices.
+- The site gives visitors no engine help: no evaluation, no best moves, no analysis, no position setup.
+- Never used on other sites, or against people who don't know it's an engine.
+
+### N2. Strong preset
+
+- L5 measured strong at 2423 against an aim of 2300 (2352 with no limit). Accept this until milestone 5, then lower strong's base by about 100. Milestone 5 already comes after retraining (I8), so this is tuned once. Don't shrink the endgame ramp: it's the "strong at the end" design.
+- Until then, user-facing levels above about 2000 play stronger than their labels.
+
+### N3. Moods show through slips (next engine job)
+
+- Session form barely moves play through the rating (L3: r = +0.06 at a spread of 100, +0.02 at 150). Keep that path, and add one more: form also scales the per-game blunder chance.
+- A session one spread below average slips about 1.5 times as often; one spread above, about two-thirds as often. Across sessions, the share of games with a blunder stays on F3's targets.
+- One mood value per session drives both effects, in the same direction: a bad day lowers the rating and raises the slip chance. Log the rating offset and the slip multiplier for every game, so each effect can be measured on its own.
+- Normalise the slip multiplier so its average over sessions is exactly 1 (a plain 1.5× and ⅔× doesn't keep the average). Check with a batch that the share of games with a blunder stays on F3's targets.
+- Once slips cluster by session, compute the report's error range for the blunder share over sessions, not games.
+- Measure the within-session check on play again (target r > 0.2) and report it. This doesn't change the strength fit.
+
+### N4. Engine snapshots
+
+- Make `X:\moodfish-frozen-l5` from 65a37e1 in the same way as frozen-l2: git archive, its own .venv, and L4's rebuilt book and style files. Leave frozen-i, -l1 and -l2 as they are.
+- Switch the app, the next-move page and the website to it only after the sessions currently working on them have finished.
+
+### N5. Prototypes (adds to M6)
+
+- The next-move page (`X:\moodfish-next-move`) is finished and in use. Full power (Stockfish 19 at full settings) is being added to the app and the next-move page, and the private site lives in `X:\moodfish-online`. None of these are in the repo.
