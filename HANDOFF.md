@@ -130,6 +130,20 @@ Order: I2, I3, I5, I4, I6, I7. **Do not start milestone 3.5.** Commit, push and 
   keep Moodfish ahead), or set K=1 and/or cut the ramp; (2) form and session effects do not reach play (r about 0.03): widen `session_form_sd_elo` or let session form move the limit; (3) Japan and South Korea attribution still
   has unchecked foreign-born players.
 
+## Job after Addendum I: Addendum L (started 1 Dec 2026, afternoon; merged origin/main with Addenda J, K, L)
+Context: J = Moodfish is for fun, cheat-detector parts parked (nothing new for them); K = game review is milestone 3.6 (**not built**); L = this job.
+Order, each step committed, pushed and logged here; tests kept passing; **do not start milestone 3.5**; web lookups fine; no large downloads:
+1. L1 the played move follows Maia's own odds: first of K=3 drawn (probability x style) is the intended move; Stockfish scores all three; play it if within the limit, else the likelier of the other two within the limit, else I3 fallbacks (`selection_fallback`); `best_move_weight` default 1.0.
+2. L2 strength target on Maia's scale = base + 100 (default 1600 -> ~1700, beginner 1000 -> ~1100, strong 2200 -> ~2300; i.e. ~64% vs Maia at base); I2's probe down to 700; a low anchor (700) in each phase's limit table; re-fit anchors so each preset lands within ~100 points of its aim.
+3. L3 log the effective rating and limit with parts (base, phase ramp, session form, fatigue/warm-up, tilt) on every move; `session_form_sd_elo` 100 (150 at most, report both if 150 is tried); within-session check on play over ~600 games.
+4. L4 Japan and South Korea flagged foreign-born players, hand-check in <= 30 minutes; exceptions; rebuild corpus/book/report if anything changed; new error rates.
+5. L5 re-run I4's preset runs, re-tune blunder roll rates if needed, save default run as `reports/baseline-before-3.5` (replaces current). Then stop with the plain-English summary (each preset's strength on both scales vs aim, mood check, mistake rates next to Maia's, attribution error rates).
+Unchanged: 90 s watchdog; `tilt.veto_extra_cp` stays 0.
+- **Stale processes at start:** 7 idle processes (hung `mt4.py` debug script from the earlier session: 2 python launchers, the Maia sidecar and its child, 2 Stockfish, the bash parent; started 12:59, 0 CPU) were still there. I tried to stop them and the permission check refused, so they were left. They are idle (about 380 MB total), so they should not change timings. Stop them by hand if wanted.
+
+### Progress log for Addendum L (newest last)
+- Merged origin/main (Addenda J, K, L); plan written.
+
 ### Open points from milestone 3
 1. Sacrifices (a habit metric in 5.3) are not measured: it needs Stockfish evals. The engine has no sacrifice weight anyway.
 2. Players who moved federation: only Firouzja, Kamsky, Tkachiev, Skripchenko and Zhang Zhong are in `data/players_exceptions.csv`. Others (foreign-born players now listed
