@@ -74,7 +74,7 @@ Order: I2, I3, I5, I4, I6, I7. **Do not start milestone 3.5.** Commit, push and 
 - Milestone 3 code written while they ran (nothing heavy was run): `moodfish/corpus/` (players, pgn, extract, blend, style, report),
   `tools/build_corpus.py`, `config-blended.toml`, `[style] file` support in config.py, hand-made lists in `data/players_*.csv`
   (now un-ignored: small, hand-curated, sourced), 13 tests in `tests/test_corpus.py`. Not yet run on the real data: unpack the 7z first
-  (`python toolsuild_corpus.py unpack`, 12.3 GB), then `extract`, `book`, `style`, `report`.
+  (`python tools\build_corpus.py unpack`, 12.3 GB), then `extract`, `book`, `style`, `report`.
 - Milestone 2 DONE (all final runs finished; summary in `reports/milestone-2-summary.md`; notes in BUILD_BRIEF). E5: no effect of depth (1.4% / 1.1% / 1.2%);
   `tools/rejudge_mistakes.py` shows most "unplanned mistakes" are the depth-12 judge's noise (19-26% still 150+ cp at depth 20). 153 tests pass.
 - Milestone 3 DONE (overnight session). Real run: unpacked Lumbra (81 s), `extract` read 13.45M Lumbra games plus TWIC, Lichess broadcasts and PGN Mentor in about
@@ -113,6 +113,22 @@ Order: I2, I3, I5, I4, I6, I7. **Do not start milestone 3.5.** Commit, push and 
   **Still not reaching play: form and session effects.** Form vs average loss r = -0.14 (default), -0.02 (beginner), +0.02 (Maia opponents); neighbouring games in a session, measured on play, r = +0.03
   (95% interval -0.13 to +0.18) for default, i.e. the check FAILS (target above 0.2); across sessions undecided (33 pairs). The cause is the weak rating knob (I2) plus a small session_form_sd_elo (50): lever = wider
   session_form_sd_elo or letting session form move the limit directly. Not changed.
+- **I6 DONE** (player attribution). Headers: no source records a federation at game time (no `WhiteFed`/`WhiteCountry` in Lumbra, TWIC, Lichess or PGN Mentor); TWIC and Lichess have
+  `WhiteTeam`/`BlackTeam` (about 15% of region-labelled sides there; mostly clubs). Used: a team tag that is another country's national team drops that side's region label (26 sides). Audit:
+  `tools/audit_players.py` (FIDE IDs are issued by the federation of first registration, so a region player whose ID block belongs to another federation is a likely transfer; it lists the 20 busiest
+  per region, flags them and samples games; output `data/player_audit.md`, git-ignored). Exceptions added from the audit and the samples (web lookups; see `data/players_exceptions.csv`): Kamsky, Tkachiev, Skripchenko,
+  Shchekachev, Gong Qianyun, Okhotnik, Vaisser, Wu Shaobin, McClain, Yim Sung Ho (plus Firouzja, Zhang Zhong earlier). Corpus, book, style and report rebuilt (about 780,000 games).
+  **Remaining error, measured on a random sample drawn after the top-20 audit (200 France games, 50 each Singapore, Japan, South Korea; 262-272 / 51 / 57 / 51 labelled players):** the share of labelled players
+  whose game was wrong, confirmed by web lookup, and the upper bound that adds the flagged players I could not check (games from 2024 on count as current): France 0.4% confirmed (95% interval 0.1-2.1%),
+  upper bound 1.8% (0.8-4.2%); Singapore 0% confirmed (0-7.0%), upper bound 0% (0-7.0%); Japan 0% confirmed (0-6.3%), upper bound 12.3% (6.1-23.2%); South Korea 3.9% confirmed (1.1-13.2%), upper bound 13.7%
+  (6.8-25.7%). The confirmed South Korea errors were one player (Yim Sung Ho, USA until 2022), now an exception. Japan and South Korea are where unchecked foreign-born players remain (Tran Thanh Tu, Hoshino, Ivanov,
+  Oka, Meric, Park Haneul, Kim Benjamin ...): the upper bounds are a ceiling, not an estimate, because the tool can only flag a player, not date a transfer. Games with no FIDE ID in the header
+  (older games, about 3% of sampled France sides) were matched by name and, where the name is unique in FIDE's list, their ID block was checked too.
+- **I7 DONE**: mate setting defined in `config.toml`; birth-year column dropped from `data/players_west_bengal.csv`; milestone 3 summary committed as `reports/milestone-3-summary.md` (rounded totals, credits, no game
+  content; the corpus report stays private); preset mate settings (0.70 / 0.95) kept until milestone 5.
+- **Addendum I as a whole is done. Milestone 3.5 is not started.** Decisions needed are listed in the final summary: (1) accept I3's result that base 1500 is not "about even" with Maia 1500 (K=3 sharpening + the +500 endgame ramp
+  keep Moodfish ahead), or set K=1 and/or cut the ramp; (2) form and session effects do not reach play (r about 0.03): widen `session_form_sd_elo` or let session form move the limit; (3) Japan and South Korea attribution still
+  has unchecked foreign-born players.
 
 ### Open points from milestone 3
 1. Sacrifices (a habit metric in 5.3) are not measured: it needs Stockfish evals. The engine has no sacrifice weight anyway.
@@ -132,7 +148,7 @@ None blocks the plan. (Details in `reports/milestone-2-summary.md`.)
 2. Strength is about 2480 (Stockfish scale) / 2430 (Maia scale) against an aim of 1700. Milestone 5, unless the user wants it earlier.
 3. Preset `find_mate_probability` values (0.70 beginner, 0.95 strong) are guesses.
 4. Maia-3 weights have no stated licence (code AGPL-3.0). Everything is non-commercial (G).
-5. Commit a milestone 2 baseline under `reportsaseline-milestone-2`? Not done.
+5. Commit a milestone 2 baseline under `reports\baseline-milestone-2`? Not done.
 6. Beginner and strong blunder rates were tuned and checked on 120 games each; a 200-game confirmation would be better.
 7. I committed the three small hand-made lists `data/players_*.csv` (names, public FIDE IDs, sources; un-ignored in .gitignore). If the user prefers
    them private, re-ignore them. Federation-change dates for Almira Skripchenko and Vladislav Tkachiev were not found (the current federation FRA is used for all their games).

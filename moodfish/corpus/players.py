@@ -35,6 +35,54 @@ REGIONS = {
     "JPN": "Japan",
 }
 FED_TO_REGION = {"FRA": "FRA", "CHN": "CHN", "SGP": "SGP", "MAS": "MAS", "KOR": "KOR", "JPN": "JPN", "BAN": "BEN"}
+# FIDE federations that belong to each region (Bengal: Bangladesh, plus India for the hand-listed West Bengal players).
+REGION_FEDS = {"FRA": {"FRA"}, "CHN": {"CHN"}, "SGP": {"SGP"}, "MAS": {"MAS"}, "KOR": {"KOR"}, "JPN": {"JPN"}, "BEN": {"BAN", "IND"}}
+
+# I6: TWIC and Lichess games carry a team tag; in national-team events it is the country. These are the names of the
+# national teams that appear; a region player listed for another country's team represented that federation then.
+NATIONAL_TEAMS = {
+    **{name: code for name, code in (
+        ("argentina", "ARG"), ("armenia", "ARM"), ("australia", "AUS"), ("austria", "AUT"), ("azerbaijan", "AZE"),
+        ("belarus", "BLR"), ("belgium", "BEL"), ("bosnia and herzegovina", "BIH"), ("brazil", "BRA"), ("bulgaria", "BUL"),
+        ("canada", "CAN"), ("chile", "CHI"), ("colombia", "COL"), ("croatia", "CRO"), ("cuba", "CUB"), ("czech republic", "CZE"),
+        ("denmark", "DEN"), ("egypt", "EGY"), ("england", "ENG"), ("estonia", "EST"), ("finland", "FIN"), ("georgia", "GEO"),
+        ("germany", "GER"), ("greece", "GRE"), ("hungary", "HUN"), ("iceland", "ISL"), ("india", "IND"), ("indonesia", "INA"),
+        ("iran", "IRI"), ("ireland", "IRL"), ("israel", "ISR"), ("italy", "ITA"), ("kazakhstan", "KAZ"), ("latvia", "LAT"),
+        ("lithuania", "LTU"), ("mexico", "MEX"), ("moldova", "MDA"), ("mongolia", "MGL"), ("montenegro", "MNE"),
+        ("netherlands", "NED"), ("new zealand", "NZL"), ("norway", "NOR"), ("peru", "PER"), ("philippines", "PHI"),
+        ("poland", "POL"), ("portugal", "POR"), ("romania", "ROU"), ("russia", "RUS"), ("scotland", "SCO"), ("serbia", "SRB"),
+        ("slovakia", "SVK"), ("slovenia", "SLO"), ("south africa", "RSA"), ("spain", "ESP"), ("sweden", "SWE"),
+        ("switzerland", "SUI"), ("turkey", "TUR"), ("ukraine", "UKR"), ("united states", "USA"), ("usa", "USA"),
+        ("uzbekistan", "UZB"), ("venezuela", "VEN"), ("vietnam", "VIE"), ("wales", "WLS"), ("thailand", "THA"),
+        ("sri lanka", "SRI"), ("pakistan", "PAK"), ("nepal", "NEP"), ("hong kong", "HKG"), ("chinese taipei", "TPE"),
+        ("taiwan", "TPE"), ("philippines", "PHI"), ("france", "FRA"), ("china", "CHN"), ("singapore", "SGP"),
+        ("malaysia", "MAS"), ("japan", "JPN"), ("south korea", "KOR"), ("korea", "KOR"), ("bangladesh", "BAN"),
+        ("luxembourg", "LUX"), ("macedonia", "MKD"), ("north macedonia", "MKD"), ("albania", "ALB"), ("cyprus", "CYP"),
+        ("morocco", "MAR"), ("algeria", "ALG"), ("tunisia", "TUN"), ("uruguay", "URU"), ("paraguay", "PAR"), ("ecuador", "ECU"),
+        ("bolivia", "BOL"), ("costa rica", "CRC"), ("dominican republic", "DOM"), ("puerto rico", "PUR"), ("jordan", "JOR"),
+        ("kyrgyzstan", "KGZ"), ("turkmenistan", "TKM"), ("tajikistan", "TJK"), ("afghanistan", "AFG"), ("myanmar", "MYA"),
+        ("cambodia", "CAM"), ("laos", "LAO"), ("brunei", "BRU"), ("macau", "MAC"), ("fiji", "FIJ"), ("zimbabwe", "ZIM"),
+        ("nigeria", "NGR"), ("kenya", "KEN"), ("zambia", "ZAM"), ("uganda", "UGA"), ("ghana", "GHA"), ("angola", "ANG"),
+    )},
+}
+
+
+def national_team_federation(team: str | None) -> str | None:
+    """The FIDE federation a team tag names when it is a national team ('France', 'France 1', 'Japan II'), else None."""
+    if not team:
+        return None
+    words = re.sub(r"[^a-z ]+", " ", team.lower()).split()
+    while words and (words[-1] in ("i", "ii", "iii", "iv", "v", "a", "b", "w", "m", "women", "men", "team", "u20", "u18", "u16") or len(words[-1]) == 1):
+        words.pop()
+    return NATIONAL_TEAMS.get(" ".join(words))
+
+
+def team_conflict(team: str | None, region: str) -> bool:
+    """True when the team tag is another country's national team, so the player represented that federation, not the region."""
+    fed = national_team_federation(team)
+    return fed is not None and fed not in REGION_FEDS[region]
+
+
 OTHER = "-"          # a player of some other federation
 AMBIGUOUS = "?"      # the same name belongs to players of different regions or federations
 

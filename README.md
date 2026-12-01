@@ -5,9 +5,8 @@ blended from players of France, Bengal (West Bengal and Bangladesh), Singapore, 
 South Korea and Japan. Its strength varies from game to game and peaks in the endgame. It blunders
 in some games but not others, and it tilts after a blunder.
 
-Status: milestone 1 (core engine), milestone 1.5 (automated test report), the Addendum D changes (sessions,
-seeding, logging) and milestone 2 (Maia-3 in the engine, mate finding, blunder diagnostics). The blunder re-tune and
-the data pipeline (milestone 3) are in progress; the blended book and the .exe come later. The full plan is in
+Status: milestones 1, 1.5, 2 (Maia-3, mate finding, blunder tuning) and 3 (the data pipeline), the Addendum D changes (sessions,
+seeding, logging) and the Addendum I fixes (Maia proposes, rating-based limit, report changes, player audit); the blended book and the .exe come later. The full plan is in
 [BUILD_BRIEF.md](BUILD_BRIEF.md).
 
 ## Setup (Windows 11)
@@ -52,6 +51,14 @@ folder outside the repository, resumes if interrupted and verifies what it got. 
 ```powershell
 .\.venv\Scripts\python.exe tools\fetch_downloads.py
 ```
+
+## How moves are chosen now (Addendum I3)
+
+Maia proposes, Stockfish vetoes by a limit that depends on the rating. Each move: sample three distinct moves from Maia at the current effective rating (base rating + phase ramp + session form - tilt),
+score them with Stockfish, drop any that lose more than the limit, and pick among the rest by Maia's probability (times the style weights). The limit is a per-phase table of anchor ratings in
+`config.toml` (`[veto.max_loss_cp.<phase>]`, interpolated between anchors), plus a little extra for warm-up and fatigue. Maia's rating knob alone is weak (see `reports/i2-maia-rating-probe.md`), so
+the limit is the main lever for strength. Useful tools: `tools\maia_rating_probe.py`, `tools\fit_limit.py` (play a trial limit table against Maia), `tools\audit_players.py` (player attribution audit).
+The report also judges Maia's own moves as a human yardstick, re-checks every move rated 100 cp or worse at depth 20, and shows where each game left the book.
 
 ## Test report (milestone 1.5)
 

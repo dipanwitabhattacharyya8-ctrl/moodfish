@@ -12,6 +12,9 @@ fide_id,name,region,from,to,note
 ,"Okhotnik, Vladimir",,,1990,Soviet Union / Ukraine until about 1991; France since the 1990s (Wikipedia)
 ,"Vaisser, Anatoly",,,1990,"Soviet Union / Kazakhstan until 1991; France since 1991 (Wikipedia; naturalised 1996,  other sources differ)"
 ,"Vaisser, Anatoli",,,1990,Same player: the spelling FIDE and some sources use
+,"Wu, Shaobin",,,1998,"China until about 1998 (played for China at the 1994 Olympiad, became China's 8th GM in 1998); Singapore from about 1999 (Wikipedia, olimpbase)"
+,"McClain, Dylan",,,2013,USA in FIDE records as late as 2013; France later (date not found; FIDE tournament report 2013 vs a recent Coupe de France listing)
+,"Yim, Sung Ho",,,2022,"Born in South Korea but federation USA, playing US events 2011-2022 (chessgames.com, last updated Dec 2022); South Korea in FIDE now"
 # NOT VERIFIED: other players who moved to a region and are counted under their current federation for all years, for example
-# foreign-born players now listed under FRA, SGP, JPN or KOR (Villamayor, Paciencia, Wu Shaobin, Liu Xiangyi, Tran Thanh Tu, Averbukh, Meric ...).
+# foreign-born players now listed under FRA, SGP, JPN or KOR (Villamayor, Paciencia, Liu Xiangyi, Tran Thanh Tu, Averbukh, Meric, Hoshino, Oka, Park Haneul ...).
 # FIDE's own transfer list could not be fetched by script. Add rows here when dates are found.

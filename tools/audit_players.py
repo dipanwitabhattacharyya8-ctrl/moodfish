@@ -31,7 +31,7 @@ sys.path.insert(0, str(REPO))
 from moodfish.corpus.players import FED_TO_REGION, REGIONS, name_key  # noqa: E402
 
 # FIDE federation(s) that belong to each region.
-REGION_FEDS = {"FRA": {"FRA"}, "CHN": {"CHN"}, "SGP": {"SGP"}, "MAS": {"MAS"}, "KOR": {"KOR"}, "JPN": {"JPN"}, "BEN": {"BAN", "IND"}}
+from moodfish.corpus.players import REGION_FEDS  # noqa: E402
 # Checked by hand (web or knowledge) as always or mostly having represented the region's federation, so the block mismatch
 # is not a transfer in the years the games cover. Add a name here with the reason.
 AUDITED: dict[str, str] = {}
@@ -91,6 +91,16 @@ def main() -> None:
 
     country, fide_names = load_fide(args.downloads / "data" / "fide" / "players_list_xml.zip")
     blocks = block_map(country)
+    ids_by_name: dict[str, set] = defaultdict(set)
+    for fid_, nm in fide_names.items():
+        ids_by_name[name_key(nm)].add(fid_)
+
+    def resolve(fid: str, name: str) -> str:
+        """The player's FIDE ID: the one in the game, else the only FIDE player with that name ('' if none or several)."""
+        if fid and fid.isdigit():
+            return fid
+        found = ids_by_name.get(name_key(name), set())
+        return next(iter(found)) if len(found) == 1 else ""
     ex_ids, ex_names = set(), set()
     exc = args.data / "players_exceptions.csv"
     if exc.exists():
@@ -116,7 +126,8 @@ def main() -> None:
     def status(region: str, fid: str, name: str) -> str:
         """ok | flagged (ID block of another federation) | covered (exception or audited) | hand-list | unknown-id | historic"""
         key = name_key(name)
-        if fid and (fid in ex_ids) or key in ex_names:
+        fid = resolve(fid, name)
+        if (fid and fid in ex_ids) or key in ex_names:
             return "covered"
         if key in AUDITED:
             return "covered"
@@ -131,7 +142,8 @@ def main() -> None:
     for g in games:
         year = int(g["date"][:4]) if g["date"][:4].isdigit() else None
         for region, fid, name, _ in sides(g):
-            k = (region, fid or name_key(name), name)
+            rid = resolve(fid, name)
+            k = (region, rid or name_key(name), fide_names.get(rid) or name)
             d = per_player[k]
             d["games"] += 1
             if year:
@@ -157,6 +169,7 @@ def main() -> None:
             "a possible transfer, so an upper bound on the error (games after the move are right).", "",
             "| Region | Sampled games | Labelled players | Flagged, not covered | Rate (upper bound) | 95% interval | No ID in the game |", "|---|---:|---:|---:|---:|---|---:|"]
     flagged_players: dict[str, Counter] = defaultdict(Counter)
+    flagged_games: dict[str, list] = defaultdict(list)
     for region, n in plan.items():
         pool = [g for g in games if (g["wr"] == region or g["br"] == region)]
         sample = rng.sample(pool, min(n, len(pool)))
@@ -170,6 +183,7 @@ def main() -> None:
                 if st == "flagged":
                     flagged += 1
                     flagged_players[region][name] += 1
+                    flagged_games[region].append((name, g["date"][:4] or "?", blocks.get(block_key(resolve(fid, name)))))
                 elif st == "no-id":
                     noid += 1
         lo, hi = wilson(flagged, total)
@@ -177,6 +191,10 @@ def main() -> None:
     out += ["", "Flagged players in the samples (name: sampled games):", ""]
     for region, c in flagged_players.items():
         out.append(f"- {REGIONS[region]}: " + "; ".join(f"{n} {k}" for n, k in c.most_common(25)))
+
+    out += ["", "Flagged sampled games, to check by hand (player, year of the game, ID block federation):", ""]
+    for region, rows in flagged_games.items():
+        out.append(f"- {REGIONS[region]}: " + "; ".join(f"{n} {y} ({b})" for n, y, b in sorted(rows)))
 
     # Who is flagged and busy overall (candidates for the exceptions list).
     out += ["", "## The busiest flagged players overall (check these first)", ""]

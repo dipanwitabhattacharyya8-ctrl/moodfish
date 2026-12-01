@@ -20,7 +20,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from moodfish.corpus import pgn
-from moodfish.corpus.players import PlayerIndex, build_index, name_key
+from moodfish.corpus.players import PlayerIndex, build_index, name_key, team_conflict
 
 BASELINE_BUCKETS = 100          # one game in 100 of the eligible master games
 BASELINE_MIN_ELO = 2300
@@ -69,6 +69,13 @@ def process_games(blobs, source: str, index: PlayerIndex, limit: int | None = No
         date = pgn.clean_date(tags.get("Date"))
         wr = index.region_of(tags.get("WhiteFideId"), wname, date)
         br = index.region_of(tags.get("BlackFideId"), bname, date)
+        # I6: a team tag naming another country's national team shows the federation at the time of the game.
+        if wr and team_conflict(tags.get("WhiteTeam"), wr):
+            wr = None
+            stats["team_conflict"] += 1
+        if br and team_conflict(tags.get("BlackTeam"), br):
+            br = None
+            stats["team_conflict"] += 1
         we, be = pgn.int_or_none(tags.get("WhiteElo")), pgn.int_or_none(tags.get("BlackElo"))
         is_baseline = (wr is None and br is None and we and be and min(we, be) >= BASELINE_MIN_ELO
                        and pgn.sample_bucket(wname, bname, date, tags.get("Round", ""), BASELINE_BUCKETS) == 0)

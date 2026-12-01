@@ -250,3 +250,18 @@ def test_one_word_names_need_an_id_and_exceptions_cut_off_earlier_games():
     assert idx.region_of("5810361", "Michael", "2010.01.01") == "SGP"    # with an ID it counts
     assert idx.region_of(None, "Skripchenko, Almira", "1995.01.01") is None and idx.region_of(None, "Skripchenko, Almira", "2005.01.01") == "FRA"
     assert idx.region_of("2000024", "Kamsky, Gata", "2010.05.05") is None and idx.region_of("2000024", "Kamsky, Gata", "2026.01.01") == "FRA"
+
+
+def test_a_team_tag_naming_another_national_team_drops_the_region_label():
+    from moodfish.corpus.players import national_team_federation, team_conflict
+    assert national_team_federation("France 1") == "FRA" and national_team_federation("Japan II") == "JPN"
+    assert national_team_federation("Cannes Echecs") is None and national_team_federation(None) is None
+    assert team_conflict("United States", "FRA") and not team_conflict("France", "FRA") and not team_conflict("Cannes Echecs", "FRA")
+    assert not team_conflict("Bangladesh", "BEN") and not team_conflict("India", "BEN")      # both belong to the Bengal region
+    idx = make_index()
+    kamsky_like = pgn_text(white="Bacrot, Etienne", black="Nobody, N", seed=21, extra='[WhiteTeam "United States"]\n[BlackTeam "Cannes Echecs"]\n')
+    region, _, stats = run_process([kamsky_like], idx)
+    assert region == [] and stats["team_conflict"] == 1
+    fine = pgn_text(white="Bacrot, Etienne", black="Nobody, N", seed=22, extra='[WhiteTeam "France"]\n')
+    (kept,), _, _ = run_process([fine], idx)
+    assert kept["wr"] == "FRA"

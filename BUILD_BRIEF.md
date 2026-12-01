@@ -310,6 +310,26 @@ Starting values, to be tuned with the simulator (milestone 5):
 - **Report:** `corpus_report.md` gives games and players per region and era, sources, top openings by the actual first six plies (the sources' ECO tags are
   unreliable), the Bengal before 1900 check, each region's share of the book and what was dropped, with credits. It is for the user only.
 
+**Addendum I: done** (1 Dec 2026, overnight session; milestone 3.5 not started). Choices made while building it (not locked):
+
+- **I2, Maia's rating knob (`tools/maia_rating_probe.py`, 1,000 positions):** it is weak between neighbouring ratings. Maia at 1500, 1600, 1700, 1800 and 1900 differ by about 0.03 total variation distance and change their top move in 3-4%
+  of positions; 1100 vs 1500 and 1900 vs 2300 are about 0.12 apart (17-18%). Expected Stockfish loss of Maia's move falls only about 2.5 cp per 100 rating points (77 cp at 1100, 63 at 1500, 53 at 1900, 45 at 2300).
+- **I3, Maia proposes (`moodfish/decide.py`):** K = `selection.candidate_set_size` distinct moves are sampled from Maia at the effective rating with the seeded `maia` stream and scored by Stockfish; the ones inside the limit
+  are chosen by Maia probability x style weight, Stockfish's top move damped by `best_move_weight`; if none is inside, Maia's next most likely move inside the limit (`selection_fallback` = `maia_list`), else Stockfish's best move
+  (`stockfish_best`). `veto.max_loss_cp` is a per-phase table of anchor ratings (1100, 1700, 2300), interpolated and flat beyond the ends; the stand-in prior (no Maia) keeps the old rule. `tilt.veto_extra_cp` is 0.
+  **The fit to "base 1500 about even with Maia 1500" is not reachable by the limit alone** (`tools/fit_limit.py`; 100 games each): first-guess anchors 94.5%, three times looser 83%, effectively no limit 75%, no limit and no phase ramp 66.5%,
+  no limit and K=1 60%, no limit, K=1 and no ramp 47.5%. Sampling three moves and then weighting by probability sharpens Maia's distribution (about +13 points) and the +500 endgame ramp adds about +9. The anchors in `config.toml` are the
+  x2 set; with them base 1100 / 1500 / 1900 score 71% / 86.5% / 94.5% against Maia 1500, so the rating is a working lever. Ordinary moves may lose 150 cp or more at low ratings and are reported apart from the dice blunders.
+- **I4, re-baseline:** roll rates default 0.20, beginner 0.24, strong 0.15 (games with a blunder 48%, 74%, 20% against 50%, 80%, 25%; 200 games each). The default run is committed as `reports/baseline-before-3.5`. Against the milestone 2 final run:
+  strength about 1890 (was 2480) on Stockfish's scale, middlegame loss 53 cp (was 29), ordinary 150+ cp mistakes 5.5% of moves (was about 1%), tilt's extra loss +19 cp without any window widening (was +8). Form and session effects still do not
+  reach play (form vs loss r -0.14 to +0.02; neighbouring games in a session r +0.03, interval -0.13 to +0.18).
+- **I5, report:** session checks judged on play with 95% intervals; judge depth 12 with a depth-20 re-check of every move rated 100 cp or worse; Maia's own moves judged as a human yardstick; book exit ply and reason; every warning and failure
+  named in the summary; mate misses labelled `mate_kept` / `mate_lost` at depth 20; the mate test compares Moodfish's fastest / slower / no-mate split with Maia's at the same rating (report only). The harness has a 90 s watchdog per engine move.
+- **I6, attribution:** no source records the federation at game time; team tags that name another country's national team drop the region label; `tools/audit_players.py` flags region players whose FIDE ID block belongs to another federation
+  (a likely transfer), and the busiest players and a random sample were checked by web lookups, with exceptions added. Remaining error on the sample: France 0.4% confirmed (upper bound 1.8%), Singapore 0%, Japan 0% confirmed (upper bound 12%), South Korea 3.9%
+  confirmed before one player was fixed (upper bound 14%).
+- **I7:** `find_mate_probability` is the chance of playing a mating move that Moodfish's own search sees; a miss is chosen from Maia's top non-mating moves, so it may leave a slower mate. The birth-year column is gone from the West Bengal list;
+  the milestone 3 summary is committed in `reports/`; the preset mate settings stay until milestone 5.
 ## 8. Acceptance checks
 
 - Over 200 simulated games with default settings:
