@@ -21,7 +21,7 @@ suggests human-like moves. Our code decides which move is actually played.
 
 | Topic | Decision |
 |---|---|
-| Use | Offline only, for fun: a human-like engine played locally in a chess app. It can also generate simulated games (Addenda A and J). Cheat-detector work is parked (Addendum J). Never used in online games against people |
+| Use | For fun: a human-like engine played locally in a chess app, and on a private site for invited friends who know what they're playing (Addendum N1). It can also generate simulated games (Addenda A and J). Cheat-detector work is parked (Addendum J). Never used on other sites, or against people who don't know it's an engine |
 | Foundation | Wrapper engine: our program speaks UCI to the chess GUI and decides moves; Stockfish and Maia are tools it calls |
 | Language | Python 3.11+ with `python-chess` |
 | Human-like moves | Maia-3 proposes; Stockfish vetoes moves too far below the best one |
@@ -995,3 +995,36 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 ### M7. Known issue
 
 - `test_session_form_is_spread_as_configured` still expects a spread of about 50. L3 raised `session_form_sd_elo` to 100 (measured 107), so update the test to the configured value if L5 hasn't already.
+
+---
+
+## Addendum N: decisions after Addendum L (1 Dec 2026)
+
+> From the user, after Addendum L's summary (last commit 65a37e1). These supersede earlier text where they differ, including section 2's "Use" row and J1.
+
+### N1. Private site for friends
+
+- Moodfish may be played on a private site that runs on the user's PC (`X:\moodfish-online`), reached through a link that only invited email addresses can use. Friends there know what they're playing.
+- In agreed engine duels on that site, the user's side may be played by Full power (Stockfish 19 at full settings). Friends use their own engines on their own devices.
+- The site gives visitors no engine help: no evaluation, no best moves, no analysis, no position setup.
+- Never used on other sites, or against people who don't know it's an engine.
+
+### N2. Strong preset
+
+- L5 measured strong at 2423 against an aim of 2300 (2352 with no limit). Accept this until milestone 5, then lower strong's base by about 100. Don't shrink the endgame ramp: it's the "strong at the end" design.
+- Until then, user-facing levels above about 2000 play stronger than their labels.
+
+### N3. Moods show through slips (next engine job)
+
+- Session form barely moves play through the rating (L3: r = +0.06 at a spread of 100, +0.02 at 150). Keep that path, and add one more: form also scales the per-game blunder chance.
+- A session one spread below average slips about 1.5 times as often; one spread above, about two-thirds as often. Across sessions, the share of games with a blunder stays on F3's targets.
+- Measure the within-session check on play again (target r > 0.2) and report it. This doesn't change the strength fit.
+
+### N4. Engine snapshots
+
+- Make `X:\moodfish-frozen-l5` from 65a37e1 in the same way as frozen-l2: git archive, its own .venv, and L4's rebuilt book and style files. Leave frozen-i, -l1 and -l2 as they are.
+- Switch the app, the next-move page and the website to it only after the sessions currently working on them have finished.
+
+### N5. Prototypes (adds to M6)
+
+- The next-move page (`X:\moodfish-next-move`) is finished and in use. Full power (Stockfish 19 at full settings) is being added to the app and the next-move page, and the private site lives in `X:\moodfish-online`. None of these are in the repo.
