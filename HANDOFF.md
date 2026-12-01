@@ -147,6 +147,14 @@ Unchanged: 90 s watchdog; `tilt.veto_extra_cp` stays 0.
   own copies of `datalend_book.json` and `data\style.toml` (so L4's rebuild cannot change it), own session file; it reads the main project's `.venv-maia` and `models\maia3-23m.pt` (never changed by this job).
   Engine: `X:\moodfish-frozen-i\.venv\Scripts\moodfish.exe`. Smoke-tested over UCI (book move, Maia-proposed move). **Do not change anything in that folder during this job.** See `FROZEN.txt` there.
 
+- **"Next move" tool: started, then CANCELLED by the user** (request, then cancelled while I was testing). Left as it is, not finished, not committed (it lives outside the repo): `X:\moodfish-next-move`
+  (`server.py`: a stdlib web server on 127.0.0.1:8765 that imports the frozen engine in `X:\moodfish-frozen-i` and calls `decide()` with a hand-built position, castling rights worked out from where kings
+  and rooks stand, no en passant; `index.html`: board with drag, palette, clear, start, flip, side to move, Calculate / Play it / Undo, rating box, Maia top 3, blunder and Stockfish tick boxes;
+  `Start Moodfish Next Move.bat`; `engine_dir.txt`; `README.txt`). Tested over HTTP on port 8799 from the start, a middlegame and a queenless endgame (answers in under a second; castling and error messages fine).
+  **Known gaps:** the "let Moodfish blunder" box never produced a blunder in 40 tries (not diagnosed: probably the blunder roll or its search finds nothing in a quiet position); the page itself was never opened in a browser
+  (JavaScript untested); **no desktop shortcut was made**; after L5 the user also asked for the frozen copy to be updated to the fixed engine (**cancelled with the tool; do it only if asked again**).
+  Test servers I started were stopped. The frozen copy itself (`X:\moodfish-frozen-i`) is unchanged by this.
+
 ### Open points from milestone 3
 1. Sacrifices (a habit metric in 5.3) are not measured: it needs Stockfish evals. The engine has no sacrifice weight anyway.
 2. Players who moved federation: only Firouzja, Kamsky, Tkachiev, Skripchenko and Zhang Zhong are in `data/players_exceptions.csv`. Others (foreign-born players now listed
