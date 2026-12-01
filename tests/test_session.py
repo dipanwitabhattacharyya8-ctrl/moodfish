@@ -124,7 +124,8 @@ def test_session_form_is_spread_as_configured(tmp_path):
         forms.append(SessionManager(path, CFG, Clock()).start_game(master_seed(i)[0]).session_form_elo)
     mean = sum(forms) / len(forms)
     sd = (sum((f - mean) ** 2 for f in forms) / len(forms)) ** 0.5
-    assert abs(mean) < 10 and 40 < sd < 60  # configured sd 50
+    want = CFG["session_form_sd_elo"]  # 100 since L3
+    assert abs(mean) < 0.2 * want and 0.8 * want < sd < 1.2 * want
 
 
 def test_session_length_draws():
