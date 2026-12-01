@@ -67,6 +67,8 @@ def plain_summary(results: dict, previous: dict | None = None) -> str:
         "",
         f"Overall: {v['pass']} passed, {v['warn']} warnings, {v['fail']} failed"
         + (f", {v['na']} without enough data" if v["na"] else "") + ".",
+        *([f"Warnings: {'; '.join(c['title'] for c in checks if c['status'] == 'warn')}."] if v["warn"] else []),
+        *([f"Failed: {'; '.join(c['title'] for c in checks if c['status'] == 'fail')}."] if v["fail"] else []),
         "",
         "WHAT PASSED",
     ]

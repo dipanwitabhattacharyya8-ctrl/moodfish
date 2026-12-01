@@ -75,6 +75,18 @@ def run_mate_test(cfg: dict, trials: int = 400, use_maia: bool = True, positions
         return maia_cache[key]
 
     results = []
+    verdict_cache: dict = {}
+
+    def verdict(board: chess.Board, move: chess.Move):
+        """(keeps a forced mate, lets the opponent mate, mate length) after `move`, judged at depth 20."""
+        key = (board.fen(), move)
+        if key not in verdict_cache:
+            judge.configure({"Clear Hash": None})   # a verdict must not depend on what the judge searched before
+            score = judge.analyse(board, chess.engine.Limit(depth=JUDGE_DEPTH), root_moves=[move])["score"].relative
+            mate = score.mate() if score.is_mate() else None
+            verdict_cache[key] = (mate is not None and mate > 0, mate is not None and mate < 0, mate if mate and mate > 0 else None)
+        return verdict_cache[key]
+
     try:
         for number, (mate_in, fen) in enumerate(positions):
             board = chess.Board(fen)
@@ -82,18 +94,15 @@ def run_mate_test(cfg: dict, trials: int = 400, use_maia: bool = True, positions
             if start.mate() != mate_in:
                 raise RuntimeError(f"{fen} is not a mate in {mate_in} (judge says {start})")
             grader = CachingGrader(engine)
-            verdicts: dict[chess.Move, tuple[bool, bool]] = {}
             found = blocked = 0
+            split = Counter()          # I5: Moodfish's moves as fastest mate / slower mate / no mate
             sources, moves, problems = Counter(), Counter(), []
             for i in range(trials):
                 streams = game_streams(master_seed(seed + number * 100_000 + i + 1)[0], 1)
                 game = Game(Mood(form_elo=0.0, blunders_total=0, blunders_left=0), streams)
                 d = decide(board.copy(), game, cfg, grader, maia=maia if client else None)
-                if d.move not in verdicts:
-                    score = judge.analyse(board, chess.engine.Limit(depth=JUDGE_DEPTH), root_moves=[d.move])["score"].relative
-                    verdicts[d.move] = (score.is_mate() and score.score(mate_score=100_000) > 0,
-                                        score.is_mate() and score.score(mate_score=100_000) < 0)
-                keeps, allows = verdicts[d.move]
+                keeps, allows, length = verdict(board, d.move)
+                split["fastest" if keeps and length == mate_in else "slower" if keeps else "none"] += 1
                 found += keeps
                 blocked += "mate_miss_blocked" in d.details
                 if not keeps:
@@ -104,8 +113,21 @@ def run_mate_test(cfg: dict, trials: int = 400, use_maia: bool = True, positions
                         problems.append(f"{board.san(d.move)}: a miss without a logged source ({d.kind})")
                     if allows:
                         problems.append(f"{board.san(d.move)}: this miss lets the opponent mate")
+            # Maia at the same rating, over all legal moves it gives at least 0.5% (the rest counts as no mate).
+            maia_split = {"fastest": 0.0, "slower": 0.0, "none": 0.0}
+            if client is not None:
+                rating = cfg["maia"]["base_elo"]
+                probs = client.probabilities(board, rating, rating) or {}
+                for move, p in probs.items():
+                    if p < 0.005:
+                        maia_split["none"] += p
+                        continue
+                    keeps, _, length = verdict(board, move)
+                    maia_split["fastest" if keeps and length == mate_in else "slower" if keeps else "none"] += p
             results.append({"mate_in": mate_in, "fen": fen, "trials": trials, "found": found, "blocked": blocked,
                             "sources": dict(sources), "miss_moves": dict(moves.most_common(5)),
+                            "split": {k: split[k] / trials for k in ("fastest", "slower", "none")},
+                            "maia_split": maia_split if client is not None else None,
                             "problems": sorted(set(problems))})
     finally:
         engine.close()
@@ -117,9 +139,16 @@ def run_mate_test(cfg: dict, trials: int = 400, use_maia: bool = True, positions
         rows = [r for r in results if r["mate_in"] == n]
         t = sum(r["trials"] for r in rows)
         by_length[n] = {"trials": t, "found": sum(r["found"] for r in rows), "rate": sum(r["found"] for r in rows) / t,
-                        "blocked": sum(r["blocked"] for r in rows)}
+                        "blocked": sum(r["blocked"] for r in rows),
+                        "split": {k: sum(r["split"][k] * r["trials"] for r in rows) / t for k in ("fastest", "slower", "none")},
+                        "maia_split": ({k: sum(r["maia_split"][k] for r in rows) / len(rows) for k in ("fastest", "slower", "none")}
+                                       if all(r["maia_split"] for r in rows) else None)}
     return {"expected": cfg["mate"]["find_mate_probability"], "maia": client is not None, "positions": results,
             "by_length": by_length, "problems": [p for r in results for p in r["problems"]]}
+
+
+def fmt_split(s: dict) -> str:
+    return f"fastest mate {s['fastest']:.0%}, slower mate {s['slower']:.0%}, no mate {s['none']:.0%}"
 
 
 def describe(result: dict) -> str:
@@ -130,6 +159,7 @@ def describe(result: dict) -> str:
                      f"blocked misses {r['blocked']}, miss sources {r['sources']}, usual misses {r['miss_moves']}")
     for n, v in result["by_length"].items():
         lines.append(f"  all mate-in-{n}: {v['rate']:.1%} found over {v['trials']} trials")
+        lines.append(f"    split of the move played: {fmt_split(v['split'])}" + (f"; Maia at the same rating: {fmt_split(v['maia_split'])}" if v.get("maia_split") else ""))
     lines.append(f"  problems: {result['problems'] or 'none'}")
     return "\n".join(lines)
 

@@ -21,7 +21,9 @@ import chess
 import chess.engine
 import chess.pgn
 
-from moodfish.config import app_dir, load_config
+from moodfish.book import Book
+from moodfish.phase import detect_phase
+from moodfish.config import resolve_path, app_dir, load_config
 from moodfish.grader import find_stockfish
 from moodfish.maia import start_maia
 
@@ -30,6 +32,8 @@ CAP = 1000  # centipawn cap, as in the brief (missing a mate = a 1000 cp loss at
 PIECE_VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
 # Decision-log fields copied onto each graded move (F1, F2 and Maia diagnostics).
 MOVE_TIMEOUT_S = 90.0   # an engine move that takes longer than this is a hang
+RECHECK_LOSS_CP = 100   # I5: a move the quick judge (depth 12) rates as losing this much is judged again...
+RECHECK_DEPTH = 20      # ...at this depth, and the deeper figure is used
 LOG_FIELDS = ("blunder_roll", "blunder_fired", "blunder_reason", "blunder_note", "mate_in", "mate_find_roll",
               "mate_miss_override", "mate_miss_source", "mate_miss_blocked", "prior", "maia_p", "maia_covered",
               "own_loss_cp", "blunder_source", "blunder_maia_reason")
@@ -65,6 +69,63 @@ def _cp(score: chess.engine.PovScore, color: chess.Color) -> int:
 
 def material(board: chess.Board, color: chess.Color) -> int:
     return sum(len(board.pieces(p, color)) * v for p, v in PIECE_VALUE.items())
+
+
+def judge_move(judge, board: chess.Board, move: chess.Move, color: chess.Color, depth: int):
+    """(best_cp, played_cp, quick best info, quick loss, rejudged). I5: depth 12 for every move; a move the quick
+    judge rates as losing 100 cp or more is judged again at depth 20 and the deeper figures are returned."""
+    best = judge.analyse(board, chess.engine.Limit(depth=depth))
+    best_cp = _cp(best["score"], color)
+    if best.get("pv") and best["pv"][0] == move:
+        played_cp = best_cp
+    else:
+        played_cp = _cp(judge.analyse(board, chess.engine.Limit(depth=depth), root_moves=[move])["score"], color)
+    quick = max(0, best_cp - played_cp)
+    if quick < RECHECK_LOSS_CP:
+        return best_cp, played_cp, best, quick, False
+    deep = judge.analyse(board, chess.engine.Limit(depth=RECHECK_DEPTH))
+    deep_best = _cp(deep["score"], color)
+    if deep.get("pv") and deep["pv"][0] == move:
+        deep_played = deep_best
+    else:
+        deep_played = _cp(judge.analyse(board, chess.engine.Limit(depth=RECHECK_DEPTH), root_moves=[move])["score"], color)
+    return deep_best, deep_played, best, quick, True
+
+
+_BOOKS: dict = {}
+
+
+def book_exit(rows: list[dict], spec: dict) -> dict | None:
+    """I5: the ply where the game left the book, and why: the opponent's move is not in the book, the book ran out
+    (max_ply), or the line fell below the minimum-games cut-off. None if the game never left it."""
+    first = next((r for r in rows if r.get("kind") != "book" and r.get("fen")), None)
+    if first is None:
+        return None
+    key = spec["config"]
+    if key not in _BOOKS:
+        try:
+            cfg = load_config(Path(key), required=True)
+            b = cfg["book"]
+            _BOOKS[key] = (Book.load(resolve_path(cfg, b["path"]), b["max_ply"], b["min_games"]) if b["enabled"] else None,
+                           b["max_ply"], b["min_games"])
+        except Exception:
+            _BOOKS[key] = (None, 0, 0)
+    book, max_ply, min_games = _BOOKS[key]
+    board = chess.Board(first["fen"])
+    out = {"ply": board.ply(), "kind": first.get("kind")}
+    if book is None:
+        out["reason"] = "book_off"
+    elif board.ply() >= max_ply:
+        out["reason"] = "book_ran_out"
+    else:
+        node = book.positions.get(board.epd())
+        if node is None:
+            out["reason"] = "opponent_not_in_book"
+        elif node.get("games", 0) < min_games:
+            out["reason"] = "below_min_games"
+        else:
+            out["reason"] = "no_legal_book_move"
+    return out
 
 
 def explain_blunder(judge, board: chess.Board, move: chess.Move, color: chess.Color, depth: int) -> dict:
@@ -185,6 +246,7 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
     sessions_supported = False
     board = chess.Board()
     ours: list[tuple[int, str, chess.Move, str, int]] = []  # ply, fen, move, san, move number
+    theirs: list[tuple[int, str, chess.Move, int]] = []     # Maia opponent's moves (I5: judged too): ply, fen, move, number
     try:
         me = _popen([sys.executable, "-m", "moodfish"], timeout=60, cwd=spec.get("engine_dir") or REPO)
         options = {"ConfigFile": spec["config"], "Seed": spec["seed"], "LogFile": str(log_path)}
@@ -240,7 +302,10 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
                 ours.append((board.ply(), fen, move, board.san(move), number))
                 board.push(move)
             elif rec["opp_kind"] == "maia":
-                board.push(maia.move(board, spec["opp_elo"], maia_rng))
+                their_fen, their_number, their_ply = board.fen(), board.fullmove_number, board.ply()
+                their_move = maia.move(board, spec["opp_elo"], maia_rng)
+                theirs.append((their_ply, their_fen, their_move, their_number))
+                board.push(their_move)
             else:
                 board.push(opp.play(board, limit_opp, game=game_token).move)
 
@@ -270,6 +335,8 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
         if judge is not None:
             move_rows = [r for r in rows if "fen" in r]
             rec["moves"] = _grade_moves(rec, ours, our_color, judge, spec, move_rows)
+            rec["book_exit"] = book_exit(move_rows, spec)
+            rec["opp_moves"] = _grade_opponent(theirs, not our_color, judge, spec)
     except Exception as e:
         rec["errors"].append(f"grading: {type(e).__name__}: {e}")
     finally:
@@ -348,19 +415,17 @@ def _grade_moves(rec, ours, our_color, judge, spec, rows) -> list[dict]:
             rec["errors"].append(f"ply {ply}: log says {row.get('move')} but {move.uci()} was played")
 
         mate_info = {"mate_pos": False, "saw_mate": False, "mate_kept": None, "allows_mate": None}
+        loss12, rejudged = 0, False
         if board.legal_moves.count() == 1:
             best_cp = played_cp = 0
         else:
-            best = judge.analyse(board, chess.engine.Limit(depth=depth))
-            best_cp = _cp(best["score"], our_color)
-            if best.get("pv") and best["pv"][0] == move:
-                played_cp = best_cp
-            else:
-                one = judge.analyse(board, chess.engine.Limit(depth=depth), root_moves=[move])
-                played_cp = _cp(one["score"], our_color)
+            best_cp, played_cp, best, loss12, rejudged = judge_move(judge, board, move, our_color, depth)
             mate_info = _mate_check(judge, board, move, our_color, best, row, depth)
+        # I5: every moment Moodfish saw a forced mate is labelled by the depth-20 verdict on the move it played.
+        mate_label = (("mate_kept" if mate_info["mate_kept"] else "mate_lost")
+                      if mate_info["mate_pos"] and mate_info["saw_mate"] else None)
         entry = {
-            **mate_info,
+            **mate_info, "mate_label": mate_label, "loss12": loss12, "rejudged": rejudged,
             "ply": ply, "number": number, "san": san, "uci": move.uci(), "fen": fen,
             "best_cp": best_cp, "played_cp": played_cp, "loss": max(0, best_cp - played_cp),
             "kind": row.get("kind") if row else None,
@@ -386,6 +451,20 @@ def _grade_moves(rec, ours, our_color, judge, spec, rows) -> list[dict]:
         if first:
             rec["budget"], rec["form_elo"] = first["budget"], first["form_elo"]
     return moves
+
+
+def _grade_opponent(theirs, color, judge, spec) -> list[dict]:
+    """I5: the Maia opponent's moves, judged the same way as Moodfish's, as a human yardstick."""
+    out = []
+    depth = spec["judge_depth"]
+    for ply, fen, move, number in theirs:
+        board = chess.Board(fen)
+        if board.legal_moves.count() == 1:
+            continue
+        best_cp, played_cp, _, quick, rejudged = judge_move(judge, board, move, color, depth)
+        out.append({"ply": ply, "number": number, "phase": detect_phase(board), "loss": max(0, best_cp - played_cp),
+                    "loss12": quick, "rejudged": rejudged})
+    return out
 
 
 def _pgn(board: chess.Board, rec: dict, spec: dict) -> str:

@@ -165,7 +165,8 @@ def test_unplanned_mistakes_are_counted_apart_from_planned_blunders():
     sloppy = [game(i, [move("normal", loss=10)] * 30 + [move("normal", loss=400)] * 2 + [move("blunder", loss=300, budget=1)])
               for i in range(1, 4)]
     c = by_id(metrics.analyse(sloppy, CFG, dict(META, games=3)))["unplanned"]
-    assert c["status"] == "fail" and "6 of 96" in c["headline"] and "--movetime 1" in c["fix"]
+    # I5: ordinary mistakes are information, not a target; planned blunders stay out of the count.
+    assert c["status"] == "pass" and "of 96 ordinary moves" in c["headline"] and c["title"].startswith("Ordinary mistakes")
 
 
 def test_form_check_needs_data_and_reads_the_correlation():
@@ -294,8 +295,9 @@ def _session_games(form_of, n_sessions=30, length=6):
     games, index = [], 1
     for k in range(1, n_sessions + 1):
         for pos in range(1, length + 1):
-            g = game(index, [move()] * 4)
-            g["session"] = {"session_index": k, "game_in_session": pos, "form_elo": form_of(k, pos), "after_break": False}
+            f = form_of(k, pos)
+            g = game(index, [move(loss=max(0.0, 60.0 - f / 3))] * 4)   # play follows the form: better form, less loss
+            g["session"] = {"session_index": k, "game_in_session": pos, "form_elo": f, "after_break": False}
             games.append(g)
             index += 1
     return games
@@ -459,3 +461,81 @@ def test_end_to_end_run_writes_every_file(tmp_path):
         assert g["engine"]["seed_option"] == g["engine_seed"] and len(g["engine"]["master_seed"]) == 64
     assert all("mate_pos" in m for m in moves)
     assert str(tmp_path) not in manifest["config"]
+
+
+# ----- I5 ------------------------------------------------------------------
+
+def test_maia_yardstick_shows_maias_rates_next_to_moodfishs():
+    games = []
+    for i in range(1, 7):
+        g = game(i, [move("normal", loss=10)] * 8 + [move("normal", loss=300)], opp=1500)
+        g["opp_kind"] = "maia"
+        g["opp_moves"] = [{"ply": n * 2 + 1, "number": n + 1, "phase": "middlegame", "loss": loss, "loss12": loss, "rejudged": False}
+                          for n, loss in enumerate([0, 5, 80, 200, 0, 30, 120, 0, 0, 0])]
+        games.append(g)
+    c = by_id(metrics.analyse(games, CFG, dict(META, games=6)))
+    assert c["yardstick"]["status"] == "pass" and "Maia 1500" in c["yardstick"]["headline"]
+    y = c["yardstick"]["details"][0]
+    assert "50-150 cp on 20.0% of moves, 150+ cp on 10.0%" in y         # of Maia's 10 moves: 80 and 120 are mid, 200 is big
+    no_maia = by_id(metrics.analyse([game(1, [move()] * 4)], CFG, dict(META, games=1)))["yardstick"]
+    assert no_maia["status"] == "na"
+
+
+def test_session_checks_use_play_and_show_form_as_a_detail():
+    rng = random.Random(5)
+    games = _session_games(lambda k, pos: rng.gauss(0, 50))        # form shared by nobody, and loss follows form: no pattern in play
+    c = by_id(metrics.analyse(games, CFG, dict(META, games=len(games))))
+    assert "In play" in c["session_in"]["headline"] and "form setting" in c["session_in"]["details"][0]
+
+
+def test_mate_labels_are_counted():
+    rows = [spot() for _ in range(8)] + [spot("mate_miss", False, mate_miss_source="maia_top") for _ in range(2)]
+    for r in rows:
+        r["mate_label"] = "mate_kept" if r["mate_kept"] else "mate_lost"
+    c = by_id(metrics.analyse([game(1, rows)], CFG, dict(META, games=1)))["mates"]
+    assert "mate_kept 8, mate_lost 2" in " ".join(c["details"])
+
+
+def test_book_exit_reasons(tmp_path):
+    import json
+    import chess
+    from moodfish.report import runner
+    board = chess.Board()
+    book = {"format": 1, "positions": {board.epd(): {"games": 9, "moves": {"e2e4": 9}}}}
+    board.push_san("e4")
+    book["positions"][board.epd()] = {"games": 2, "moves": {"e7e5": 2}}   # below min_games 3
+    (tmp_path / "book.json").write_text(json.dumps(book), encoding="utf-8")
+    toml = "[book]\npath = '" + (tmp_path / "book.json").as_posix() + "'\nmax_ply = 4\nmin_games = 3\n"
+    (tmp_path / "c.toml").write_text(toml, encoding="utf-8")
+    spec = {"config": str(tmp_path / "c.toml")}
+    start, after_e4 = chess.Board(), board.copy()
+    after_e4_e5_nf3 = chess.Board()
+    for san in ("e4", "e5", "Nf3", "Nc6"):
+        after_e4_e5_nf3.push_san(san)
+    odd = chess.Board(); odd.push_san("a3")
+    row = lambda b, kind="normal": {"fen": b.fen(), "kind": kind}
+    assert runner.book_exit([row(start, "book"), row(odd)], spec) == {"ply": 1, "kind": "normal", "reason": "opponent_not_in_book"}
+    assert runner.book_exit([row(start, "book"), row(after_e4)], spec)["reason"] == "below_min_games"
+    assert runner.book_exit([row(after_e4_e5_nf3)], spec)["reason"] == "book_ran_out"
+    assert runner.book_exit([row(start, "book")], spec) is None
+
+
+from conftest import requires_stockfish
+
+
+@requires_stockfish
+def test_moves_losing_100_cp_or_more_are_rejudged_deeper():
+    import chess
+    import chess.engine
+    from conftest import stockfish_path
+    from moodfish.report import runner
+    judge = chess.engine.SimpleEngine.popen_uci(str(stockfish_path()))
+    try:
+        board = chess.Board("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2")   # 2...Qh4# is available
+        _, _, _, quick, rejudged = runner.judge_move(judge, board, chess.Move.from_uci("a7a6"), chess.BLACK, 12)
+        assert rejudged and quick >= 100
+        board = chess.Board()
+        _, _, _, quick, rejudged = runner.judge_move(judge, board, chess.Move.from_uci("e2e4"), chess.WHITE, 12)
+        assert not rejudged and quick < 100
+    finally:
+        judge.quit()

@@ -98,6 +98,12 @@ Order: I2, I3, I5, I4, I6, I7. **Do not start milestone 3.5.** Commit, push and 
   the endgame ramp. Not changed: K=3 and the ramp are spec'd. (Tools: `tools/fit_limit.py`.)
 - One run (K=1 ablation) hung once: 3-4 games never answered and everything sat idle (no CPU anywhere); a rerun of the same seed was clean. Not reproduced. The report runner now has a
   90 s per-move watchdog that kills the engine and records the position in the error, so a hang shows up as an error instead of freezing the run.
+- **I5 DONE** (report): both session checks are judged on play (per-game loss adjusted for opponent and colour, with 95% intervals; form shown as a detail); judge depth 12 for
+  every move and depth 20 for any move the quick judge rates 100+ cp (the deeper figure is used); Maia opponents' moves are judged too and a "Maia as the human yardstick" check shows its
+  50-150 cp and 150+ cp rates beside Moodfish's; each game's book exit ply and reason (opponent's move not in the book / book ran out / below the minimum-games cut-off); the summary names every
+  warning and failure; mate misses are labelled mate_kept / mate_lost (depth 20); the mate test shows fastest / slower / no-mate splits for Moodfish and for Maia at the same rating
+  (report only; the judge's hash is now cleared per verdict so the test is deterministic: 85.6% and 84.9% as before). The old "unplanned big mistakes" check is now "Ordinary mistakes (not planned
+  blunders)", information only. Smoke run (40 games, base 1600): Maia 1500 loses 150+ cp on 10.8% of its moves, Moodfish on 7.6%.
 
 ### Open points from milestone 3
 1. Sacrifices (a habit metric in 5.3) are not measured: it needs Stockfish evals. The engine has no sacrifice weight anyway.

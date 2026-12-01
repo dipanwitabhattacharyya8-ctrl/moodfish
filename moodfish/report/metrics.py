@@ -66,6 +66,11 @@ NOT_BUILT = [
 ]
 
 
+BOOK_REASONS = {"opponent_not_in_book": "the opponent's move was not in the book", "book_ran_out": "the book ran out (max ply)",
+                "below_min_games": "the line fell below the minimum-games cut-off", "book_off": "the book is off",
+                "no_legal_book_move": "no legal book move"}
+
+
 def pl(n: int, word: str) -> str:
     """'1 blunder', '2 blunders'."""
     return f"{n} {word}" + ("" if n == 1 else "s")
@@ -157,13 +162,16 @@ def _r(r: float | None) -> str:
 
 
 def session_checks(ok_games: list[dict]) -> tuple[list[dict], dict]:
+    """I5: both session checks are judged on play: each game's average loss, minus the typical loss against that
+    opponent and colour. The form setting is correlated by design, so it is only a detail."""
     T = TARGETS
     games = sorted((g for g in ok_games if g.get("session")), key=lambda g: g["index"])
-    crit_in = (f"C18: the form of neighbouring games inside a session correlates above r = {T['session_within_r']} "
-               f"(needs {T['min_pairs']}+ pairs). H4: judged on the 95% interval; pass if it lies above the target, fail if below.")
-    crit_out = (f"E4: judged on 95% confidence intervals. Pass if an interval lies within +/-{T['across_pass']}; fail if it "
-                f"lies entirely outside +/-{T['across_fail']}; otherwise undecided (more sittings needed). C18's strict "
-                "|r| < 0.05 is for an occasional large run of about 1,500 sessions.")
+    crit_in = (f"C18: games inside a session go together in play: lag-1 correlation of the per-game loss (adjusted for opponent and colour) "
+               f"above r = {T['session_within_r']} (needs {T['min_pairs']}+ pairs). Judged on the 95% interval: pass if it lies above the target, "
+               "fail if below, otherwise undecided. The form setting is correlated by design and is shown as a detail.")
+    crit_out = (f"E4: separate sessions are independent in play (adjusted per-game loss). Judged on 95% confidence intervals: pass if an interval lies within "
+                f"+/-{T['across_pass']}; fail if it lies entirely outside +/-{T['across_fail']}; otherwise undecided (more sittings needed). "
+                "C18's strict |r| < 0.05 is for an occasional large run of about 1,500 sessions.")
     if not games:
         why = "This version of the engine has no sessions (Addendum A16 was not built yet), so there is nothing to measure."
         return ([chk("session_in", "Games within a session go together", "na", why, criterion=crit_in),
@@ -176,20 +184,19 @@ def session_checks(ok_games: list[dict]) -> tuple[list[dict], dict]:
     form = lambda g: g["session"]["form_elo"]
     mean = lambda xs: sum(xs) / len(xs)
 
-    within = [(form(a), form(b)) for sess in order for a, b in lagged(sess, 1)] if order else []
-    r_in = pearson(within)
-    # The same pairs on play itself: average loss, minus the typical loss against that opponent and colour.
     level: dict[tuple, list[float]] = {}
     for g in games:
         if g.get("avg_loss") is not None:
             level.setdefault((g["opp_elo"], g["color"]), []).append(g["avg_loss"])
+    has_loss = lambda g: g.get("avg_loss") is not None
     rel = lambda g: g["avg_loss"] - mean(level[(g["opp_elo"], g["color"])])
-    acc_pairs = [(rel(a), rel(b)) for sess in order for a, b in lagged(sess, 1)
-                 if a.get("avg_loss") is not None and b.get("avg_loss") is not None]
-    r_acc = pearson(acc_pairs)
 
+    within_form = [(form(a), form(b)) for sess in order for a, b in lagged(sess, 1)]
+    r_form = pearson(within_form)
+    within = [(rel(a), rel(b)) for sess in order for a, b in lagged(sess, 1) if has_loss(a) and has_loss(b)]
+    r_in = pearson(within)
     limit = T["session_within_r"]
-    i_in = fisher_interval(r_in, len(within))  # H4: with its 95% interval, like E4's across-session check
+    i_in = fisher_interval(r_in, len(within))
     if r_in is None or len(within) < T["min_pairs"] or i_in is None:
         st_in = "na"
     elif i_in[0] > limit:
@@ -198,35 +205,37 @@ def session_checks(ok_games: list[dict]) -> tuple[list[dict], dict]:
         st_in = "fail"
     else:
         st_in = "warn"
-    head_in = (f"{len(games)} games in {len(order)} sessions. Neighbouring games in a session have form correlation r = {_r(r_in)} "
-               + (f"(95% interval {i_in[0]:+.2f} to {i_in[1]:+.2f}) " if i_in else "")
+    head_in = (f"{len(games)} games in {len(order)} sessions. In play (per-game loss adjusted for opponent and colour), neighbouring games in a session "
+               f"have r = {_r(r_in)} " + (f"(95% interval {i_in[0]:+.2f} to {i_in[1]:+.2f}) " if i_in else "")
                + f"over {len(within)} pairs (target above {limit}).")
     c_in = chk("session_in", "Games within a session go together", st_in, head_in,
-               [f"In actual play (average loss per game, adjusted for opponent) the same pairs give r = {_r(r_acc)}. "
-                "The form number is shared by design; whether it shows in the moves is a different matter.",
+               [f"The form setting itself (shared by design): r = {_r(r_form)} over {len(within_form)} pairs. Whether it reaches the moves is what the check above measures.",
                 f"Sessions in this run held {min(len(x) for x in order)} to {max(len(x) for x in order)} games; "
                 f"{sum(1 for g in games if g['session'].get('after_break'))} games followed a break."],
-               crit_in, fix="Check how session form is carried from game to game." if st_in in ("warn", "fail") else None)
+               crit_in, fix=("Session form acts through the rating Maia imitates and the limit; warm-up and fatigue widen the limit. "
+                             "If play does not follow, the rating table's slope or session_form_sd_elo is the lever.") if st_in in ("warn", "fail") else None)
 
-    boundary = [(form(a[-1]), form(b[0])) for a, b in lagged(order, 1)]
-    means = lagged([mean([form(g) for g in sess]) for sess in order], 1)
+    boundary = [(rel(a[-1]), rel(b[0])) for a, b in lagged(order, 1) if has_loss(a[-1]) and has_loss(b[0])]
+    session_means = [mean([rel(g) for g in sess if has_loss(g)] or [0.0]) for sess in order]
+    means = lagged(session_means, 1)
     r_b, r_m = pearson(boundary), pearson(means)
     i_b, i_m = fisher_interval(r_b, len(boundary)), fisher_interval(r_m, len(means))
     st_out = worst([interval_status(i_b), interval_status(i_m)])
     span = lambda i: "no interval" if i is None else f"95% interval {i[0]:+.2f} to {i[1]:+.2f}"
-    head_out = (f"Last game of one session vs first game of the next: r = {_r(r_b)} ({span(i_b)}); consecutive sessions' "
-                f"average form: r = {_r(r_m)} ({span(i_m)}); {len(boundary)} pairs.")
+    head_out = (f"In play, last game of one session vs first game of the next: r = {_r(r_b)} ({span(i_b)}); consecutive sessions' average loss: "
+                f"r = {_r(r_m)} ({span(i_m)}); {len(boundary)} pairs.")
     if st_out == "na":
         head_out = "Undecided: more sittings needed. " + head_out
-    losses = [mean([g["avg_loss"] for g in sess if g.get("avg_loss") is not None] or [0.0]) for sess in order]
+    forms_b = [(form(a[-1]), form(b[0])) for a, b in lagged(order, 1)]
+    forms_m = lagged([mean([form(g) for g in sess]) for sess in order], 1)
     blunders = [sum(g["blunders"] for g in sess) / len(sess) for sess in order]
     c_out = chk("session_out", "Separate sessions are independent", st_out, head_out,
-                [f"Same consecutive-session comparison for average loss: r = {_r(pearson(lagged(losses, 1)))}; "
-                 f"for blunders per game: r = {_r(pearson(lagged(blunders, 1)))}.",
+                [f"The form setting across sessions: last-to-first r = {_r(pearson(forms_b))}, session means r = {_r(pearson(forms_m))} (a detail: form is drawn from each session's own seed).",
+                 f"Blunders per game in consecutive sessions: r = {_r(pearson(lagged(blunders, 1)))}.",
                  "Each session draws its form from its own seed, so independence also follows from how it is built."],
                 crit_out, fix="Check that sessions do not share seeds or fatigue." if st_out in ("warn", "fail") else None)
-    return [c_in, c_out], {"sessions": len(order), "within_r": r_in, "within_interval": i_in, "within_pairs": len(within), "within_accuracy_r": r_acc,
-                           "boundary_r": r_b, "means_r": r_m, "across_pairs": len(boundary),
+    return [c_in, c_out], {"sessions": len(order), "within_r": r_in, "within_interval": i_in, "within_pairs": len(within),
+                           "within_form_r": r_form, "boundary_r": r_b, "means_r": r_m, "across_pairs": len(boundary),
                            "boundary_interval": i_b, "means_interval": i_m}
 
 
@@ -289,6 +298,7 @@ def mate_check(ok_games: list[dict], moves: list[dict], cfg: dict) -> tuple[dict
                  / len(seen)) if rolled and seen else None
     deliberate_rows = [m for m in seen if m["kind"] == "mate_miss"]
     still_mating = [m for m in deliberate_rows if m.get("mate_kept")]
+    labels = Counter(m.get("mate_label") for m in seen if m.get("mate_label"))
     ones = [m for m in seen if m.get("mate_in") == 1]
     data = {"positions": len(spots), "seen": len(seen), "misses": len(misses), "miss_rate": measured,
             "expected": expected, "roll_miss_rate": roll_miss, "deliberate_kept_mate": len(still_mating),
@@ -296,7 +306,7 @@ def mate_check(ok_games: list[dict], moves: list[dict], cfg: dict) -> tuple[dict
             "by_blunder": len(by_blunder), "other": len(other), "unseen": len(unseen), "unsafe": len(unsafe),
             "blocked": dict(blocked), "sources": dict(Counter(m.get("mate_miss_source") for m in deliberate)),
             "mate_in_1": len(ones), "mate_in_1_missed": sum(1 for m in ones if not m.get("mate_kept")),
-            "has_find_roll": has_roll}
+            "has_find_roll": has_roll, "mate_kept": labels["mate_kept"], "mate_lost": labels["mate_lost"]}
     details = [f"{len(deliberate)} deliberate misses (sources: {data['sources'] or 'none'}), {len(by_blunder)} through blunders, "
                f"{len(other)} otherwise; {len(unseen)} more moves where only the judge saw a mate.",
                f"Blocked misses (the mate was played after all): {dict(blocked) or 'none'}.",
@@ -304,6 +314,8 @@ def mate_check(ok_games: list[dict], moves: list[dict], cfg: dict) -> tuple[dict
                f"the judge found that {len(still_mating)} still kept a forced mate (deeper than Moodfish searched), which F1 counts as finding it."
                if roll_miss is not None else "No find-roll data.",
                f"Mate-in-1: {data['mate_in_1_missed']} of {len(ones)} missed.",
+               f"I5 labels, judged at depth 20 on the move played: mate_kept {labels['mate_kept']}, mate_lost {labels['mate_lost']} "
+               f"(every move where Moodfish saw a forced mate; a deliberate miss that is labelled mate_kept still leaves a slower mate only a deeper search finds, as a human's can).",
                "Measured with the judge Stockfish on moves where Moodfish saw the mate itself; a move that keeps a forced mate counts as finding it."]
     crit = (f"F1: the miss rate should be blunder + (1 - blunder) x (1 - find probability {p:.0%}), within {T['mate_tolerance']:.0%} "
             f"(warn if only luck for the sample size explains the gap). Judged on the engine's find roll; the judge-confirmed miss rate is shown "
@@ -343,8 +355,17 @@ def mate_test_check(result: dict | None) -> dict | None:
     good = not result["problems"] and all(abs(v["rate"] - p) <= TARGETS["mate_tolerance"] for v in lengths.values())
     head = ("; ".join(f"mate-in-{n}: {v['rate']:.1%} found over {v['trials']:,} trials" for n, v in sorted(lengths.items()))
             + f" (setting {p:.0%}, {'with Maia' if result['maia'] else 'WITHOUT Maia'}); problems: {len(result['problems'])}.")
+    splits = []
+    for n, v in sorted(lengths.items()):
+        if v.get("split"):
+            s = v["split"]
+            line = (f"I5, mate-in-{n}, the move played: Moodfish fastest mate {s['fastest']:.0%}, slower mate {s['slower']:.0%}, no mate {s['none']:.0%}")
+            if v.get("maia_split"):
+                m = v["maia_split"]
+                line += f"; Maia at the same rating: fastest mate {m['fastest']:.0%}, slower mate {m['slower']:.0%}, no mate {m['none']:.0%} (report only, not tuned)"
+            splits.append(line + ".")
     return chk("mate_test", "Mate test (F1)", "pass" if good and result["maia"] else "warn" if good else "fail", head,
-               result["problems"][:8], crit)
+               splits + result["problems"][:8], crit)
 
 
 def maia_check(moves: list[dict], cfg: dict) -> tuple[dict, dict]:
@@ -557,6 +578,11 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
     except (OSError, ValueError, KeyError):
         book = None
     games_with_book = sum(1 for g in ok_games if g["book_moves"] > 0)
+    exits = [g["book_exit"] for g in ok_games if g.get("book_exit")]
+    exit_plies = sorted(e["ply"] for e in exits)
+    exit_info = {"games": len(exits), "median_ply": exit_plies[len(exit_plies) // 2] if exit_plies else None,
+                 "mean_ply": (sum(exit_plies) / len(exit_plies)) if exit_plies else None,
+                 "reasons": dict(Counter(e["reason"] for e in exits))}
 
     # ---- variety
     sequences = [tuple(m["uci"] for m in g["moves"]) for g in ok_games]
@@ -575,7 +601,7 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
         "phase_all": phase_all, "phase_clean": phase_clean,
         "tilt": {"n": len(tilt_rows), "mean": tilt_mean, "baseline": expected_cp, "runs": len(runs),
                  "veto_extra_cp": cfg["tilt"]["veto_extra_cp"], "extra_cp": (tilt_mean - expected_cp) if tilt_rows and expected_cp is not None else None},
-        "book": {"moves": len(book_rows), "games": games_with_book, "bad": book_problem},
+        "book": {"moves": len(book_rows), "games": games_with_book, "bad": book_problem, "exit": exit_info},
         "variety": {"unique_games": unique_games, "openings": len(openings),
                     "form_min": min(forms) if forms else None, "form_max": max(forms) if forms else None,
                     "form_sd": statistics.pstdev(forms) if len(forms) > 1 else None,
@@ -736,7 +762,10 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
     oops_share = len(oops) / len(plain) if plain else 0
     own = [m for m in oops if m.get("own_loss_cp") is not None]
     misjudged = [m for m in own if m["own_loss_cp"] < bl["min_loss_cp"] / 2]
-    metrics["unplanned"] = {"moves": len(oops), "of": len(plain), "share": oops_share,
+    mid_share = (sum(1 for m in plain if 50 <= m["loss"] < bl["min_loss_cp"]) / len(plain)) if plain else 0
+    big_share = len(big) / len(plain) if plain else 0
+    metrics["unplanned"] = {"moves": len(oops), "of": len(plain), "share": oops_share, "mid_share": mid_share, "big_share": big_share,
+                            "rejudged": sum(1 for m in plain if m.get("rejudged")),
                             "tilt_mistakes": len(tilt_mistakes),
                             "own_logged": len(own), "own_misjudged": len(misjudged),
                             "own_mean": _mean([m["own_loss_cp"] for m in own]), "judge_mean": _mean([m["loss"] for m in own]),
@@ -745,19 +774,49 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
     if not plain:
         st, head = "na", "No ordinary moves to judge."
     else:
-        st = "pass" if oops_share <= T["unplanned_pass"] else "warn" if oops_share <= T["unplanned_warn"] else "fail"
-        head = (f"{len(oops)} of {len(plain):,} ordinary moves ({oops_share:.1%}) lost {bl['min_loss_cp'] / 100:.1f} pawns or more even though they were not planned blunders. "
-                + ("That is rare." if st == "pass" else "These are accidents on top of the planned blunders.")
-                + (f" A further {len(tilt_mistakes)} such moves came while tilted (tilt mistakes, H1) and are counted separately." if tilt_mistakes else ""))
-    checks.append(chk("unplanned", "Unplanned big mistakes", st, head,
+        st = "pass"   # I3/I5: with a rating-based limit, ordinary mistakes are part of human-like play: information, not a target
+        head = (f"{big_share:.1%} of {len(plain):,} ordinary moves (not planned blunders) lost {bl['min_loss_cp'] / 100:.1f} pawns or more, and {mid_share:.1%} lost 0.5 to {bl['min_loss_cp'] / 100:.1f} pawns "
+                f"(judged at depth 12, and again at depth 20 when the quick judge saw 100 cp or more). "
+                f"Of the big ones, {len(tilt_mistakes)} came while tilted (tilt mistakes) and {len(oops)} did not.")
+    checks.append(chk("unplanned", "Ordinary mistakes (not planned blunders)", st, head,
                       ([f"By phase: " + ", ".join(f"{k} {v}" for k, v in sorted(Counter(m['phase'] for m in oops).items(), key=lambda kv: -kv[1]))] if oops else [])
                       + ([f"H4, the engine's own estimate: for these {len(own)} moves the judge says they lost {_mean([m['loss'] for m in own]):.0f} cp on average; "
                           f"Moodfish's own search thought {_mean([m['own_loss_cp'] for m in own]):.0f} cp. In {len(misjudged)} of them its own search "
                           f"saw a loss below {bl['min_loss_cp'] // 2} cp, so it misjudged the move (search too shallow); in the other {len(own) - len(misjudged)} "
                           "it knew the move was costly and the veto window or Maia let it through."] if own else []),
-                      f"Not in the brief: my own check. A normal move should stay within the veto window of the best move, so one that loses {bl['min_loss_cp']}+ cp is a disagreement between Moodfish's quick search and the judge. H4: a human-like rate is the aim, not zero, so this is not tuned away. Moves while tilted are counted apart (H1). Pass at {T['unplanned_pass']:.1%} of moves or fewer, warn up to {T['unplanned_warn']:.0%}, fail above.",
-                      fix=("Possible cause: at {0} s a move Moodfish's own search is shallow, so the quality limit lets some bad moves through. "
-                           "E5 checks this with a deeper search (--movetime 1); it is reported, not tuned away (H4).").format(meta['movetime']) if st != "pass" else None))
+                      f"I3/I5: the rating-based limit lets ordinary moves lose {bl['min_loss_cp']} cp or more at low ratings, so these are reported separately from the dice blunders (H3) "
+                      "and are information, not a target (H4: human-like, not zero). The Maia yardstick check shows Maia's own rates beside them.",
+                      fix=None))
+
+    # 8b2. Maia as the human yardstick (I5): Maia's own moves judged the same way, next to Moodfish's
+    def _rates(losses: list[float]) -> dict:
+        n_ = len(losses)
+        return {"n": n_, "mean": (sum(losses) / n_) if n_ else None,
+                "mid": (sum(1 for x in losses if 50 <= x < bl["min_loss_cp"]) / n_) if n_ else None,
+                "big": (sum(1 for x in losses if x >= bl["min_loss_cp"]) / n_) if n_ else None}
+    yard = {}
+    for g in ok_games:
+        if g.get("opp_kind") == "maia":
+            y = yard.setdefault(g["opp_elo"], {"maia": [], "us": [], "us_ordinary": []})
+            y["maia"] += [m["loss"] for m in g.get("opp_moves") or []]
+            y["us"] += [m["loss"] for m in g["moves"] if m["kind"] in JUDGED]
+            y["us_ordinary"] += [m["loss"] for m in g["moves"] if m["kind"] in ("normal", "fallback")]
+    metrics["yardstick"] = {str(k): {"maia": _rates(v["maia"]), "moodfish": _rates(v["us"]), "moodfish_ordinary": _rates(v["us_ordinary"])}
+                            for k, v in sorted(yard.items())}
+    if not yard or not any(v["maia"] for v in yard.values()):
+        checks.append(chk("yardstick", "Maia as the human yardstick", "na",
+                          "No games against Maia with judged Maia moves (run with --maia-levels).",
+                          criterion="I5: in runs against Maia, Maia's moves are judged too; its rates of 50-150 cp and 150+ cp losses are shown beside Moodfish's. Information only."))
+    else:
+        lines, parts = [], []
+        for k, v in metrics["yardstick"].items():
+            mm, us, uo = v["maia"], v["moodfish"], v["moodfish_ordinary"]
+            fmt = lambda r: f"mean loss {r['mean']:.0f} cp, 50-{bl['min_loss_cp']} cp on {r['mid']:.1%} of moves, {bl['min_loss_cp']}+ cp on {r['big']:.1%} ({r['n']:,} moves)"
+            lines.append(f"Maia {k}: {fmt(mm)}. Moodfish against it, all moves: {fmt(us)}; ordinary moves only: {fmt(uo)}.")
+            parts.append(f"Maia {k} loses {bl['min_loss_cp']}+ cp on {mm['big']:.1%} of moves, Moodfish on {us['big']:.1%}")
+        checks.append(chk("yardstick", "Maia as the human yardstick", "pass", "; ".join(parts) + ".", lines,
+                          "I5: in runs against Maia, Maia's moves are judged the same way as Moodfish's (depth 12, depth 20 for 100+ cp). "
+                          "Information only: it shows what a human-like player at that rating does, next to Moodfish."))
 
     # 8c. does the form roll change how well it plays?
     pairs = [(g["form_elo"], _mean([m["loss"] for m in g["moves"] if m["kind"] in JUDGED and m["kind"] != "blunder"]))
@@ -813,7 +872,9 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
         head = (f"{metrics['book']['games']} of {n} games used the book ({metrics['book']['moves']} book moves, "
                 f"{metrics['book']['moves'] / max(metrics['book']['games'], 1):.1f} per game), and every one of them is in the book file.")
     checks.append(chk("book", "Opening book use", st, head,
-                      ["The book is a small hand-written placeholder (12 lines); the real 7-region book comes in milestone 3."],
+                      ([f"I5, where games left the book: on average at ply {exit_info['mean_ply']:.1f} (median {exit_info['median_ply']}); reasons: "
+                        + ", ".join(f"{BOOK_REASONS.get(k, k)} {v}" for k, v in sorted(exit_info['reasons'].items(), key=lambda kv: -kv[1])) + "."]
+                       if exit_info["games"] else []),
                       "Brief section 8: book moves come only from the book. Fail if any does not; warn if the book is never used."))
 
     # 11. variety
