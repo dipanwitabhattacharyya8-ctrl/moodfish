@@ -36,6 +36,16 @@ milestone 2 and for milestone 3 (do not act on its "pending" list; do not redo f
   odds (0.25 s vs 0.1 s) next to the strength estimate. Keep E5's `--movetime 1` run.
 - **H5:** no Maia-2 fallback. Milestone 3: keep per-region move counts in the blended book. No era weighting.
 
+### Next job from the user: Addendum I (fixes before milestone 3.5), merged from origin/main
+Order: I2, I3, I5, I4, I6, I7. **Do not start milestone 3.5.** Commit, push and update this file after each step; keep tests passing.
+- I2: test Maia's rating knob on 1,000 fixed positions (ratings 1100, 1500, 1600, 1700, 1800, 1900, 2300): distribution distance between neighbouring ratings, top-move change rate, expected Stockfish loss of Maia's top 5. If the knob is weak, say so plainly here and lean on the rating-based limit.
+- I3: Maia proposes (K = 3 sampled moves at the effective rating, `maia` stream), scored by Stockfish; limit = per-phase table of anchor ratings, interpolated; fatigue/warm-up add cp; tilt.veto_extra_cp to 0 unless tilt still invisible; fit so base 1500 scores about even vs Maia 1500; report ordinary 150+ cp mistakes apart from dice blunders.
+- I5: report changes (play-based session checks, deeper judge re-check at 100+ cp, Maia as yardstick, book exit ply and reason, warnings by name, mate_kept/mate_lost at depth 20 and Maia mate-test comparison).
+- I4: re-baseline: re-tune each preset's blunder roll rate (200 games per preset), re-measure everything, save default run as `reports/baseline-before-3.5`.
+- I6: player attribution: look for federation-at-game-time headers, audit the 20 busiest per region, measure the remaining error (200 France, 50 each Singapore/Japan/South Korea sampled games), rebuild if exceptions change.
+- I7: smaller items (mate setting definition, drop birth-year column from west bengal CSV, commit milestone-3 summary as `reports/milestone-3-summary.md` with rounded totals and no game content, keep preset mate settings).
+- Final message: plain-English summary: I2 numbers, change vs milestone 2 final, what passed/failed, I6 error rates, decisions needed. Then stop and wait.
+
 ### Progress log (newest last)
 - (start) plan written.
 - 02:58 outgoing session wrote the thorough handoff below; the overnight session had already started the pre-tuning runs (first finished 02:54, Maia-opponent run in progress).
