@@ -884,3 +884,31 @@ Not decided yet, so don't build them: log-normal timing (C6), config validation 
 - **Addendum H's pending items:** J3 settles novelty, the long think and repertoires. J2 parks the 9.5–9.7 cut, the move of the detector loop and the profile-filter test. The large across-session run stays optional.
 - **Definitions still owed by the outside reviewer** are no longer needed, except for the items J2 hasn't decided.
 - **Order:** finish Addendum I, then 3.5, 4, 6 and 5.
+
+---
+
+## Addendum K: game review (1 Dec 2026)
+
+> From the user, after a review of the plan with the outside reviewer. Adds milestone 3.6. Nothing for it is built, downloaded or configured before then.
+
+### K1. Purpose and place
+
+- Review the user's own games, like the paid game reviews on chess sites, so the user doesn't have to pay for one.
+- New milestone **3.6**, after 3.5 and before 4, so the review ships inside the .exe. The order becomes: finish Addendum I, then 3.5, 3.6, 4, 6 and 5.
+
+### K2. The review
+
+- Input: a PGN of one of the user's games, for example exported from Chess.com. Output: a one-page HTML review, like the test report.
+- Stockfish checks every move with the test report's judge (I5's depths), using all cores.
+- For each mistake: its class (inaccuracy, mistake or blunder), the better move, and the line that shows what it lost.
+- Pattern-spotting code names the reason where it can, for example a piece left undefended, a fork, a pin or a missed mate.
+- Maia at the player's rating shows how likely a player at that level was to find the better move, so understandable mistakes stand apart from ones the player should have spotted.
+- The code picks the key moments (the biggest losses), so the narrator never chooses what to talk about.
+- To settle with the user before 3.6 starts: the class thresholds, the accuracy score and the list of patterns.
+
+### K3. Narrator (the last step of 3.6)
+
+- **Default:** Qwen3.5-9B as released, run locally (for example in LM Studio). The prompt gives it the engine's facts in plain words, plus a few example explanations. The model is a config setting.
+- **Fact check on every narration:** pick out every move and square it mentions and check each against the facts it was given. If any doesn't match, drop the narration and show the code's plain sentence instead. In testing, if more than 5% of narrations fail, the model isn't suitable.
+- **Judging the wording:** the user reads 20 sample reviews and scores clarity and tone from 1 to 5. If the average is below 3, try the fine-tune fallback.
+- **Fine-tune fallback:** a LoRA on Qwen3.5-4B, which fits the 16 GB card at full precision (train on Linux, like Maia's retraining). It needs a set of example explanations first. Keep it only if it beats the 9B on the same 20 games.
