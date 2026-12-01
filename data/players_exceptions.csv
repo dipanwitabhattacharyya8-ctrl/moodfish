@@ -15,6 +15,17 @@ fide_id,name,region,from,to,note
 ,"Wu, Shaobin",,,1998,"China until about 1998 (played for China at the 1994 Olympiad, became China's 8th GM in 1998); Singapore from about 1999 (Wikipedia, olimpbase)"
 ,"McClain, Dylan",,,2013,USA in FIDE records as late as 2013; France later (date not found; FIDE tournament report 2013 vs a recent Coupe de France listing)
 ,"Yim, Sung Ho",,,2022,"Born in South Korea but federation USA, playing US events 2011-2022 (chessgames.com, last updated Dec 2022); South Korea in FIDE now"
-# NOT VERIFIED: other players who moved to a region and are counted under their current federation for all years, for example
-# foreign-born players now listed under FRA, SGP, JPN or KOR (Villamayor, Paciencia, Liu Xiangyi, Tran Thanh Tu, Averbukh, Meric, Hoshino, Oka, Park Haneul ...).
-# FIDE's own transfer list could not be fetched by script. Add rows here when dates are found.
+36087114,"Matsumura, Cocoro",,,2022,"Competes for Japan since Sep 2023 (chessstats.app, from FIDE data); earlier games are not counted for Japan (ID block FRA). L4, 1 Dec 2026"
+,"Tran, Thanh Tu",,,2019,"Vietnam until he transferred to Japan in February 2020 (English Wikipedia; Tuoi Tre, Aug 2020). L4"
+1325353,"Schweizer, Samuel",,,2015,"Switzerland until he competed for Japan from Jun 2016 (chessstats.app). L4"
+1325361,"Schweizer, Simon",,,2015,"Same family and age as Samuel Schweizer; Switzerland in the 2015 national championship; the Japan date is ASSUMED to match Samuel's (Jun 2016). L4"
+427284,"Ivanov, Elizabeth",,,2023,"Competes for Japan since Aug 2024 (chessstats.app); before that England (ID block ENG). L4"
+2028255,"Averbukh, Alex",,,2011,"Ukraine-born; played in the USA (1999 US events); played for Japan at the 2012 Olympiad (olimpbase, chessgames); earlier years not counted for Japan; the exact transfer date was not found. L4"
+2137984,"Hoshino, Karen",,,2012,"ID block BRA; played for Japan's women at the 2014 Olympiad (olimpbase); the transfer date was not found, games up to 2012 are not counted for Japan. L4"
+,"Bibby, Simon",,,1999,"English; British team events in 1999 (365chess, chessgames); Japan champion 2002 and Japan at the 2004 Olympiad (Wikitia, a weak source). Games up to 1999 not counted for Japan. L4"
+2019531,"Eynula, Roza",,,2014,"USA until about 2015: she spent about five years in South Korea after college and played for Korea at the 2018 Olympiad; moved back to the USA in 2020 (her chess.com profile). Dates approximate. L4"
+2019531,"Eynula, Roza",KOR,2015,2020,"South Korea from about 2015 to 2020 (see above). L4"
+2019531,"Eynula, Roza",,2021,,"Back in the USA from 2020, so later games are not counted for South Korea. L4"
+# NOT VERIFIED (L4, 1 Dec 2026): flagged foreign-born players for Japan and South Korea whose transfer dates were not found: Moritani Sho, Kitagami Show, Katsuhara Osamu, Uesugi Shinsaku, Oka Tsukasa,
+# Jones Stephen, Schmidt Loren, Rolston Daniel Haruma (JPN); Meric Geoffrey, Park Haneul, Kim Benjamin (KOR). FIDE's own transfer list could not be fetched. Also unverified for FRA and SGP (accepted as they are, L4):
+# Villamayor, Paciencia, Liu Xiangyi ...

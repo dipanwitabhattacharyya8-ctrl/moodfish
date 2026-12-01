@@ -86,24 +86,30 @@ temperature_at_2600 = 25.0
 candidates = 6            # Stockfish MultiPV
 best_move_weight = 1.0    # L1: 1.0 = no damping of the engine's #1 move (the move follows Maia's odds); milestone 5 may use it
 
-# I3: the most a move may lose, as a function of the effective rating (base + phase ramp + form - tilt).
+# I3, re-fitted for L2: the most a move may lose, as a function of the effective rating (base + phase ramp + form - tilt).
 # Anchor ratings, interpolated linearly, held flat beyond the ends. Fatigue and warm-up add their cp.
-# Starting values (I3), twice the first guess. With these, base 1100 / 1500 / 1900 score 71% / 86% / 94% against Maia 1500: the limit
-# makes the rating a working lever. "Even" with Maia 1500 is out of reach for the limit alone (see HANDOFF.md); fine-tuning is milestone 5.
+# L2: the target is Maia's scale, base + 100 (about 64% against Maia at the base rating). After L1 (the move follows Maia's own odds) a
+# limit only trims Maia's worst moves, so the fit is loose: 4x the I3 starting values. Base 1000 / 1500 / 2200 scored 71% / 64% / 67.5%
+# against Maia at the same rating (100 games each, see HANDOFF.md): within about 50 rating points of the aim. The 700 anchor is a
+# loose limit (nothing is vetoed except moves that throw the game away) so the beginner preset can play as weakly as Maia does there.
+# With no limit at all, base 1500 scores about 59%; the ramp (+100 middlegame, +500 endgame) does most of the work. Fine-tuning is milestone 5.
 [veto.max_loss_cp.opening]
-1100 = 600
-1700 = 280
-2300 = 120
+700 = 3000
+1100 = 2400
+1700 = 1120
+2300 = 480
 
 [veto.max_loss_cp.middlegame]
-1100 = 700
-1700 = 320
-2300 = 140
+700 = 3400
+1100 = 2800
+1700 = 1280
+2300 = 560
 
 [veto.max_loss_cp.endgame]
-1100 = 500
-1700 = 200
-2300 = 80
+700 = 2600
+1100 = 2000
+1700 = 800
+2300 = 320
 
 [blunders]
 clean_game_chance = 0.5

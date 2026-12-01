@@ -543,3 +543,18 @@ def test_l3_session_form_moves_the_logged_rating_and_the_limit(cfg):
     bad = decide(MID.copy(), make_game(c, form=-100.0), c, FakeGrader(DEEP), base_elo=1500, maia=maia).details
     assert good["rating_effective"] - bad["rating_effective"] == 200
     assert good["limit_cp"] < bad["limit_cp"]                                            # better form = a tighter limit
+
+
+# ----- L2: the limit tables of the shipped config ------------------------------------
+
+def test_l2_every_phase_table_has_a_low_anchor_and_gets_tighter_with_rating():
+    from conftest import REPO
+    from moodfish.config import load_config
+    real = load_config(REPO / "config.toml", required=True)
+    for phase in ("opening", "middlegame", "endgame"):
+        table = real["veto"]["max_loss_cp"][phase]
+        ratings = sorted(int(k) for k in table)
+        assert ratings[0] <= 700 and ratings[-1] >= 2300
+        limits = [table[str(r)] if str(r) in table else table[r] for r in ratings]
+        assert limits == sorted(limits, reverse=True)           # a stronger player is allowed fewer centipawns of loss
+        assert veto_limit(real, phase, 600) >= veto_limit(real, phase, 1100) >= veto_limit(real, phase, 2300)
