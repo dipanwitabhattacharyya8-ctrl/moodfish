@@ -96,7 +96,7 @@ Starting values, to be tuned with the simulator (milestone 5):
 ### 5.3 Outputs
 
 - `data/blend_book.json`: an opening tree keyed by EPD (so transpositions match and the side to move counts). For each position where a 7-region player was to move, store the moves they played, with counts. Record only the region player's moves; the opponent's moves are just the path. Depth up to `max_ply` 30; drop nodes with fewer than `min_games` games.
-- **Region balancing:** every region gets equal total weight (configurable `region_weights`), so France and China don't drown out Malaysia or Japan. Smooth the weights so a region with only 3 games at a node can't dominate it.
+- **Region balancing:** every region gets equal total weight (configurable `region_weights`), so France and China don't drown out Malaysia or Japan. Smooth the weights so a region with only 3 games at a node can't dominate it. *(As built, the weights are equal at each position among the regions that have games there, which isn't equal overall. See Addendum I8.)*
 - `data/style.toml`: habit metrics for the blend compared with a baseline of general master games:
   - castling timing;
   - queen trades by move 25;
@@ -894,9 +894,92 @@ F1's deliberate miss takes Maia's top K non-mating moves from Maia's probabiliti
 
 - **Milestones 9.5–9.7:** the review proposes cutting them to two items (account and outcome labels; a detector loop), and dropping the v2 memory store, the seed sweep, the Stockfish cache and the rating-distribution check. The definitions of these items are still missing from this brief.
 - **Detector loop:** the review suggests moving it to right after milestone 3, so that it can judge the corpus.
-- **Retraining (milestone 6, a locked decision):** the review suggests cutting it. Decide after milestone 5.
+- ~~**Retraining (milestone 6, a locked decision):** the review suggests cutting it. Decide after milestone 5.~~ Settled in Addendum I8: retraining stays.
 - **Novelty:** measure only the distance from the repertoire until a human profile corpus exists.
 - **Long think, then a mediocre move:** keep A4's mechanism until milestone 3.5's test shows whether complexity-linked think times produce the pattern on their own.
 - **Repertoires:** draw them from the blended book.
 - **Profile filter test (C18):** replace "rejects at least 2%" with a false-positive rate under 1% on master games, plus a separate check of 0.5–2% rejections on mixed online games.
 - **Large across-session run** (about 9,000 games, roughly 5 hours): keep it optional, for before a corpus is frozen.
+
+---
+
+## Addendum I: fixes before milestone 3.5 (1 Dec 2026)
+
+> From reviewing the milestone 2 and 3 results with the user and an outside reviewer. These supersede earlier text where they differ. Do them before milestone 3.5, in this order: I2, I3, I5, I4, I6, I7.
+
+### I1. Why: one cause behind several symptoms
+
+Until now (D4), Stockfish drew up the shortlist (its top moves inside a fixed window), and Maia only re-weighted it. So every ordinary move was engine-approved:
+- Moodfish plays at about 2450 against an aim of about 1700 (Maia's and Stockfish's scales agree), and it beats Maia 1100–1900 in 98–99% of games;
+- it loses 29 cp a move in the middlegame, which is master level;
+- it makes almost no small mistakes;
+- form, tilt and session effects barely reach the moves.
+
+Section 2's locked rule is the other way round: Maia proposes, and Stockfish vetoes moves that are too bad.
+
+### I2. First, test Maia's rating knob
+
+Use 1,000 fixed positions from earlier runs, and Maia at 1100, 1500, 1600, 1700, 1800, 1900 and 2300. Report:
+- how far apart the move distributions of neighbouring ratings are: total variation distance, and how often the top move changes;
+- the expected Stockfish loss of Maia's move at each rating: judge Maia's top 5 moves at depth 12, weighted by probability.
+
+If neighbouring ratings barely differ, say so plainly. Then the rating-based limit in I3 becomes the main lever for strength, form and tilt. Carry on with I3 either way.
+
+### I3. Maia proposes; the limit depends on the rating (replaces D4's normal-move rule until 3.5)
+
+- Sample K = `selection.candidate_set_size` (3) distinct moves from Maia at the effective rating, using the seeded `maia` stream. Score them with Stockfish (`root_moves`, phase depth).
+- Keep the moves within the limit. Choose among them by Maia's probability × style weights, damping Stockfish's top move by `best_move_weight`.
+- If none is within the limit, go down Maia's list for its most likely move within the limit. If there is none, play Stockfish's best move. Log `selection_fallback`.
+- The limit: `max_loss_cp` for each phase becomes a function of the effective rating. Give each phase a table of anchor ratings in the config (for example 1100, 1700 and 2300), interpolated linearly between anchors and held flat beyond the ends.
+  - Fatigue and warm-up still add their cp.
+  - Tilt and form now act through the rating, so set `tilt.veto_extra_cp` to 0 unless tilt still doesn't show.
+- Starting values: fit roughly so that Moodfish with a base rating of 1500 scores about even against Maia 1500. Fine-tuning is milestone 5.
+- At low ratings the limit may pass 150 cp, so ordinary moves may then lose 150 cp or more. Report those as ordinary mistakes, separately from the dice blunders (H3 is unchanged).
+- What to expect: the middlegame will change most. The endgame may stay the most accurate phase, by design (the endgame ramp).
+- At milestone 3.5 this becomes A5's candidate set, which adds the consult step and the in-distribution test.
+
+### I4. Re-baseline milestone 2 after I3
+
+The earlier tuning ran on an engine about 800 points too strong, so re-baseline everything rather than just re-checking it:
+- re-tune each preset's blunder roll rate to its target (F3), with 200 games per preset;
+- re-measure the find roll, form, tilt, session correlation, mate misses and mistake rates.
+
+Save the default preset's run as `reports/baseline-before-3.5`, the new reference.
+
+### I5. Report changes
+
+- **Sessions:** judge "games within a session go together", and the across-session check, on play: per-game loss adjusted for opponent and colour. The form setting is correlated by design, so show it only as a detail.
+- **Judge:** depth 12 for every move. Re-judge at depth 20 every move the quick judge rates as losing 100 cp or more, and use the deeper figure.
+- **Maia as the human yardstick:** in runs against Maia, judge Maia's moves too. Show Maia's rates of 50–150 cp and 150+ cp losses at each rating next to Moodfish's.
+- **Book:** show the ply where each game leaves the book, and why: the opponent's move isn't in the book, the book ran out, or the line fell below the minimum-games cut-off.
+- **Warnings:** list every warning by name in the summary.
+- **Mate misses:**
+  - label each one `mate_kept` or `mate_lost`, judged at depth 20;
+  - on the mate-test positions, show how often Maia at the same rating plays the fastest mate, a slower mate, or no mate, next to Moodfish's split;
+  - report only; no tuning.
+
+### I6. Player attribution
+
+- First check whether the game headers in the Gigabase, TWIC or Lichess files record a player's federation at the time of the game (for example `WhiteFed`, `WhiteTeam` or `WhiteCountry`). Where they do, use it.
+- Audit the 20 busiest players in each region for federation changes. Web lookups are fine. Add exceptions as needed.
+- Measure the error that remains. Sample 200 random France-labelled games and 50 each from Singapore, Japan and South Korea, and check each player's federation at the time of the game. Report the error rate per region, with its interval.
+- If exceptions change, rebuild the corpus, the book and the report.
+
+### I7. Smaller items
+
+- **The mate setting, defined:** `find_mate_probability` is the chance of playing a mating move that Moodfish's own search sees. A miss is chosen from Maia's top non-mating moves, so it may still leave a slower mate that only a deeper search finds, as happens with human players.
+- **Player list:** drop the birth-year column from `data/players_west_bengal.csv`. Keep names, FIDE IDs, titles and sources.
+- **Milestone 3 summary:** commit it as `reports/milestone-3-summary.md`, with rounded totals, credits and no game content. The corpus report stays private.
+- **Preset mate settings:** keep the guessed values until milestone 5.
+
+### I8. Plan changes
+
+- **Retraining stays (milestone 6, as locked).**
+  - The measured style weights are near neutral, so base Maia shows no regional style. Retraining is the only planned route to a regional playing style beyond the openings.
+  - Its own evaluation measures style directly: move-matching accuracy on held-out region games, compared with base Maia.
+  - This settles Addendum H's pending item.
+- **Order:** retraining changes Maia's choices, so final strength tuning (milestone 5) moves after retraining. The new order is 3.5, 4, 6, 5, then 9.5–9.7 once they're defined.
+- **Region weighting, stated plainly:**
+  - Section 5.3's equal weights apply at each position among the regions that have games there.
+  - Thin regions have no games at most positions, so in practice France and China dominate the book, and South Korea, Japan, Singapore and Malaysia contribute little. The local corpus report has the shares.
+  - This is the blend the data supports. It isn't equal overall.
