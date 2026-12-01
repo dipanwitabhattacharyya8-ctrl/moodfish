@@ -952,3 +952,46 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 - Re-run I4's preset runs. Re-tune the blunder roll rates if L1 moved them, and save the default run as `reports/baseline-before-3.5`, replacing the current one.
 - Report each preset's strength on both scales against its aim, the mood check, the mistake rates next to Maia's, and the attribution error rates. Then stop with a plain-English summary. Don't start 3.5.
 - Unchanged: the 90-second watchdog, and `tilt.veto_extra_cp` at 0 (tilt's size is for milestone 5).
+
+---
+
+## Addendum M: labels, checks and prototypes (1 Dec 2026)
+
+> From the user and the outside reviewer, after Addendum L's first results. These add to L without changing its steps; the session running L doesn't need to act on them.
+
+### M1. Strength labels
+
+- Anywhere a rating is shown to the user (app levels, settings, report summaries), show the playing strength: base + 100, as one number with a note, for example "Club player: about 1700, stronger in endgames". The `BaseElo` option itself is unchanged.
+
+### M2. Session spread
+
+- The test report shows how widely sessions differ: the spread of each session's average effective rating and of each session's performance, next to `session_form_sd_elo`.
+
+### M3. Retraining checks (milestone 6)
+
+- The measure is section 5.4's: top-1 move match on held-out region games, compared with base Maia.
+- **Stopping point:** after about an hour of training, the retrained model must be at least 0.5 percentage points ahead of base Maia. If not, stop and report.
+- **Pass:** at least 1 point ahead overall, and no region worse than base Maia.
+- These numbers are provisional; revisit them before milestone 6.
+
+### M4. Strength tolerance
+
+- Addendum L keeps "within about 100 points of the aim". Milestone 5's final tuning targets within about 50.
+
+### M5. Beginner preset
+
+- If L5 still shows the beginner preset about 50 or more points above its aim, lower its base by that amount. Don't raise the blunder rate to fix strength: it has its own target (F3).
+
+### M6. Prototypes outside the repo
+
+- These live outside the repo and aren't part of the build:
+  - the Moodfish app, `X:\moodfish-play`: a PyInstaller window that runs a frozen engine copy over UCI, with a desktop shortcut;
+  - the next-move page, `X:\moodfish-next-move`: a local page where hand-set positions count as move 20;
+  - frozen engine copies `X:\moodfish-frozen-i`, `-l1` and `-l2`.
+- Take a new frozen copy after each job. Don't change the copies or the app from inside the repo.
+- Piece images (`X:\moodfish-assets`, the app's `custom-pieces`) are never committed.
+- Milestone 4 will be redefined around the app before it starts.
+
+### M7. Known issue
+
+- `test_session_form_is_spread_as_configured` still expects a spread of about 50. L3 raised `session_form_sd_elo` to 100 (measured 107), so update the test to the configured value if L5 hasn't already.
