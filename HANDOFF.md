@@ -143,6 +143,9 @@ Unchanged: 90 s watchdog; `tilt.veto_extra_cp` stays 0.
 
 ### Progress log for Addendum L (newest last)
 - Merged origin/main (Addenda J, K, L); plan written.
+- **Frozen copy for the user to play** (asked for in the middle of L1; the engine at the end of Addendum I, commit d5dda5c): `X:\moodfish-frozen-i` (outside the repo, not committed), own `.venv`,
+  own copies of `datalend_book.json` and `data\style.toml` (so L4's rebuild cannot change it), own session file; it reads the main project's `.venv-maia` and `models\maia3-23m.pt` (never changed by this job).
+  Engine: `X:\moodfish-frozen-i\.venv\Scripts\moodfish.exe`. Smoke-tested over UCI (book move, Maia-proposed move). **Do not change anything in that folder during this job.** See `FROZEN.txt` there.
 
 ### Open points from milestone 3
 1. Sacrifices (a habit metric in 5.3) are not measured: it needs Stockfish evals. The engine has no sacrifice weight anyway.
