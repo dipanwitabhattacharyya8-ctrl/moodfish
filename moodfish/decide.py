@@ -1,8 +1,9 @@
 """Choosing the move to play (BUILD_BRIEF section 3, with Addenda D, E and F).
 
 Stockfish judges moves; Maia says how likely a human at the current level is to play
-each one. Until milestone 3.5 (D4), normal moves come from Stockfish's candidates inside
-the veto window, weighted by Maia. Blunders (H3) come first from Maia: the most likely move
+each one. Until milestone 3.5, normal moves follow Maia's own odds (I3, L1): Maia draws
+three moves, the first is the one it intends, and Stockfish vetoes any that lose more than
+the rating's limit (a backup, then fallbacks). Blunders (H3) come first from Maia: the most likely move
 in the blunder loss band that Maia gives at least `blunders.maia_min_prob`; if none
 qualifies, from "glance" candidates (moves a depth 1-2 search likes but the full search
 refutes), taking the one Maia rates most likely. A forced mate is found with
@@ -316,45 +317,53 @@ def decide(
     return Decision(chosen.move, kind, phase, elo, window, chosen, details)
 
 
-def sample_distinct(probs: dict, k: int, rng: random.Random) -> list[chess.Move]:
-    """k distinct moves drawn without replacement, each draw proportional to Maia's probability."""
-    moves = sorted(probs, key=lambda m: m.uci())
-    weights = [max(probs[m], 0.0) for m in moves]
+def sample_distinct(weights: dict, k: int, rng: random.Random) -> list[chess.Move]:
+    """k distinct moves drawn without replacement, each draw proportional to its weight. The first move
+    drawn is the one the player intends to play (L1)."""
+    moves = sorted(weights, key=lambda m: m.uci())
+    w = [max(weights[m], 0.0) for m in moves]
     out = []
-    while moves and len(out) < k and sum(weights) > 0:
-        i = rng.choices(range(len(moves)), weights=weights)[0]
+    while moves and len(out) < k and sum(w) > 0:
+        i = rng.choices(range(len(moves)), weights=w)[0]
         out.append(moves.pop(i))
-        weights.pop(i)
+        w.pop(i)
     return out
 
 
 def maia_proposes(board, cands, best, probs, cfg, grader, streams, consult, window, phase, depth,
                   think_time, details):
-    """I3 (until A5 at milestone 3.5): Maia proposes, Stockfish vetoes by the rating's limit.
+    """L1 (until A5 at milestone 3.5): Maia proposes, and the move it intends is played.
 
-    Sample K distinct moves from Maia at the effective rating (the seeded `maia` stream) and score them
-    with Stockfish. Of those inside the limit choose by Maia's probability x style, damping Stockfish's top
-    move. If none is inside, go down Maia's list for its most likely move inside the limit; if there is
-    none, play Stockfish's best move. Returns (candidate, kind) and logs the set and any fallback."""
+    Draw K distinct moves from Maia at the effective rating (the seeded `maia` stream), each draw by Maia's
+    probability x style weight (x `best_move_weight` for Stockfish's top move, 1.0 = no damping). The first
+    draw is the intended move; Stockfish scores all K. If the intended move is inside the limit, play it. If not,
+    play the likelier of the other drawn moves that is inside. If none is inside, go down Maia's list for its
+    most likely move inside the limit; if there is none, play Stockfish's best move. Returns (candidate, kind)
+    and logs the set, which move was played from it and any fallback."""
     k = cfg["selection"]["candidate_set_size"]
-    sampled = sample_distinct(probs, k, streams["maia"])
+
+    def weight(m: chess.Move) -> float:
+        w = (probs.get(m, 0.0) + 1e-6) * style_weight(cfg, board, m, phase)
+        return w * cfg["veto"]["best_move_weight"] if m == best.move else w
+
+    sampled = sample_distinct({m: weight(m) for m in probs}, k, streams["maia"])
     scored = {c.move: c for c in cands}
     score_time = 0.3 * think_time if think_time else None
     scored.update(score_moves(board, [m for m in sampled if m not in scored], grader, depth, score_time))
-    details["candidate_set"] = [m.uci() for m in sampled]
+    details["candidate_set"] = [m.uci() for m in sampled]  # the first is the move Maia intended
 
     def inside(c: Candidate) -> bool:
         return (not consult) or best.cp - c.cp <= window  # not consulting = not checking the engine's verdict
 
-    ok = [scored[m] for m in sampled if m in scored and inside(scored[m])]
-    if ok:
-        weights = []
-        for c in ok:
-            w = (probs.get(c.move, 0.0) + 1e-6) * style_weight(cfg, board, c.move, phase)
-            weights.append(w * cfg["veto"]["best_move_weight"] if c.move == best.move else w)
-        return streams["rejection"].choices(ok, weights=weights)[0], "normal"
+    if sampled and sampled[0] in scored and inside(scored[sampled[0]]):
+        details["selection"] = "intended"
+        return scored[sampled[0]], "normal"
+    backups = [m for m in sampled[1:] if m in scored and inside(scored[m])]
+    if backups:
+        details["selection"] = "backup"
+        return scored[max(backups, key=lambda m: (weight(m), m.uci()))], "normal"
 
-    # Nothing sampled is inside the limit: Maia's next most likely moves, in order.
+    # Nothing drawn is inside the limit: Maia's next most likely moves, in order.
     rest = sorted((m for m in probs if m not in sampled), key=lambda m: (-probs[m], m.uci()))
     for i in range(0, min(len(rest), 24), 6):
         batch = rest[i:i + 6]

@@ -474,3 +474,41 @@ def test_i3_the_sample_uses_the_seeded_maia_stream(cfg):
     a = [decide(MID.copy(), make_game(cfg, s), cfg, FakeGrader(DEEP), maia=maia).details["candidate_set"] for s in range(20)]
     b = [decide(MID.copy(), make_game(cfg, s), cfg, FakeGrader(DEEP), maia=maia).details["candidate_set"] for s in range(20)]
     assert a == b and len({tuple(x) for x in a}) > 5
+
+
+# ----- L1: the played move follows Maia's own odds ---------------------------------
+
+def test_l1_the_first_move_drawn_is_the_one_played_when_it_is_inside_the_limit(cfg):
+    # All three likely moves are inside the 100 cp limit (e1g1 40, a2a3 25, h2h3 10): the play must follow Maia's odds
+    # (0.5 / 0.3 / 0.2), not favour its top move by choosing among the three again.
+    maia = fake_maia({"e1g1": 0.5, "a2a3": 0.3, "h2h3": 0.2}, rest=0.0)
+    counts = collections.Counter()
+    n = 900
+    for s in range(n):
+        d = decide(MID.copy(), make_game(cfg, s), cfg, FakeGrader(DEEP), maia=maia)
+        assert d.kind == "normal" and d.details["selection"] == "intended"
+        assert d.move.uci() == d.details["candidate_set"][0]
+        counts[d.move.uci()] += 1
+    assert abs(counts["e1g1"] / n - 0.5) < 0.06 and abs(counts["a2a3"] / n - 0.3) < 0.06 and abs(counts["h2h3"] / n - 0.2) < 0.06
+
+
+def test_l1_a_costly_first_draw_is_replaced_by_the_likelier_backup(cfg):
+    # f3e5 (160 cp) is outside the limit. When it is drawn first, the likelier of the other two inside the limit is played.
+    maia = fake_maia({"f3e5": 0.6, "e1g1": 0.25, "a2a3": 0.1, "h2h3": 0.05}, rest=0.0)
+    saw_backup = 0
+    for s in range(300):
+        d = decide(MID.copy(), make_game(cfg, s), cfg, FakeGrader(DEEP), maia=maia)
+        chosen_set = d.details["candidate_set"]
+        assert d.move.uci() != "f3e5" and d.kind == "normal"
+        if chosen_set[0] == "f3e5":
+            saw_backup += 1
+            assert d.details["selection"] == "backup"
+            others = [m for m in chosen_set[1:] if m in ("e1g1", "a2a3", "h2h3")]
+            assert d.move.uci() == max(others, key=lambda m: {"e1g1": 0.25, "a2a3": 0.1, "h2h3": 0.05}[m])
+        else:
+            assert d.details["selection"] == "intended" and d.move.uci() == chosen_set[0]
+    assert saw_backup > 50
+
+
+def test_l1_best_move_weight_defaults_to_no_damping(cfg):
+    assert cfg["veto"]["best_move_weight"] == 1.0

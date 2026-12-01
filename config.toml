@@ -84,7 +84,7 @@ temperature_at_2600 = 25.0
 
 [veto]
 candidates = 6            # Stockfish MultiPV
-best_move_weight = 0.7    # damp the engine's #1 move
+best_move_weight = 1.0    # L1: 1.0 = no damping of the engine's #1 move (the move follows Maia's odds); milestone 5 may use it
 
 # I3: the most a move may lose, as a function of the effective rating (base + phase ramp + form - tilt).
 # Anchor ratings, interpolated linearly, held flat beyond the ends. Fatigue and warm-up add their cp.

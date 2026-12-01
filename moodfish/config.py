@@ -74,7 +74,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "veto": {
         "candidates": 6,
-        "best_move_weight": 0.7,
+        "best_move_weight": 1.0,
         # I3: a number (the same limit at every rating) or a table {"1100": cp, "1700": cp, "2300": cp} of anchor ratings,
         # interpolated linearly and held flat beyond the ends.
         "max_loss_cp": {"opening": 80, "middlegame": 100, "endgame": 40},
