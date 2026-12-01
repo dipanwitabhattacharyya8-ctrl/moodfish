@@ -26,6 +26,10 @@ fide_id,name,region,from,to,note
 2019531,"Eynula, Roza",,,2014,"USA until about 2015: she spent about five years in South Korea after college and played for Korea at the 2018 Olympiad; moved back to the USA in 2020 (her chess.com profile). Dates approximate. L4"
 2019531,"Eynula, Roza",KOR,2015,2020,"South Korea from about 2015 to 2020 (see above). L4"
 2019531,"Eynula, Roza",,2021,,"Back in the USA from 2020, so later games are not counted for South Korea. L4"
-# NOT VERIFIED (L4, 1 Dec 2026): flagged foreign-born players for Japan and South Korea whose transfer dates were not found: Moritani Sho, Kitagami Show, Katsuhara Osamu, Uesugi Shinsaku, Oka Tsukasa,
-# Jones Stephen, Schmidt Loren, Rolston Daniel Haruma (JPN); Meric Geoffrey, Park Haneul, Kim Benjamin (KOR). FIDE's own transfer list could not be fetched. Also unverified for FRA and SGP (accepted as they are, L4):
+,"Dryglas, Maciej",,,2024,"Poland (earlier Maciej Janiszewski) until he competed for Japan from Aug 2025 (chessstats.app). L4"
+24173860,"Khan, Anastasiia",,,2021,"Russia until she competed for South Korea from Jun 2022 (chessstats.app; its national-rank history is filled back, so the date is the transfer). L4"
+413003,"Song, Jinwoo",,,2005,"Competes for South Korea since Apr 2006 (chessstats.app); the ID block is England. L4"
+2018667,"Kitagami, Show",JPN,,,"Verified as Japan: listed under Japan in 1994-96 (olimpbase), a Japan federation player in chessgames and FIDE, though he played mostly in US events. L4"
+# NOT VERIFIED (L4, 1 Dec 2026): flagged foreign-born players for Japan and South Korea whose transfer dates were not found: Moritani Sho, Katsuhara Osamu, Uesugi Shinsaku, Oka Tsukasa,
+# Jones Stephen, Schmidt Loren, Rolston Daniel Haruma (JPN); Meric Geoffrey, Park Haneul (born in Mongolia), Kim Benjamin (KOR). FIDE's own transfer list could not be fetched. Also unverified for FRA and SGP (accepted as they are, L4):
 # Villamayor, Paciencia, Liu Xiangyi ...
