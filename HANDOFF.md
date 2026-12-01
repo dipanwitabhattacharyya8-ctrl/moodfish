@@ -1,5 +1,5 @@
-**Current state (1 Dec 2026, evening): Addendum L (L1-L5) is done and pushed on `milestone-1-core-engine`; Addenda J and K are merged (J: for fun, the cheat-detector parts parked; K: game review is milestone 3.6, not built).
-Milestone 3.5 is NOT started.** Read "Job after Addendum L" below for what changed and the decisions waiting for the user (form still does not reach play; strong sits 123 above its aim; unfinished attribution lookups; the frozen-copy refresh and the cancelled next-move tool).
+**Current state (1 Dec 2026, night): Addendum L (L1-L5) is done and pushed; Addenda J, K, M and N are merged from main (last merge f9c9ca9). The user's answers to L's open questions are in Addendum N and listed under "Decisions from the user (Addendum N)" below.
+Milestone 3.5 is NOT started. The next engine job is N3 (moods also change how often Moodfish slips), which the user said not to build yet.**
 
 # Handoff
 
@@ -132,6 +132,18 @@ Order: I2, I3, I5, I4, I6, I7. **Do not start milestone 3.5.** Commit, push and 
 - **Addendum I as a whole is done. Milestone 3.5 is not started.** Decisions needed are listed in the final summary: (1) accept I3's result that base 1500 is not "about even" with Maia 1500 (K=3 sharpening + the +500 endgame ramp
   keep Moodfish ahead), or set K=1 and/or cut the ramp; (2) form and session effects do not reach play (r about 0.03): widen `session_form_sd_elo` or let session form move the limit; (3) Japan and South Korea attribution still
   has unchecked foreign-born players.
+
+## Decisions from the user (Addendum N, merged 1 Dec 2026; answers to the open questions in the L5 summary)
+1. **Strong preset: accepted for now** (2423 against an aim of 2300; 2352 with no limit). Milestone 5 lowers its base by about 100 (N2). Do **not** shrink the endgame ramp ("strong at the end" is the design). Until then, levels above about 2000 play stronger than their labels.
+2. **Moods: neither option I offered** (a tighter limit table, or another channel for form). N3 instead makes one mood value per session drive both the rating offset and the per-game blunder chance (a session one spread below average slips about 1.5 times as often, one above about two-thirds as often; the multiplier is
+   normalised so its average over sessions is exactly 1; the share of games with a blunder must stay on F3's targets; log the rating offset and the slip multiplier per game; report the blunder-share error range over sessions; re-measure the within-session check, target r above 0.2). **That is the next engine job. Not built.**
+3. **Frozen copies:** `X:\moodfish-frozen-i`, `-l1` and `-l2` are left as they are. **`X:\moodfish-frozen-l5` was made** from 65a37e1 (L1 to L5) the same way as frozen-l2 (git archive, own `.venv`, own copies of L4's rebuilt `data\blend_book.json` and `data\style.toml`, own session file; Maia read from the main project, read only;
+   see `FROZEN.txt` there). Engine: `X:\moodfish-frozen-l5\.venv\Scripts\moodfish.exe`. Its own test run: 172 of 174 pass; the two that fail (`test_book_moves_must_be_in_the_book`, `test_debug_and_log_file`) assume the small sample book, and the copy uses the blended book as the earlier copies do
+   (both pass against the plain commit config in a scratch folder, and the main repo's 174 pass). A UCI smoke test shows a book move, then a Maia-proposed move with `selection: intended` and the new rating and limit fields. **The app, the next-move page and the website were NOT switched to it**; N4 says to switch only after the sessions
+   currently working on them have finished.
+4. **Next-move page:** it is **finished and in use** (N5), not cancelled and not half-done as the entry below says: another session completed it. It lives outside the repo (`X:\moodfish-next-move`), as do the app (`X:\moodfish-play`) and the private site (`X:\moodfish-online`, N1); Full power (Stockfish 19 at full settings) is being added to the app and the page.
+   The "next move tool" entry under the progress log is history only. I did not touch those folders. The earlier line "the frozen copy was NOT updated" in the L5 entry is superseded by item 3.
+5. New in the brief from main (read before the next job): Addendum M (labels, checks, prototypes) and N (N1 private site for friends and engine duels with Full power; N2-N5 above).
 
 ## Job after Addendum I: Addendum L (started 1 Dec 2026, afternoon; merged origin/main with Addenda J, K, L)
 Context: J = Moodfish is for fun, cheat-detector parts parked (nothing new for them); K = game review is milestone 3.6 (**not built**); L = this job.
