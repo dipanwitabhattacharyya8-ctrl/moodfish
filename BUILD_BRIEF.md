@@ -21,7 +21,7 @@ suggests human-like moves. Our code decides which move is actually played.
 
 | Topic | Decision |
 |---|---|
-| Use | Offline only: generates labelled games for building and testing a cheat detector (MOODFISH-RT, Addendum A) and can be played locally in a chess app. Never used in online games against people |
+| Use | Offline only, for fun: a human-like engine played locally in a chess app. It can also generate simulated games (Addenda A and J). Cheat-detector work is parked (Addendum J). Never used in online games against people |
 | Foundation | Wrapper engine: our program speaks UCI to the chess GUI and decides moves; Stockfish and Maia are tools it calls |
 | Language | Python 3.11+ with `python-chess` |
 | Human-like moves | Maia-3 proposes; Stockfish vetoes moves too far below the best one |
@@ -207,7 +207,7 @@ Starting values, to be tuned with the simulator (milestone 5):
 
 ### A0. Use (user decision)
 
-MOODFISH-RT runs offline only. It generates simulated, labelled games for building and testing a cheat detector, and the engine can still be played locally in a chess app on the user's PC. It is never used in online games against people.
+Changed in Addendum J1. MOODFISH-RT runs offline only. Moodfish is for fun, played locally in a chess app on the user's PC, and it can also generate simulated games. Building a cheat detector is no longer a goal; those parts are parked (J2). It is never used in online games against people.
 
 ### How this addendum's references map onto this brief
 
@@ -454,6 +454,8 @@ Acceptance tests (derived from the delta's requirements):
 ## Addendum C: build order v1.5 and acceptance tests (C17–C18)
 
 > Appended on 30 Nov 2026 at the user's request. C17 and C18 are the user's text, with light formatting only. They refer to items C1–C13, build steps 9.5–9.7, "v1.5" and a "v2 memory store", none of which are in this brief yet. Ask the user for the definitions of C1–C16 before starting step 9.5.
+>
+> **Parked by Addendum J2 (1 Dec 2026):** don't build steps 9.5–9.7. J2 lists the few items that aren't decided yet.
 
 ### How these references map onto this brief
 
@@ -739,6 +741,8 @@ F1's deliberate miss takes Maia's top K non-mating moves from Maia's probabiliti
 
 ### Pending the user's decision (don't act on these)
 
+> Settled or parked by Addendum J (see J5). Kept here for the record.
+
 - **Milestones 9.5–9.7:** the review proposes cutting them to two items (account and outcome labels; a detector loop), and dropping the v2 memory store, the seed sweep, the Stockfish cache and the rating-distribution check. The definitions of these items are still missing from this brief.
 - **Detector loop:** the review suggests moving it to right after milestone 3, so that it can judge the corpus.
 - ~~**Retraining (milestone 6, a locked decision):** the review suggests cutting it. Decide after milestone 5.~~ Settled in Addendum I8: retraining stays.
@@ -830,3 +834,53 @@ Save the default preset's run as `reports/baseline-before-3.5`, the new referenc
   - Section 5.3's equal weights apply at each position among the regions that have games there.
   - Thin regions have no games at most positions, so in practice France and China dominate the book, and South Korea, Japan, Singapore and Malaysia contribute little. The local corpus report has the shares.
   - This is the blend the data supports. It isn't equal overall.
+
+---
+
+## Addendum J: purpose and parked parts (1 Dec 2026)
+
+> From the user, after Addendum I. These supersede earlier text where they differ, including section 2's "Use" row and A0. Addendum I is unchanged: finish it first.
+
+### J1. Purpose
+
+- Moodfish is a human-like engine for fun, played offline in a chess app on the user's PC.
+- MOODFISH-RT's simulation features stay because the user likes them: repertoires, the clock, think times and sessions.
+- Building a cheat detector is no longer a goal. Its parts are parked (J2).
+- Offline only, as before: never used in online games against people.
+
+### J2. Parked: don't build these
+
+Parked means the text stays in this brief for later, nothing new is built for it, and code that already exists stays as it is.
+
+- **Consult policies (M6).** Stockfish checks every move: keep `consult_rate` at 1.0, as now (D5). A10 step 4 always consults, so A5 step 5 never runs.
+- **The in-distribution test** (`in_distribution`). The fallback stays as I3 sets it: Maia's most likely move within the limit, otherwise Stockfish's best move.
+- **The residual report** (A14).
+- **Archetypes beyond the default player:** `repertoire_narrow`, `repertoire_varied`, `slow_thinker` and `fast_blitzer` (A12). The strength presets (beginner, default, strong) aren't archetypes, so they stay.
+- **The human profile corpus.**
+- **Steps 9.5–9.7:** account labels (C2), outcome labels (C3), the profile filter (C4) and its C18 test, the detector loop (C1), the rating blend (C5), the rating-distribution check (C12) and the seed sweep (C7).
+
+Not decided yet, so don't build them: log-normal timing (C6), config validation (C8), the Stockfish cache and parallelism (C9), reference-detector agreement (C11), autocorrelation (C13) and the v2 memory store.
+
+### J3. Milestone 3.5, as kept
+
+- **Repertoires (A2),** drawn from the blended book.
+- **Clock (A3).**
+- **Think time (A4),** including the long think followed by a mediocre move. As A10 step 7 says, that move is chosen within the candidate set, so `chosen_move ∈ candidate_set` still holds.
+- **Novelty (A6):** only the distance from the repertoire lines.
+- **Candidate set:** as I3 builds it, with A5's novelty widening and A3's time-trouble widening added to the limit.
+- A9's labels and A11's tests apply.
+- **To settle with the user before 3.5 starts:**
+  - how to measure how complicated a position is (A4's think times and A10's `complexity_bin`);
+  - what replaces `in_distribution` in A4's endgame rule.
+
+### J4. Rating scales
+
+- Rating labels in generated games use Maia's (Lichess) scale, which `base_elo` and the effective rating already use. Name the scale in the label.
+- Every report that shows ratings names each rating's scale at the top. If a comparison mixes scales, raise the named warning `rating_scale_mismatch`.
+- Whether to add an approximate FIDE rating is parked with the human profile corpus.
+
+### J5. What this settles
+
+- **Addendum H's pending items:** J3 settles novelty, the long think and repertoires. J2 parks the 9.5–9.7 cut, the move of the detector loop and the profile-filter test. The large across-session run stays optional.
+- **Definitions still owed by the outside reviewer** are no longer needed, except for the items J2 hasn't decided.
+- **Order:** finish Addendum I, then 3.5, 4, 6 and 5.
