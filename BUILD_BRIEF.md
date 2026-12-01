@@ -912,3 +912,43 @@ Not decided yet, so don't build them: log-normal timing (C6), config validation 
 - **Fact check on every narration:** pick out every move and square it mentions and check each against the facts it was given. If any doesn't match, drop the narration and show the code's plain sentence instead. In testing, if more than 5% of narrations fail, the model isn't suitable.
 - **Judging the wording:** the user reads 20 sample reviews and scores clarity and tone from 1 to 5. If the average is below 3, try the fine-tune fallback.
 - **Fine-tune fallback:** a LoRA on Qwen3.5-4B, which fits the 16 GB card at full precision (train on Linux, like Maia's retraining). It needs a set of example explanations first. Keep it only if it beats the 9B on the same 20 games.
+
+---
+
+## Addendum L: fixes after Addendum I (1 Dec 2026)
+
+> From reviewing Addendum I's results with the user and the outside reviewer. Do these before milestone 3.5, in this order. They supersede earlier text where they differ, including I3's way of choosing among the candidates and its "about even" target.
+
+### L1. Pick the move by Maia's own odds
+
+Choosing among Maia's three suggestions by their probabilities favours its top move more often than real players play it. In I3's tests this was worth about 13 points of score. So:
+
+- Maia still proposes K = 3 distinct moves at the effective rating, from the seeded `maia` stream. The first one drawn, by Maia's probabilities × style weights, is the move it intends to play.
+- Stockfish scores all three. If the intended move is within the limit, play it.
+- If not, play the likelier of the other two that is within the limit. If neither is, use I3's fallbacks (Maia's likeliest move within the limit, then Stockfish's best) and log `selection_fallback`.
+- `best_move_weight` defaults to 1.0 (no damping of Stockfish's top move), since the move now follows Maia's odds. Milestone 5 may use it.
+- Unchanged: blunders (H3, with D4's swap into the set), the mate find roll (F1), and `chosen_move ∈ candidate_set`.
+
+### L2. Strength target and limits
+
+- The target is the report's aim on Maia's scale: base rating + the middlegame ramp (100). The default preset (base 1600) aims at about 1700, beginner (1000) at about 1100 and strong (2200) at about 2300. Equivalently, at base X Moodfish should score about 64% against Maia X. This replaces I3's "about even".
+- Stockfish's scale stays in the report as a detail, named as such (J4).
+- Extend I2's probe down to 700 to see how Maia behaves below 1100. Add a low anchor (for example 700) to each phase's limit table, so the beginner preset can play weakly enough.
+- After L1, re-fit the anchors so each preset lands within about 100 points of its aim. Fine-tuning stays in milestone 5.
+
+### L3. Moods
+
+- Log on every move the effective rating and the limit actually applied, with their parts: base, phase ramp, session form, fatigue or warm-up, and tilt. Check that session form changes them.
+- Raise `session_form_sd_elo` from 50 to 100 (section 4 first allowed ±150).
+- Measure the within-session check on play over about 600 games (around 100 sessions). The target stays r > 0.2. If it still falls short, try 150 and report both. Go no higher.
+
+### L4. Japan and South Korea attribution
+
+- Hand-check the flagged foreign-born players for Japan and South Korea, in about 30 minutes at most. Add exceptions, rebuild the corpus, book and report if anything changed, and report the new error rates.
+- Accept the France and Singapore results as they are.
+
+### L5. Re-baseline, then stop
+
+- Re-run I4's preset runs. Re-tune the blunder roll rates if L1 moved them, and save the default run as `reports/baseline-before-3.5`, replacing the current one.
+- Report each preset's strength on both scales against its aim, the mood check, the mistake rates next to Maia's, and the attribution error rates. Then stop with a plain-English summary. Don't start 3.5.
+- Unchanged: the 90-second watchdog, and `tilt.veto_extra_cp` at 0 (tilt's size is for milestone 5).
