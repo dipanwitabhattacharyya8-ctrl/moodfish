@@ -539,3 +539,15 @@ def test_moves_losing_100_cp_or_more_are_rejudged_deeper():
         assert not rejudged and quick < 100
     finally:
         judge.quit()
+
+
+def test_report_has_a_dark_mode_switch(tmp_path):
+    """The page follows the system's light or dark setting by default and has a switch (auto, light, dark) that remembers the choice."""
+    import json
+    run = sorted((REPO / "reports" / "baseline-before-3.5").glob("results.json"))[0]
+    res = json.loads(run.read_text(encoding="utf-8"))
+    html_text = page.render(res, [], None)
+    assert "id='theme'" in html_text and "moodfish-theme" in html_text
+    assert 'prefers-color-scheme:dark' in html_text and ':root[data-theme="dark"] .rep' in html_text
+    # the saved choice is applied in the head, before the body is drawn
+    assert html_text.index("moodfish-theme") < html_text.index("<body")

@@ -1,5 +1,6 @@
 **Current state (1 Dec 2026, night): Addendum L (L1-L5) is done and pushed; Addenda J, K, M and N are merged from main (last merge f9c9ca9). The user's answers to L's open questions are in Addendum N and listed under "Decisions from the user (Addendum N)" below.
 Milestone 3.5 is NOT started. The next engine job is N3 (moods also change how often Moodfish slips), which the user said not to build yet.**
+Also: the test report page has a dark mode switch (Theme: auto / light / dark, remembered in the browser); old saved `report.html` files only get it when regenerated, and none were regenerated or committed.
 
 # Handoff
 

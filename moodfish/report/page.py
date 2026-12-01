@@ -51,6 +51,8 @@ svg{display:block;max-width:100%;height:auto}svg text{font:12px system-ui,-apple
 .mark:focus-visible .hit{outline:2px solid var(--s1)}
 #tip{position:fixed;z-index:9;pointer-events:none;background:var(--surface);color:var(--ink);border:1px solid var(--axis);
 border-radius:8px;padding:6px 10px;font-size:13px;white-space:pre-line;max-width:320px;display:none;box-shadow:0 2px 8px var(--ring)}
+#theme{position:fixed;top:10px;right:12px;z-index:8;font:600 12px system-ui,-apple-system,"Segoe UI",sans-serif;padding:4px 12px;border-radius:14px;border:1px solid var(--axis);background:var(--surface);color:var(--ink2);cursor:pointer}
+#theme:hover{color:var(--ink)}#theme:focus-visible{outline:2px solid var(--s1)}@media print{#theme{display:none}}
 .blunder{padding:10px 0;border-bottom:1px solid var(--grid)}.blunder b{font-weight:650}
 .small{font-size:13px;color:var(--ink2)}.tv{margin-top:6px}
 .cmp .up{color:var(--okink)}.cmp .down{color:var(--critical)}
@@ -97,6 +99,19 @@ def _col_path(x: float, y_top: float, w: float, h: float, r: float = 4) -> str:
     r = min(r, w / 2, h)
     y_bot = y_top + h
     return (f"M{x:.1f},{y_bot:.1f}v{-(h - r):.1f}a{r},{r} 0 0 1 {r},{-r}h{w - 2 * r:.1f}a{r},{r} 0 0 1 {r},{r}v{h - r:.1f}z")
+
+
+# Dark mode: "auto" follows the system setting (the CSS above), "light" and "dark" force it. The choice is kept in
+# localStorage (when the browser allows it for a saved file) and applied before the page is drawn, so there is no flash.
+THEME_EARLY = ("try{var t=localStorage.getItem('moodfish-theme');"
+               "if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}")
+THEME_JS = ("(function(){var order=['auto','light','dark'],names={auto:'Theme: auto',light:'Theme: light',dark:'Theme: dark'},"
+            "b=document.getElementById('theme'),r=document.documentElement,cur=r.getAttribute('data-theme')||'auto';"
+            "function show(){b.textContent=names[cur];b.title='Click to switch between auto (system setting), light and dark'}"
+            "show();b.addEventListener('click',function(){cur=order[(order.indexOf(cur)+1)%3];"
+            "if(cur==='auto')r.removeAttribute('data-theme');else r.setAttribute('data-theme',cur);"
+            "try{if(cur==='auto')localStorage.removeItem('moodfish-theme');else localStorage.setItem('moodfish-theme',cur)}catch(e){}"
+            "show()})})();")
 
 
 def hbar(items: list[dict], fmt, label: str, color: str = "var(--s1)", width: int = 720) -> str:
@@ -403,5 +418,5 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
 </div>
 <div id="tip" role="tooltip"></div>"""
     return (f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>Moodfish test report - {esc(meta['label'])}</title><style>{CSS}</style></head>"
-            f"<body class='rep'>{body}<script>{JS}</script></body></html>")
+            f"<title>Moodfish test report - {esc(meta['label'])}</title><style>{CSS}</style><script>{THEME_EARLY}</script></head>"
+            f"<body class='rep'><button id='theme' type='button' aria-label='Colour theme'></button>{body}<script>{JS}</script><script>{THEME_JS}</script></body></html>")
