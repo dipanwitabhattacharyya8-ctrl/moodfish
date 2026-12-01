@@ -21,7 +21,7 @@ suggests human-like moves. Our code decides which move is actually played.
 
 | Topic | Decision |
 |---|---|
-| Use | Offline only: generates labelled games for building and testing a cheat detector (MOODFISH-RT, Addendum A) and can be played locally in a chess app. Never used in online games against people |
+| Use | Offline only, for fun: a human-like engine played locally in a chess app. It can also generate simulated games (Addenda A and J). Cheat-detector work is parked (Addendum J). Never used in online games against people |
 | Foundation | Wrapper engine: our program speaks UCI to the chess GUI and decides moves; Stockfish and Maia are tools it calls |
 | Language | Python 3.11+ with `python-chess` |
 | Human-like moves | Maia-3 proposes; Stockfish vetoes moves too far below the best one |
@@ -380,7 +380,7 @@ Starting values, to be tuned with the simulator (milestone 5):
 
 ### A0. Use (user decision)
 
-MOODFISH-RT runs offline only. It generates simulated, labelled games for building and testing a cheat detector, and the engine can still be played locally in a chess app on the user's PC. It is never used in online games against people.
+Changed in Addendum J1. MOODFISH-RT runs offline only. Moodfish is for fun, played locally in a chess app on the user's PC, and it can also generate simulated games. Building a cheat detector is no longer a goal; those parts are parked (J2). It is never used in online games against people.
 
 ### How this addendum's references map onto this brief
 
@@ -627,6 +627,8 @@ Acceptance tests (derived from the delta's requirements):
 ## Addendum C: build order v1.5 and acceptance tests (C17–C18)
 
 > Appended on 30 Nov 2026 at the user's request. C17 and C18 are the user's text, with light formatting only. They refer to items C1–C13, build steps 9.5–9.7, "v1.5" and a "v2 memory store", none of which are in this brief yet. Ask the user for the definitions of C1–C16 before starting step 9.5.
+>
+> **Parked by Addendum J2 (1 Dec 2026):** don't build steps 9.5–9.7. J2 lists the few items that aren't decided yet.
 
 ### How these references map onto this brief
 
@@ -912,6 +914,8 @@ F1's deliberate miss takes Maia's top K non-mating moves from Maia's probabiliti
 
 ### Pending the user's decision (don't act on these)
 
+> Settled or parked by Addendum J (see J5). Kept here for the record.
+
 - **Milestones 9.5–9.7:** the review proposes cutting them to two items (account and outcome labels; a detector loop), and dropping the v2 memory store, the seed sweep, the Stockfish cache and the rating-distribution check. The definitions of these items are still missing from this brief.
 - **Detector loop:** the review suggests moving it to right after milestone 3, so that it can judge the corpus.
 - ~~**Retraining (milestone 6, a locked decision):** the review suggests cutting it. Decide after milestone 5.~~ Settled in Addendum I8: retraining stays.
@@ -1003,3 +1007,121 @@ Save the default preset's run as `reports/baseline-before-3.5`, the new referenc
   - Section 5.3's equal weights apply at each position among the regions that have games there.
   - Thin regions have no games at most positions, so in practice France and China dominate the book, and South Korea, Japan, Singapore and Malaysia contribute little. The local corpus report has the shares.
   - This is the blend the data supports. It isn't equal overall.
+
+---
+
+## Addendum J: purpose and parked parts (1 Dec 2026)
+
+> From the user, after Addendum I. These supersede earlier text where they differ, including section 2's "Use" row and A0. Addendum I is unchanged: finish it first.
+
+### J1. Purpose
+
+- Moodfish is a human-like engine for fun, played offline in a chess app on the user's PC.
+- MOODFISH-RT's simulation features stay because the user likes them: repertoires, the clock, think times and sessions.
+- Building a cheat detector is no longer a goal. Its parts are parked (J2).
+- Offline only, as before: never used in online games against people.
+
+### J2. Parked: don't build these
+
+Parked means the text stays in this brief for later, nothing new is built for it, and code that already exists stays as it is.
+
+- **Consult policies (M6).** Stockfish checks every move: keep `consult_rate` at 1.0, as now (D5). A10 step 4 always consults, so A5 step 5 never runs.
+- **The in-distribution test** (`in_distribution`). The fallback stays as I3 sets it: Maia's most likely move within the limit, otherwise Stockfish's best move.
+- **The residual report** (A14).
+- **Archetypes beyond the default player:** `repertoire_narrow`, `repertoire_varied`, `slow_thinker` and `fast_blitzer` (A12). The strength presets (beginner, default, strong) aren't archetypes, so they stay.
+- **The human profile corpus.**
+- **Steps 9.5–9.7:** account labels (C2), outcome labels (C3), the profile filter (C4) and its C18 test, the detector loop (C1), the rating blend (C5), the rating-distribution check (C12) and the seed sweep (C7).
+
+Not decided yet, so don't build them: log-normal timing (C6), config validation (C8), the Stockfish cache and parallelism (C9), reference-detector agreement (C11), autocorrelation (C13) and the v2 memory store.
+
+### J3. Milestone 3.5, as kept
+
+- **Repertoires (A2),** drawn from the blended book.
+- **Clock (A3).**
+- **Think time (A4),** including the long think followed by a mediocre move. As A10 step 7 says, that move is chosen within the candidate set, so `chosen_move ∈ candidate_set` still holds.
+- **Novelty (A6):** only the distance from the repertoire lines.
+- **Candidate set:** as I3 builds it, with A5's novelty widening and A3's time-trouble widening added to the limit.
+- A9's labels and A11's tests apply.
+- **To settle with the user before 3.5 starts:**
+  - how to measure how complicated a position is (A4's think times and A10's `complexity_bin`);
+  - what replaces `in_distribution` in A4's endgame rule.
+
+### J4. Rating scales
+
+- Rating labels in generated games use Maia's (Lichess) scale, which `base_elo` and the effective rating already use. Name the scale in the label.
+- Every report that shows ratings names each rating's scale at the top. If a comparison mixes scales, raise the named warning `rating_scale_mismatch`.
+- Whether to add an approximate FIDE rating is parked with the human profile corpus.
+
+### J5. What this settles
+
+- **Addendum H's pending items:** J3 settles novelty, the long think and repertoires. J2 parks the 9.5–9.7 cut, the move of the detector loop and the profile-filter test. The large across-session run stays optional.
+- **Definitions still owed by the outside reviewer** are no longer needed, except for the items J2 hasn't decided.
+- **Order:** finish Addendum I, then 3.5, 4, 6 and 5.
+
+---
+
+## Addendum K: game review (1 Dec 2026)
+
+> From the user, after a review of the plan with the outside reviewer. Adds milestone 3.6. Nothing for it is built, downloaded or configured before then.
+
+### K1. Purpose and place
+
+- Review the user's own games, like the paid game reviews on chess sites, so the user doesn't have to pay for one.
+- New milestone **3.6**, after 3.5 and before 4, so the review ships inside the .exe. The order becomes: finish Addendum I, then 3.5, 3.6, 4, 6 and 5.
+
+### K2. The review
+
+- Input: a PGN of one of the user's games, for example exported from Chess.com. Output: a one-page HTML review, like the test report.
+- Stockfish checks every move with the test report's judge (I5's depths), using all cores.
+- For each mistake: its class (inaccuracy, mistake or blunder), the better move, and the line that shows what it lost.
+- Pattern-spotting code names the reason where it can, for example a piece left undefended, a fork, a pin or a missed mate.
+- Maia at the player's rating shows how likely a player at that level was to find the better move, so understandable mistakes stand apart from ones the player should have spotted.
+- The code picks the key moments (the biggest losses), so the narrator never chooses what to talk about.
+- To settle with the user before 3.6 starts: the class thresholds, the accuracy score and the list of patterns.
+
+### K3. Narrator (the last step of 3.6)
+
+- **Default:** Qwen3.5-9B as released, run locally (for example in LM Studio). The prompt gives it the engine's facts in plain words, plus a few example explanations. The model is a config setting.
+- **Fact check on every narration:** pick out every move and square it mentions and check each against the facts it was given. If any doesn't match, drop the narration and show the code's plain sentence instead. In testing, if more than 5% of narrations fail, the model isn't suitable.
+- **Judging the wording:** the user reads 20 sample reviews and scores clarity and tone from 1 to 5. If the average is below 3, try the fine-tune fallback.
+- **Fine-tune fallback:** a LoRA on Qwen3.5-4B, which fits the 16 GB card at full precision (train on Linux, like Maia's retraining). It needs a set of example explanations first. Keep it only if it beats the 9B on the same 20 games.
+
+---
+
+## Addendum L: fixes after Addendum I (1 Dec 2026)
+
+> From reviewing Addendum I's results with the user and the outside reviewer. Do these before milestone 3.5, in this order. They supersede earlier text where they differ, including I3's way of choosing among the candidates and its "about even" target.
+
+### L1. Pick the move by Maia's own odds
+
+Choosing among Maia's three suggestions by their probabilities favours its top move more often than real players play it. In I3's tests this was worth about 13 points of score. So:
+
+- Maia still proposes K = 3 distinct moves at the effective rating, from the seeded `maia` stream. The first one drawn, by Maia's probabilities × style weights, is the move it intends to play.
+- Stockfish scores all three. If the intended move is within the limit, play it.
+- If not, play the likelier of the other two that is within the limit. If neither is, use I3's fallbacks (Maia's likeliest move within the limit, then Stockfish's best) and log `selection_fallback`.
+- `best_move_weight` defaults to 1.0 (no damping of Stockfish's top move), since the move now follows Maia's odds. Milestone 5 may use it.
+- Unchanged: blunders (H3, with D4's swap into the set), the mate find roll (F1), and `chosen_move ∈ candidate_set`.
+
+### L2. Strength target and limits
+
+- The target is the report's aim on Maia's scale: base rating + the middlegame ramp (100). The default preset (base 1600) aims at about 1700, beginner (1000) at about 1100 and strong (2200) at about 2300. Equivalently, at base X Moodfish should score about 64% against Maia X. This replaces I3's "about even".
+- Stockfish's scale stays in the report as a detail, named as such (J4).
+- Extend I2's probe down to 700 to see how Maia behaves below 1100. Add a low anchor (for example 700) to each phase's limit table, so the beginner preset can play weakly enough.
+- After L1, re-fit the anchors so each preset lands within about 100 points of its aim. Fine-tuning stays in milestone 5.
+
+### L3. Moods
+
+- Log on every move the effective rating and the limit actually applied, with their parts: base, phase ramp, session form, fatigue or warm-up, and tilt. Check that session form changes them.
+- Raise `session_form_sd_elo` from 50 to 100 (section 4 first allowed ±150).
+- Measure the within-session check on play over about 600 games (around 100 sessions). The target stays r > 0.2. If it still falls short, try 150 and report both. Go no higher.
+
+### L4. Japan and South Korea attribution
+
+- Hand-check the flagged foreign-born players for Japan and South Korea, in about 30 minutes at most. Add exceptions, rebuild the corpus, book and report if anything changed, and report the new error rates.
+- Accept the France and Singapore results as they are.
+
+### L5. Re-baseline, then stop
+
+- Re-run I4's preset runs. Re-tune the blunder roll rates if L1 moved them, and save the default run as `reports/baseline-before-3.5`, replacing the current one.
+- Report each preset's strength on both scales against its aim, the mood check, the mistake rates next to Maia's, and the attribution error rates. Then stop with a plain-English summary. Don't start 3.5.
+- Unchanged: the 90-second watchdog, and `tilt.veto_extra_cp` at 0 (tilt's size is for milestone 5).
