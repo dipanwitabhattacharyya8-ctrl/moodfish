@@ -82,6 +82,11 @@ Order: I2, I3, I5, I4, I6, I7. **Do not start milestone 3.5.** Commit, push and 
   and the corpus report is `data/corpus_report.md`. Engine check: 200-game report with `config-blended.toml` (`reports/runs/...milestone-3...`): 13 pass, 4 warn, 0 fail,
   4.7 book moves a game, all in the file. 156 tests pass.
 - **Milestone 3.5 is NOT started, on purpose (the user's instruction).** Next session starts there only if the user says so.
+- **I2 DONE: Maia's rating knob is WEAK between neighbouring ratings** (`reports/i2-maia-rating-probe.md`, 1,000 positions from earlier runs, Maia as both players at the same rating).
+  Neighbouring 100-point ratings (1500-1600-1700-1800-1900) differ by only ~0.03 total variation distance and change their top move in only 3-4% of positions; the gaps are
+  bigger only across wide spans (1100 vs 1500: 0.12 and 17%; 1900 vs 2300: 0.12 and 18%; 1100 vs 2300: 0.29 and 35%). Expected Stockfish loss of Maia's move (top 5, probability-weighted,
+  depth 12): 1100 77 cp, 1500 63, 1600 60, 1700 58, 1800 55, 1900 53, 2300 45: about 2.5 cp per 100 rating points. Maia itself plays 100+ cp moves 15-20% of the time at 1100-1900 (150+ cp:
+  10-14%), far more than Moodfish does. So the rating knob alone cannot carry strength, form or tilt: **the rating-based limit in I3 is the main lever**, as I2 says. Carrying on with I3.
 
 ### Open points from milestone 3
 1. Sacrifices (a habit metric in 5.3) are not measured: it needs Stockfish evals. The engine has no sacrifice weight anyway.
