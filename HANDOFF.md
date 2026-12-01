@@ -152,6 +152,22 @@ Unchanged: 90 s watchdog; `tilt.veto_extra_cp` stays 0.
   "Maia at base + ramp" (it scores 71% at base 1000, about +55 rating points over the aim of 1100). **Shipped: the x4 tables plus a 700 anchor that is looser still** (opening 3000/2400/1120/480, middlegame 3400/2800/1280/560, endgame 2600/2000/800/320 at 700/1100/1700/2300).
   Those three fit runs overlapped for a few minutes with my own short engine tests (the cancelled "next move" tool) and the second one (x4 at base 1500) with the start of that load: a small risk of lower scores for Moodfish; L5 re-measures every preset with full presets and no overlap.
 - **L3 started:** logging of the rating and limit parts is in (commit d274810; keys `rating_*` and `limit_*` in the decision log and moves.jsonl; the report's session check shows how form reaches the logged rating and limit). Next: `session_form_sd_elo` 100 and the ~600-game run.
+- **L3 DONE (measured; the check still fails, a decision is needed).** `session_form_sd_elo` is 100 in `config.toml` (and the code default). Every move now logs `rating_base`, `rating_ramp`, `rating_session_form`, `rating_game_noise`, `rating_tilt`, `rating_clamped`, `rating_effective`,
+  `limit_table_cp`, `limit_warmup_cp`, `limit_fatigue_cp`, `limit_tilt_cp` and `limit_cp`; the report's session check shows how form reaches them. Two 600-game default runs (99 sessions, 6 opponents, same seed 20261202; `reports/runs/*l3-form-sd100-*` and `*sd150*`):
+  | | spread 100 | spread 150 |
+  |---|---|---|
+  | form vs the logged average effective rating | r +0.66 | r +0.80 |
+  | form vs the logged average limit | r -0.57 | r -0.72 |
+  | middlegame effective rating, bad / average / good form | 1524 / 1686 / 1843 | 1503 / 1688 / 1872 |
+  | middlegame limit (cp), bad / average / good form | 1746 / 1369 / 1135 | 1800 / 1365 / 1101 |
+  | **within-session check on play (target r above 0.2)** | **+0.06 (-0.03 to +0.15), 501 pairs: FAIL** | **+0.02 (-0.07 to +0.11): FAIL** |
+  | form vs a game's average loss | r -0.03 (-0.7 cp per 100 Elo) | r -0.12 (-1.8 cp per 100 Elo) |
+  | middlegame loss, bad / average / good form | 71 / 66 / 66 cp | 72 / 67 / 70 cp |
+  So **form does change the rating and the limit it is applied through, but play barely follows**: a game's average loss varies by about 23 cp from game to game for other reasons, and the form effect is 1-2 cp per 100 Elo. Why: Maia's rating knob is weak (I2) and the L2 limit is loose
+  (it only trims Maia's worst moves, so a 600 cp change in the limit moves the average loss by a cp or two). **Decision for the user:** letting form show means a tighter limit table around the playing range (which raises strength, so base ratings or the ramp would have to come down to keep the L2 aim),
+  or a different channel for form (for example scaling Maia's randomness); not done, because L3 says to go no higher than 150. The default stays 100.
+  Other findings in these runs: Moodfish scored about 1731 (sd 100) and 1760 (sd 150) on Maia's scale against an aim of 1700; with spread 100 the report flagged "separate sessions are independent" as FAIL (r +0.25, 98 pairs) and with 150 it is undecided (+0.04 to +0.12): a chance result, not a bug that I can find.
+  Games with a blunder were 41% and 40% (target 50%, within the 10-point allowance): the roll rate is re-tuned in L5. The report's unit-test card failed once in the first run because `test_session_form_is_spread_as_configured` hard-coded a spread of 50: fixed.
 - **L4 prepared (not yet rebuilt):** FIDE's transfer list still refuses fetches (404 through the fetch tool). From other pages I added exception rows to `data/players_exceptions.csv` (committed with this step): Matsumura Cocoro (Japan from Sep 2023), Tran Thanh Tu (Feb 2020),
   Samuel Schweizer (Jun 2016), Simon Schweizer (assumed the same), Elizabeth Ivanov (Aug 2024), Alex Averbukh (Japan by the 2012 Olympiad), Karen Hoshino (Japan by the 2014 Olympiad), Simon Bibby (Japan champion 2002; British events in 1999), Roza Eynula (South Korea about 2015-2020).
   Not found: Moritani, Kitagami, Katsuhara, Uesugi, Oka, Jones, Schmidt, Rolston (Japan); Meric, Park Haneul, Kim Benjamin (South Korea). The corpus, book and report rebuild waits until no timed run is going (CPU).
