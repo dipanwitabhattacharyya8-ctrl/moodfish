@@ -75,6 +75,8 @@ DEFAULTS: dict[str, Any] = {
     "veto": {
         "candidates": 6,
         "best_move_weight": 0.7,
+        # I3: a number (the same limit at every rating) or a table {"1100": cp, "1700": cp, "2300": cp} of anchor ratings,
+        # interpolated linearly and held flat beyond the ends.
         "max_loss_cp": {"opening": 80, "middlegame": 100, "endgame": 40},
     },
     "blunders": {
@@ -237,6 +239,16 @@ def validate(cfg: dict) -> None:
     if min(s["session_form_sd_elo"], s["per_game_noise_elo"], s["warmup_games"], s["warmup_penalty_cp"],
            s["fatigue_rate_cp_per_game"]) < 0:
         problems.append("session values must not be negative")
+    for phase, limit in cfg["veto"]["max_loss_cp"].items():
+        if isinstance(limit, dict):
+            try:
+                ok = bool(limit) and all(float(k) > 0 and float(v) >= 0 for k, v in limit.items())
+            except (TypeError, ValueError):
+                ok = False
+            if not ok:
+                problems.append(f"veto.max_loss_cp.{phase} must map anchor ratings to limits in cp, for example 1100 = 300")
+        elif not isinstance(limit, (int, float)) or limit < 0:
+            problems.append(f"veto.max_loss_cp.{phase} must be a number of cp or a table of anchor ratings")
     for section in ("phases.depth", "strength.ramp", "veto.max_loss_cp", "blunders.phase_weight"):
         a, k = section.split(".")
         missing = [p for p in PHASES if p not in cfg[a][k]]

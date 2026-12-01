@@ -11,7 +11,7 @@ from chess.engine import Cp, Mate
 
 from conftest import FakeGrader, make_game
 from moodfish.book import Book
-from moodfish.decide import current_elo, decide, temperature, veto_window
+from moodfish.decide import current_elo, decide, temperature, veto_limit, veto_window
 
 # A quiet middlegame-ish position (move 15, full material) where many moves are legal.
 MID = chess.Board("r1bq1rk1/pp2bppp/2n1pn2/3p4/3P4/2NBPN2/PP3PPP/R2QK2R w KQ - 0 15")
@@ -233,7 +233,7 @@ def test_maia_weights_normal_moves_but_never_beats_the_veto(cfg):
     assert played["a2a3"] > 190 and "f3e5" not in played
     d = decide(MID.copy(), make_game(cfg), cfg, FakeGrader(DEEP), maia=maia)
     assert d.details["prior"] == "maia" and d.details["maia_top"] == ["f3e5", 5.0]
-    assert 0 < d.details["maia_covered"] and "temperature" not in d.details
+    assert d.details["candidate_set"] and "temperature" not in d.details
 
 
 def test_without_maia_the_stand_in_is_used_and_logged(cfg):
@@ -409,3 +409,68 @@ def test_h2_a_mate_miss_is_drawn_from_maias_whole_distribution(cfg):
         assert d.kind == "mate_miss" and d.details["mate_miss_source"] == "maia_top"
         seen[d.move.uci()] += 1
     assert set(seen) == {"d1e2", "h2h3"}
+
+
+# ----- I3: Maia proposes, the rating's limit vetoes ---------------------------------
+
+def test_i3_limit_is_interpolated_between_anchor_ratings_and_flat_beyond(cfg):
+    c = dict(cfg, veto=dict(cfg["veto"], max_loss_cp={"opening": 80, "middlegame": {"1100": 300, "1700": 150, "2300": 60}, "endgame": {"1500": 90}}))
+    assert veto_limit(c, "middlegame", 1100) == 300 and veto_limit(c, "middlegame", 900) == 300
+    assert veto_limit(c, "middlegame", 1400) == pytest.approx(225) and veto_limit(c, "middlegame", 1700) == 150
+    assert veto_limit(c, "middlegame", 2000) == pytest.approx(105) and veto_limit(c, "middlegame", 2600) == 60
+    assert veto_limit(c, "opening", 1234) == 80 and veto_limit(c, "endgame", 2000) == 90      # a plain number, a single anchor
+    m = make_game(c).mood
+    m.fatigue_cp = 10
+    assert veto_window(c, "middlegame", m, 1700) == 160                                         # fatigue still adds its cp
+
+
+def test_i3_the_move_comes_from_a_maia_sample_inside_the_limit(cfg):
+    maia = fake_maia({"e1g1": 0.3, "a2a3": 0.2, "f3e5": 0.2, "d3h7": 0.1})     # f3e5 (160 cp) and d3h7 (290) are outside 100 cp
+    seen = collections.Counter()
+    for s in range(300):
+        d = decide(MID.copy(), make_game(cfg, s), cfg, FakeGrader(DEEP), maia=maia)
+        assert len(d.details["candidate_set"]) == cfg["selection"]["candidate_set_size"]
+        assert 40 - DEEP[d.move.uci()].score() <= 100                        # whatever is played is inside the limit
+        if d.kind == "normal":
+            assert d.move.uci() in d.details["candidate_set"]
+        else:                                                                # the sample held only costly moves
+            assert d.details["selection_fallback"] in ("maia_list", "stockfish_best")
+        seen[d.move.uci()] += 1
+    assert seen["e1g1"] > 0 and seen["a2a3"] > 0 and "f3e5" not in seen and "d3h7" not in seen
+
+
+def test_i3_a_higher_limit_lets_the_riskier_moves_through(cfg):
+    maia = fake_maia({"f3e5": 0.5, "d3h7": 0.3, "e1g1": 0.1})
+    wide = dict(cfg, veto=dict(cfg["veto"], max_loss_cp={"opening": 400, "middlegame": 400, "endgame": 400}))
+    played = collections.Counter(decide(MID.copy(), make_game(wide, s), wide, FakeGrader(DEEP), maia=maia).move.uci() for s in range(200))
+    assert played["f3e5"] > 0 and played["d3h7"] > 0
+    assert "f3e5" not in collections.Counter(decide(MID.copy(), make_game(cfg, s), cfg, FakeGrader(DEEP), maia=maia).move.uci() for s in range(200))
+
+
+def test_i3_best_move_weight_still_damps_stockfishs_top_move(cfg):
+    maia = fake_maia({"e1g1": 0.5, "a2a3": 0.5})
+
+    def top_share(weight):
+        c = dict(cfg, veto=dict(cfg["veto"], best_move_weight=weight))
+        return sum(decide(MID.copy(), make_game(c, s), c, FakeGrader(DEEP), maia=maia).move.uci() == "e1g1" for s in range(300)) / 300
+    assert top_share(0.2) < top_share(1.0) - 0.15
+
+
+def test_i3_nothing_sampled_inside_the_limit_goes_down_maias_list_then_to_stockfish(cfg):
+    # Maia's three sampled moves are all too costly; its next likeliest move inside the limit is a2a3.
+    maia = fake_maia({"f3e5": 0.4, "d3h7": 0.3, "c3d5": 0.2, "a2a3": 0.01})
+    d = decide(MID.copy(), make_game(cfg), cfg, FakeGrader(DEEP), maia=maia)
+    assert d.kind == "fallback" and d.move.uci() == "a2a3" and d.details["selection_fallback"] == "maia_list"
+    assert set(d.details["candidate_set"]) == {"f3e5", "d3h7", "c3d5"}
+    # Nothing in Maia's list is inside the limit either: Stockfish's best move.
+    costly = {m: Cp(-300) for m in ("a2a3", "h2h3", "d1e2", "c3b5", "f3e5", "d3h7", "c3d5")}
+    costly["e1g1"] = Cp(40)
+    d = decide(MID.copy(), make_game(cfg), cfg, FakeGrader(costly), maia=fake_maia({"f3e5": 0.4, "d3h7": 0.3, "c3d5": 0.2}))
+    assert d.kind == "fallback" and d.move.uci() == "e1g1" and d.details["selection_fallback"] == "stockfish_best"
+
+
+def test_i3_the_sample_uses_the_seeded_maia_stream(cfg):
+    maia = fake_maia({m.uci(): 1.0 for m in MID.legal_moves})
+    a = [decide(MID.copy(), make_game(cfg, s), cfg, FakeGrader(DEEP), maia=maia).details["candidate_set"] for s in range(20)]
+    b = [decide(MID.copy(), make_game(cfg, s), cfg, FakeGrader(DEEP), maia=maia).details["candidate_set"] for s in range(20)]
+    assert a == b and len({tuple(x) for x in a}) > 5

@@ -65,7 +65,10 @@ class FakeGrader:
 
 @pytest.fixture
 def cfg():
-    return load_config(REPO / "config.toml", required=True)
+    c = load_config(REPO / "config.toml", required=True)
+    # The unit tests of the selection logic use fixed limits; the rating tables have their own tests.
+    c["veto"]["max_loss_cp"] = {"opening": 80, "middlegame": 100, "endgame": 40}
+    return c
 
 
 def make_game(cfg, seed=1, blunders=0, form=0.0):

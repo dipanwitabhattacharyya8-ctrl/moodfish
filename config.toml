@@ -85,10 +85,24 @@ temperature_at_2600 = 25.0
 candidates = 6            # Stockfish MultiPV
 best_move_weight = 0.7    # damp the engine's #1 move
 
-[veto.max_loss_cp]
-opening = 80
-middlegame = 100
-endgame = 40
+# I3: the most a move may lose, as a function of the effective rating (base + phase ramp + form - tilt).
+# Anchor ratings, interpolated linearly, held flat beyond the ends. Fatigue and warm-up add their cp.
+# Starting values (I3), twice the first guess. With these, base 1100 / 1500 / 1900 score 71% / 86% / 94% against Maia 1500: the limit
+# makes the rating a working lever. "Even" with Maia 1500 is out of reach for the limit alone (see HANDOFF.md); fine-tuning is milestone 5.
+[veto.max_loss_cp.opening]
+1100 = 600
+1700 = 280
+2300 = 120
+
+[veto.max_loss_cp.middlegame]
+1100 = 700
+1700 = 320
+2300 = 140
+
+[veto.max_loss_cp.endgame]
+1100 = 500
+1700 = 200
+2300 = 80
 
 [blunders]
 clean_game_chance = 0.5
@@ -114,7 +128,7 @@ endgame = 0.05
 min_moves = 3
 max_moves = 6
 elo_penalty = 250         # tilt lowers the effective rating...
-veto_extra_cp = 60        # ...and (H1) widens the veto window by up to this much, fading out. 0 = rating only (the pre-tuning m2 baseline)
+veto_extra_cp = 0         # ...and (H1) could widen the veto window by up to this much, fading out. I3: tilt acts through the rating, so 0 unless it stays invisible
 on_eval_drop = false      # also tilt when the opponent's move drops our eval by eval_drop_cp
 eval_drop_cp = 200
 

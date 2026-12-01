@@ -87,6 +87,17 @@ Order: I2, I3, I5, I4, I6, I7. **Do not start milestone 3.5.** Commit, push and 
   bigger only across wide spans (1100 vs 1500: 0.12 and 17%; 1900 vs 2300: 0.12 and 18%; 1100 vs 2300: 0.29 and 35%). Expected Stockfish loss of Maia's move (top 5, probability-weighted,
   depth 12): 1100 77 cp, 1500 63, 1600 60, 1700 58, 1800 55, 1900 53, 2300 45: about 2.5 cp per 100 rating points. Maia itself plays 100+ cp moves 15-20% of the time at 1100-1900 (150+ cp:
   10-14%), far more than Moodfish does. So the rating knob alone cannot carry strength, form or tilt: **the rating-based limit in I3 is the main lever**, as I2 says. Carrying on with I3.
+- **I3 DONE** (Maia proposes K=3 sampled moves from the `maia` stream, scored by Stockfish; chosen by Maia probability x style, Stockfish's top move damped; limit = per-phase
+  rating tables in `[veto.max_loss_cp.<phase>]`, interpolated, flat beyond the ends; fallbacks `maia_list` then `stockfish_best`; `tilt.veto_extra_cp` now 0).
+  **"Fit so base 1500 is about even with Maia 1500" is NOT reachable by the limit alone.** Findings (100 games each, base 1500 vs Maia 1500 unless stated; score = win 1, draw 0.5):
+  first-guess anchors x1: 94.5% | x3: 83% | x12 (no effective veto): 75% | x12, no phase ramp: 66.5% | x12, K=1: 60% | x12, K=1 and no ramp: 47.5% (the even point).
+  So with K=3 and the +500 endgame ramp, Moodfish stays about 25 points above Maia even with no veto: the sample-of-3-then-weight-by-probability step sharpens Maia's distribution
+  (about +13 points) and the ramp adds about +9; also base 1100 vs Maia 1500 still scored 73.5% (I2: the rating knob is weak). **The anchors now in config.toml are the x2 set**
+  (opening 600/280/120, middlegame 700/320/140, endgame 500/200/80 at 1100/1700/2300): base 1100 / 1500 / 1900 vs Maia 1500 scored 71% / 86.5% / 94.5% (middlegame loss 79 / 54 / 43 cp),
+  so the rating is a real lever now, but nothing here makes base 1500 "about even". **Decision for the user:** accept that, or make K=1 (plain Maia sampling plus the limit) and/or reduce
+  the endgame ramp. Not changed: K=3 and the ramp are spec'd. (Tools: `tools/fit_limit.py`.)
+- One run (K=1 ablation) hung once: 3-4 games never answered and everything sat idle (no CPU anywhere); a rerun of the same seed was clean. Not reproduced. The report runner now has a
+  90 s per-move watchdog that kills the engine and records the position in the error, so a hang shows up as an error instead of freezing the run.
 
 ### Open points from milestone 3
 1. Sacrifices (a habit metric in 5.3) are not measured: it needs Stockfish evals. The engine has no sacrifice weight anyway.

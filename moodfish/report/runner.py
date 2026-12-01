@@ -13,6 +13,7 @@ import json
 import random
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -28,6 +29,7 @@ REPO = app_dir()
 CAP = 1000  # centipawn cap, as in the brief (missing a mate = a 1000 cp loss at most)
 PIECE_VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
 # Decision-log fields copied onto each graded move (F1, F2 and Maia diagnostics).
+MOVE_TIMEOUT_S = 90.0   # an engine move that takes longer than this is a hang
 LOG_FIELDS = ("blunder_roll", "blunder_fired", "blunder_reason", "blunder_note", "mate_in", "mate_find_roll",
               "mate_miss_override", "mate_miss_source", "mate_miss_blocked", "prior", "maia_p", "maia_covered",
               "own_loss_cp", "blunder_source", "blunder_maia_reason")
@@ -202,12 +204,27 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
             if board.turn == our_color:
                 fen, number = board.fen(), board.fullmove_number
                 t = time.perf_counter()
+                # A watchdog: an engine that never answers must show up as an error, not hang the whole run.
+                hung = threading.Event()
+
+                def _kill(engine=me, flag=hung):
+                    flag.set()
+                    try:
+                        engine.transport.kill()
+                    except Exception:
+                        pass
+                watchdog = threading.Timer(MOVE_TIMEOUT_S, _kill)
+                watchdog.start()
                 try:
                     res = me.play(board, limit_me, game=game_token, info=chess.engine.INFO_ALL)
                 except (chess.engine.EngineError, chess.engine.EngineTerminatedError, TimeoutError) as e:
-                    rec["errors"].append(f"ply {board.ply()}: {type(e).__name__}: {e}")
+                    why = (f"the engine did not answer within {MOVE_TIMEOUT_S:.0f} s (position {board.fen()}, moves {' '.join(m.uci() for m in board.move_stack)})"
+                           if hung.is_set() else f"{type(e).__name__}: {e}")
+                    rec["errors"].append(f"ply {board.ply()}: {why}")
                     rec["termination"] = "engine error"
                     break
+                finally:
+                    watchdog.cancel()
                 dt = time.perf_counter() - t
                 rec["max_move_s"] = max(rec["max_move_s"], dt)
                 note = res.info.get("string") or ""

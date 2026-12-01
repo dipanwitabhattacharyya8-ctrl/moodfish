@@ -130,10 +130,26 @@ def current_elo(cfg: dict, base_elo: float, phase: str, mood: Mood) -> float:
     return min(ELO_MAX, max(ELO_MIN, elo))
 
 
-def veto_window(cfg: dict, phase: str, mood: Mood) -> float:
-    """Acceptance window in cp. Warm-up and fatigue (session model, D1) widen it, and so does
-    tilt (H1, fading out with the rating penalty). Form only moves the rating."""
-    return (cfg["veto"]["max_loss_cp"][phase] + mood.warmup_cp + mood.fatigue_cp
+def veto_limit(cfg: dict, phase: str, elo: float) -> float:
+    """I3: the most a move may lose (cp) at this rating. A table of anchor ratings per phase is
+    interpolated linearly and held flat beyond its ends; a plain number is the same at every rating."""
+    value = cfg["veto"]["max_loss_cp"][phase]
+    if not isinstance(value, dict):
+        return float(value)
+    points = sorted((float(k), float(v)) for k, v in value.items())
+    if elo <= points[0][0]:
+        return points[0][1]
+    for (r0, c0), (r1, c1) in zip(points, points[1:]):
+        if elo <= r1:
+            return c0 + (c1 - c0) * (elo - r0) / (r1 - r0)
+    return points[-1][1]
+
+
+def veto_window(cfg: dict, phase: str, mood: Mood, elo: float | None = None) -> float:
+    """Acceptance window in cp: the rating's limit (I3; form and tilt act through the rating), plus
+    warm-up and fatigue (session model, D1), plus tilt's optional extra (H1; 0 unless tilt stays invisible)."""
+    rating = elo if elo is not None else cfg["maia"]["base_elo"]
+    return (veto_limit(cfg, phase, rating) + mood.warmup_cp + mood.fatigue_cp
             + cfg["tilt"]["veto_extra_cp"] * mood.tilt_factor())
 
 
@@ -195,7 +211,7 @@ def decide(
 
     # 4. Current level (after the possible tilt above), and the consult decision (D5).
     elo = current_elo(cfg, base_elo, phase, mood)
-    window = veto_window(cfg, phase, mood)
+    window = veto_window(cfg, phase, mood, elo)
     rate = cfg["consult"]["consult_rate"]
     consult_roll = streams["consult"].random()
     consult = consult_roll < rate
@@ -266,7 +282,17 @@ def decide(
         details["own_loss_cp"] = 0
         return Decision(best.move, "mate", phase, elo, window, best, details)
 
-    # 8. Normal move: human likelihood x veto x style x best-move damping, then sample.
+    # 8. Normal move.
+    if probs:
+        chosen, kind = maia_proposes(board, cands, best, probs, cfg, grader, streams, consult, window, phase,
+                                     depth, think_time, details)
+        mood.advance_tilt()
+        game.last_expected = chosen.capped
+        details["own_loss_cp"] = best.capped - chosen.capped
+        details["maia_p"] = round(probs.get(chosen.move, 0.0), 4)
+        return Decision(chosen.move, kind, phase, elo, window, chosen, details)
+
+    # Without Maia (the stand-in): Stockfish's candidates inside the window, weighted by the stand-in prior.
     pool, weights = [], []
     for i, c in enumerate(cands):
         if consult and best.cp - c.cp > window:  # not consulting = not checking the engine's verdict
@@ -286,12 +312,59 @@ def decide(
     mood.advance_tilt()
     game.last_expected = chosen.capped
     details["own_loss_cp"] = best.capped - chosen.capped  # the engine's own estimate (H4), at its search depth
-    if probs:
-        details.update(maia_p=round(probs.get(chosen.move, 0.0), 4),
-                       maia_covered=round(sum(probs.get(c.move, 0.0) for c in pool), 4))
-    else:
-        details["temperature"] = round(temp, 1)
+    details["temperature"] = round(temp, 1)
     return Decision(chosen.move, kind, phase, elo, window, chosen, details)
+
+
+def sample_distinct(probs: dict, k: int, rng: random.Random) -> list[chess.Move]:
+    """k distinct moves drawn without replacement, each draw proportional to Maia's probability."""
+    moves = sorted(probs, key=lambda m: m.uci())
+    weights = [max(probs[m], 0.0) for m in moves]
+    out = []
+    while moves and len(out) < k and sum(weights) > 0:
+        i = rng.choices(range(len(moves)), weights=weights)[0]
+        out.append(moves.pop(i))
+        weights.pop(i)
+    return out
+
+
+def maia_proposes(board, cands, best, probs, cfg, grader, streams, consult, window, phase, depth,
+                  think_time, details):
+    """I3 (until A5 at milestone 3.5): Maia proposes, Stockfish vetoes by the rating's limit.
+
+    Sample K distinct moves from Maia at the effective rating (the seeded `maia` stream) and score them
+    with Stockfish. Of those inside the limit choose by Maia's probability x style, damping Stockfish's top
+    move. If none is inside, go down Maia's list for its most likely move inside the limit; if there is
+    none, play Stockfish's best move. Returns (candidate, kind) and logs the set and any fallback."""
+    k = cfg["selection"]["candidate_set_size"]
+    sampled = sample_distinct(probs, k, streams["maia"])
+    scored = {c.move: c for c in cands}
+    score_time = 0.3 * think_time if think_time else None
+    scored.update(score_moves(board, [m for m in sampled if m not in scored], grader, depth, score_time))
+    details["candidate_set"] = [m.uci() for m in sampled]
+
+    def inside(c: Candidate) -> bool:
+        return (not consult) or best.cp - c.cp <= window  # not consulting = not checking the engine's verdict
+
+    ok = [scored[m] for m in sampled if m in scored and inside(scored[m])]
+    if ok:
+        weights = []
+        for c in ok:
+            w = (probs.get(c.move, 0.0) + 1e-6) * style_weight(cfg, board, c.move, phase)
+            weights.append(w * cfg["veto"]["best_move_weight"] if c.move == best.move else w)
+        return streams["rejection"].choices(ok, weights=weights)[0], "normal"
+
+    # Nothing sampled is inside the limit: Maia's next most likely moves, in order.
+    rest = sorted((m for m in probs if m not in sampled), key=lambda m: (-probs[m], m.uci()))
+    for i in range(0, min(len(rest), 24), 6):
+        batch = rest[i:i + 6]
+        scored.update(score_moves(board, [m for m in batch if m not in scored], grader, depth, score_time))
+        for m in batch:
+            if m in scored and inside(scored[m]):
+                details["selection_fallback"] = "maia_list"
+                return scored[m], "fallback"
+    details["selection_fallback"] = "stockfish_best"
+    return best, "fallback"
 
 
 @dataclass

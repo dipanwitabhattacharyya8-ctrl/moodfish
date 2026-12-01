@@ -6,11 +6,6 @@ base_elo = 2200
 [mate]
 find_mate_probability = 0.95
 
-[veto.max_loss_cp]
-opening = 50
-middlegame = 60
-endgame = 25
-
 [blunders]
 clean_game_chance = 0.75
 max = 1
