@@ -1,3 +1,6 @@
+**Current state (1 Dec 2026, evening): Addendum L (L1-L5) is done and pushed on `milestone-1-core-engine`; Addenda J and K are merged (J: for fun, the cheat-detector parts parked; K: game review is milestone 3.6, not built).
+Milestone 3.5 is NOT started.** Read "Job after Addendum L" below for what changed and the decisions waiting for the user (form still does not reach play; strong sits 123 above its aim; unfinished attribution lookups; the frozen-copy refresh and the cancelled next-move tool).
+
 # Handoff
 
 **Outgoing session's handoff, 1 Dec 2026 (it was paused at the user's request and stopped at a safe point).**
@@ -174,6 +177,19 @@ Unchanged: 90 s watchdog; `tilt.veto_extra_cp` stays 0.
   **Not found** (still counted under their current federation for all years): Moritani Sho, Katsuhara Osamu, Uesugi Shinsaku, Oka Tsukasa, Jones Stephen, Schmidt Loren, Rolston Daniel Haruma (Japan); Meric Geoffrey, Park Haneul, Kim Benjamin, Li Georgiy, Gerelt-Od Boldbaatar (South Korea).
   Corpus, book, style and corpus report rebuilt twice (779,274 region games now, was 779,857; book 403,497 positions). **New error rates** (fresh sample of 50 games each after the rebuild; "upper bound" = labelled players whose FIDE ID block belongs to another federation and who no exception covers, so a ceiling, not an estimate):
   Japan 1 of 62 = **1.6% (95% interval 0.3-8.6%), was 12.3% (6.1-23.2%)**; South Korea 2 of 54 = **3.7% (1.0-12.5%), was 13.7% (6.8-25.7%)**; confirmed wrong: 0 in both samples (was 0 and 3.9%). France 3.1% (1.6-5.9%) and Singapore 3.9% (1.1-13.2%) are as before (accepted, L4). 174 tests pass.
+- **L5 DONE** (re-baseline; 200 games per preset, seed 20261201, the default run saved as `reports/baseline-before-3.5`, replacing the old one). Changes made: default `chance_per_move` 0.20 -> **0.30** (0.20 gave 41% of games with a blunder after L1-L2), beginner 0.24 -> **0.42**
+  (0.24 gave 66% against a target of 80%), strong unchanged at 0.15; the **2300 anchors of the limit tables now equal the 1700 ones** (1120 / 1280 / 800: the limit is flat above 1700) because with the first 2300 anchors (480 / 560 / 320) strong measured 2494 on Maia's scale
+  (aim 2300), and with no limit at all 2352 (`reports/runs/*l5-strong-no-limit-probe*`). Final runs (`*l5-default-final*`, `*l5-beginner-round2*`, `*l5-strong-round2*`):
+  | preset (base) | aim on Maia's scale | measured on Maia's scale | on Stockfish's scale | games with a blunder (target) | ordinary 150+ cp moves | within-session check (target r above 0.2) | tilt's extra loss |
+  |---|---|---|---|---|---|---|---|
+  | beginner (1000) | 1100 | **1131** (1048-1216) | 1104 (940-1202) | 74% (80%) | 10.0% of moves | +0.13 (-0.02 to +0.28) warn | +30 cp |
+  | default (1600) | 1700 | **1647** (1555-1742) | 1513 (1387-1612) | 48% (50%) | 8.9% | +0.13 (-0.03 to +0.27) warn | +25 cp |
+  | strong (2200) | 2300 | **2423** (2342-2511) | 1905 (1776-2003) | 20% (25%) | 7.5% | -0.00 (-0.15 to +0.15) FAIL | +6 cp (no clear effect) |
+  Maia as the yardstick (share of moves losing 150+ cp, Maia vs Moodfish against it): beginner 700: 16.6% vs 17.3%, 1100: 12.7% vs 14.8%, 1500: 8.2% vs 11.7%; default 1100: 13.0% vs 12.8%, 1500: 11.8% vs 11.8%, 1900: 9.3% vs 12.2%;
+  strong 1900: 10.5% vs 9.8%, 2300: 8.5% vs 8.9%, 2500: 7.4% vs 8.0%. Default: 16 pass, 2 warnings (form vs loss r -0.07; within-session +0.13), 0 failed, 174 tests pass. Strong is 123 above its aim (the aim is just outside its 95% range of 2342-2511): with no limit at all it measured 2352,
+  so the remaining excess is the ramp (+500 in endgames, clamped at 2600) and Maia's compressed rating labels at the top, which a limit cannot lower; lowering strong's base rating or the endgame ramp is the lever (a decision for the user, milestone 5). Beginner is 31 above, default 53 below its aim.
+  Mood check (L3), default preset: see the L3 entry (form reaches the logged rating and limit, play barely follows). Attribution error rates (L4): Japan 1.6% upper bound (was 12.3%), South Korea 3.7% (was 13.7%), confirmed 0; France 3.1% and Singapore 3.9% unchanged.
+  **Not done, on purpose:** milestone 3.5; the frozen copy was NOT updated to the fixed engine (the request to do that came in the same message as the cancelled "next move" tool): `X:\moodfish-frozen-i` is still the end-of-Addendum-I engine. Say the word and it is refreshed from this branch's last commit.
 - **Frozen copy for the user to play** (asked for in the middle of L1; the engine at the end of Addendum I, commit d5dda5c): `X:\moodfish-frozen-i` (outside the repo, not committed), own `.venv`,
   own copies of `datalend_book.json` and `data\style.toml` (so L4's rebuild cannot change it), own session file; it reads the main project's `.venv-maia` and `models\maia3-23m.pt` (never changed by this job).
   Engine: `X:\moodfish-frozen-i\.venv\Scripts\moodfish.exe`. Smoke-tested over UCI (book move, Maia-proposed move). **Do not change anything in that folder during this job.** See `FROZEN.txt` there.

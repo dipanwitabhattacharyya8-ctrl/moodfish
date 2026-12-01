@@ -37,8 +37,8 @@ py -3.13 tools\setup_maia.py
   `python`, `device`, `threads` (1 keeps seeded games reproducible), `base_elo`, `opponent_elo`.
 - The sidecar starts when the GUI first sends `isready` (about 1.5 s). If it cannot start, or stops working, the engine
   tells the GUI with an `info string` and plays with the milestone 1 stand-in instead (the log says which).
-- Normal moves are Stockfish's top candidates that are inside the veto window, weighted by Maia's probability.
-  Blunders (until milestone 3.5) are "looks fine at a glance" moves, taking the one Maia thinks most likely.
+- Normal moves follow Maia's own odds, with a veto by Stockfish (see "How moves are chosen now" below). Blunders are the move Maia
+  rates most likely among those that lose 150-500 cp (with "looks fine at a glance" moves as the fallback).
 - `[mate] find_mate_probability` (F1): the chance of playing a forced mate that is on the board. A miss is one of
   Maia's top `[selection] candidate_set_size` moves that does not mate, and never one that lets the opponent mate.
 - The decision log records every blunder roll, why a fired roll produced no blunder, and each mate miss.
@@ -52,12 +52,15 @@ folder outside the repository, resumes if interrupted and verifies what it got. 
 .\.venv\Scripts\python.exe tools\fetch_downloads.py
 ```
 
-## How moves are chosen now (Addendum I3)
+## How moves are chosen now (Addendum I3, changed by L1 and L2)
 
-Maia proposes, Stockfish vetoes by a limit that depends on the rating. Each move: sample three distinct moves from Maia at the current effective rating (base rating + phase ramp + session form - tilt),
-score them with Stockfish, drop any that lose more than the limit, and pick among the rest by Maia's probability (times the style weights). The limit is a per-phase table of anchor ratings in
-`config.toml` (`[veto.max_loss_cp.<phase>]`, interpolated between anchors), plus a little extra for warm-up and fatigue. Maia's rating knob alone is weak (see `reports/i2-maia-rating-probe.md`), so
-the limit is the main lever for strength. Useful tools: `tools\maia_rating_probe.py`, `tools\fit_limit.py` (play a trial limit table against Maia), `tools\audit_players.py` (player attribution audit).
+Maia proposes, Stockfish vetoes by a limit that depends on the rating. Each move: Maia draws three distinct moves at the current effective rating (base rating + phase ramp + session form - tilt), each draw by Maia's own
+probability (times the style weights). **The first move drawn is the one Maia intends to play.** Stockfish scores all three: if the intended move loses no more than the limit it is played; if not, the likelier of the other two that is inside
+the limit; if neither is, Maia's next most likely move inside the limit, and finally Stockfish's best move (the decision log says which: `selection` = intended / backup, `selection_fallback`). The limit is a per-phase table of anchor
+ratings in `config.toml` (`[veto.max_loss_cp.<phase>]`, anchors at 700, 1100, 1700 and 2300, interpolated between them), plus a little extra for warm-up and fatigue. A limit can only trim a player's worst moves, so it can make play stronger but never
+weaker than Maia at the same rating; the preset strengths come mostly from Maia's rating plus the phase ramp. **Aim (L2):** on Maia's own scale, base rating + the middlegame ramp (100), so base 1600 aims at about 1700 and scores about 64% against Maia 1600.
+Every move's decision-log row holds the effective rating and the limit with their parts (`rating_*` and `limit_*`). Useful tools: `tools\maia_rating_probe.py` (Maia's rating knob, 700-2300), `tools\fit_limit.py` (play a trial limit table against Maia),
+`tools\audit_players.py` (player attribution audit).
 The report also judges Maia's own moves as a human yardstick, re-checks every move rated 100 cp or worse at depth 20, and shows where each game left the book.
 
 ## Test report (milestone 1.5)

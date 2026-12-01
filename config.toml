@@ -92,30 +92,32 @@ best_move_weight = 1.0    # L1: 1.0 = no damping of the engine's #1 move (the mo
 # limit only trims Maia's worst moves, so the fit is loose: 4x the I3 starting values. Base 1000 / 1500 / 2200 scored 71% / 64% / 67.5%
 # against Maia at the same rating (100 games each, see HANDOFF.md): within about 50 rating points of the aim. The 700 anchor is a
 # loose limit (nothing is vetoed except moves that throw the game away) so the beginner preset can play as weakly as Maia does there.
+# L5: the 2300 anchors were first 480/560/320 and left the strong preset (base 2200) at 2494 on Maia's scale (aim 2300); with no limit at all it
+# is 2352. So above 1700 the limit is now flat (the 2300 anchors equal the 1700 ones).
 # With no limit at all, base 1500 scores about 59%; the ramp (+100 middlegame, +500 endgame) does most of the work. Fine-tuning is milestone 5.
 [veto.max_loss_cp.opening]
 700 = 3000
 1100 = 2400
 1700 = 1120
-2300 = 480
+2300 = 1120
 
 [veto.max_loss_cp.middlegame]
 700 = 3400
 1100 = 2800
 1700 = 1280
-2300 = 560
+2300 = 1280
 
 [veto.max_loss_cp.endgame]
 700 = 2600
 1100 = 2000
 1700 = 800
-2300 = 320
+2300 = 800
 
 [blunders]
 clean_game_chance = 0.5
 min = 1
 max = 2
-chance_per_move = 0.20    # tuned again after I3 (200 games): 48% of games have a blunder, target 50% (F3)
+chance_per_move = 0.30    # L5: 0.20 gave 41% of games with a blunder after L1-L2 (target 50%, F3); re-checked in the L5 runs
 first_move = 8
 min_loss_cp = 150
 max_loss_cp = 500

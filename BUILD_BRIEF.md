@@ -1125,3 +1125,16 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 - Re-run I4's preset runs. Re-tune the blunder roll rates if L1 moved them, and save the default run as `reports/baseline-before-3.5`, replacing the current one.
 - Report each preset's strength on both scales against its aim, the mood check, the mistake rates next to Maia's, and the attribution error rates. Then stop with a plain-English summary. Don't start 3.5.
 - Unchanged: the 90-second watchdog, and `tilt.veto_extra_cp` at 0 (tilt's size is for milestone 5).
+
+
+### L6. Implementation notes (1 Dec 2026, from building L1-L5)
+
+- **L1:** built as written in `decide.maia_proposes`. The draw weight is Maia's probability x the style weight (x `best_move_weight`, now 1.0). `details.selection` says `intended` or `backup`; fallbacks as in I3.
+- **L2:** the limit can only make play stronger, never weaker than Maia at the same rating, so after L1 the preset strengths come mostly from Maia's rating plus the phase ramp. Anchors are now 700 / 1100 / 1700 / 2300; the 700 anchor is loose (3000 / 3400 / 2600) and the limits above 1700 are flat
+  (1120 / 1280 / 800 per phase), 1100 is 2400 / 2800 / 2000, and 1700 is 1120 / 1280 / 800. Fit points (100 games vs Maia at the base rating): base 1000 71%, base 1500 64%, base 2200 67.5% (target about 64%); the final 200-game runs put the presets at 1131 / 1647 / 2423 on Maia's scale (aims 1100 / 1700 / 2300).
+  Maia's own knob is stronger below 1100 (about 5 cp of loss per 100 rating points, against about 2.3 above); see `reports/l2-maia-low-rating-probe.md`.
+- **L3:** every decision-log row (and `moves.jsonl`) carries `rating_base`, `rating_ramp`, `rating_session_form`, `rating_game_noise`, `rating_tilt`, `rating_clamped`, `rating_effective`, `limit_table_cp`, `limit_warmup_cp`, `limit_fatigue_cp`, `limit_tilt_cp`, `limit_cp`.
+  `session_form_sd_elo` is 100. Over 600 games form reached the logged rating (r +0.66) and limit (r -0.57), but not play: within-session r +0.06 at spread 100 and +0.02 at 150 (target above 0.2). **To settle with the user:** let form show by a tighter limit table around the playing range (stronger play, so lower base ratings or ramp), or give form another channel.
+- **L4:** exception rows for Japan and South Korea were added from web lookups (FIDE's transfer list was not reachable); remaining flagged players are listed in `data/players_exceptions.csv`. Upper-bound error: Japan 1.6%, South Korea 3.7%.
+- **L5:** blunder roll rates: default 0.30, beginner 0.42, strong 0.15. The default run is `reports/baseline-before-3.5`. To settle with the user: strong measures 2423 against an aim of 2300 (lever: lower base or the endgame ramp, milestone 5).
+
