@@ -512,3 +512,34 @@ def test_l1_a_costly_first_draw_is_replaced_by_the_likelier_backup(cfg):
 
 def test_l1_best_move_weight_defaults_to_no_damping(cfg):
     assert cfg["veto"]["best_move_weight"] == 1.0
+
+
+# ----- L3: the rating and the limit are logged with their parts on every move ------------------
+
+def test_l3_every_move_logs_the_rating_and_limit_parts(cfg):
+    c = dict(cfg, tilt=dict(cfg["tilt"], veto_extra_cp=20))
+    game = make_game(c, form=70.0)
+    game.mood.noise_elo = 15.0          # form_elo 70 = session form 55 + this game's own wobble 15
+    game.mood.warmup_cp, game.mood.fatigue_cp = 12.0, 8.0
+    game.mood.tilt_length = game.mood.tilt_left = 4
+    d = decide(MID.copy(), game, c, FakeGrader(DEEP), base_elo=1600, maia=fake_maia({"e1g1": 0.5, "a2a3": 0.5}))
+    x = d.details
+    assert x["rating_base"] == 1600 and x["rating_ramp"] == c["strength"]["ramp"]["middlegame"]
+    assert x["rating_session_form"] == 55.0 and x["rating_game_noise"] == 15.0
+    assert x["rating_tilt"] == -c["tilt"]["elo_penalty"] * 1.0                       # first move after the trigger: factor 1
+    parts = x["rating_base"] + x["rating_ramp"] + x["rating_session_form"] + x["rating_game_noise"] + x["rating_tilt"]
+    assert x["rating_effective"] == pytest.approx(parts) and x["rating_clamped"] == 0
+    assert x["limit_table_cp"] == 100 and x["limit_warmup_cp"] == 12 and x["limit_fatigue_cp"] == 8 and x["limit_tilt_cp"] == 20
+    assert x["limit_cp"] == 140 and d.window == 140
+
+
+def test_l3_session_form_moves_the_logged_rating_and_the_limit(cfg):
+    tables = {"opening": {"700": 800, "1100": 600, "1700": 280, "2300": 120},
+              "middlegame": {"700": 900, "1100": 700, "1700": 320, "2300": 140},
+              "endgame": {"700": 700, "1100": 500, "1700": 200, "2300": 80}}
+    c = dict(cfg, veto=dict(cfg["veto"], max_loss_cp=tables))
+    maia = fake_maia({"e1g1": 0.5, "a2a3": 0.5})
+    good = decide(MID.copy(), make_game(c, form=100.0), c, FakeGrader(DEEP), base_elo=1500, maia=maia).details
+    bad = decide(MID.copy(), make_game(c, form=-100.0), c, FakeGrader(DEEP), base_elo=1500, maia=maia).details
+    assert good["rating_effective"] - bad["rating_effective"] == 200
+    assert good["limit_cp"] < bad["limit_cp"]                                            # better form = a tighter limit

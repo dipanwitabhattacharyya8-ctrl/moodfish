@@ -36,7 +36,9 @@ RECHECK_LOSS_CP = 100   # I5: a move the quick judge (depth 12) rates as losing 
 RECHECK_DEPTH = 20      # ...at this depth, and the deeper figure is used
 LOG_FIELDS = ("blunder_roll", "blunder_fired", "blunder_reason", "blunder_note", "mate_in", "mate_find_roll",
               "mate_miss_override", "mate_miss_source", "mate_miss_blocked", "prior", "maia_p", "maia_covered",
-              "own_loss_cp", "blunder_source", "blunder_maia_reason")
+              "own_loss_cp", "blunder_source", "blunder_maia_reason", "selection", "selection_fallback",
+              "rating_base", "rating_ramp", "rating_session_form", "rating_game_noise", "rating_tilt", "rating_clamped",
+              "rating_effective", "limit_table_cp", "limit_warmup_cp", "limit_fatigue_cp", "limit_tilt_cp", "limit_cp")
 
 
 class MaiaOpponent:

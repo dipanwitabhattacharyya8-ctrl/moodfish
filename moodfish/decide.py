@@ -131,6 +131,25 @@ def current_elo(cfg: dict, base_elo: float, phase: str, mood: Mood) -> float:
     return min(ELO_MAX, max(ELO_MIN, elo))
 
 
+def mood_parts(cfg: dict, base_elo: float, phase: str, mood: Mood, elo: float) -> dict:
+    """L3: the parts of the effective rating and of the limit actually applied to this move, for the log.
+    rating_effective = base + ramp + session form + game noise - tilt, clamped to Maia's range (`rating_clamped`
+    says by how much); limit_cp = the table's limit at that rating + warm-up + fatigue + tilt's optional extra."""
+    t = mood.tilt_factor()
+    raw = (base_elo + cfg["strength"]["ramp"][phase] + mood.form_elo - cfg["tilt"]["elo_penalty"] * t)
+    table = veto_limit(cfg, phase, elo)
+    extra = cfg["tilt"]["veto_extra_cp"] * t
+    return {
+        "rating_base": round(base_elo, 1), "rating_ramp": cfg["strength"]["ramp"][phase],
+        "rating_session_form": round(mood.form_elo - mood.noise_elo, 1), "rating_game_noise": round(mood.noise_elo, 1),
+        "rating_tilt": round(-cfg["tilt"]["elo_penalty"] * t, 1), "rating_clamped": round(elo - raw, 1),
+        "rating_effective": round(elo, 1),
+        "limit_table_cp": round(table, 1), "limit_warmup_cp": round(mood.warmup_cp, 1),
+        "limit_fatigue_cp": round(mood.fatigue_cp, 1), "limit_tilt_cp": round(extra, 1),
+        "limit_cp": round(table + mood.warmup_cp + mood.fatigue_cp + extra, 1),
+    }
+
+
 def veto_limit(cfg: dict, phase: str, elo: float) -> float:
     """I3: the most a move may lose (cp) at this rating. A table of anchor ratings per phase is
     interpolated linearly and held flat beyond its ends; a plain number is the same at every rating."""
@@ -218,7 +237,8 @@ def decide(
     consult = consult_roll < rate
     reason = (f"consult_rate {rate:g}: always" if rate >= 1.0 else
               f"consult_rate {rate:g}: roll {consult_roll:.2f} {'<' if consult else '>='} {rate:g}")
-    details = {"form_elo": round(mood.form_elo), "tilt": round(mood.tilt_factor(), 2),
+    details = {**mood_parts(cfg, base_elo, phase, mood, elo),
+               "form_elo": round(mood.form_elo), "tilt": round(mood.tilt_factor(), 2),
                "warmup_cp": round(mood.warmup_cp, 1), "fatigue_cp": round(mood.fatigue_cp, 1),
                "blunders_left": mood.blunders_left, "consult": consult, "consult_reason": reason,
                "candidates": [(c.move.uci(), c.cp) for c in cands]}

@@ -193,6 +193,14 @@ def session_checks(ok_games: list[dict]) -> tuple[list[dict], dict]:
 
     within_form = [(form(a), form(b)) for sess in order for a, b in lagged(sess, 1)]
     r_form = pearson(within_form)
+
+    # L3: does the game's form reach the rating and the limit actually applied to its moves?
+    def game_mean(g: dict, key: str):
+        vals = [m[key] for m in g.get("moves", []) if m.get(key) is not None and m.get("kind") not in ("book", "only")]
+        return sum(vals) / len(vals) if vals else None
+    reach = [(form(g), game_mean(g, "rating_effective"), game_mean(g, "limit_cp")) for g in games]
+    r_rating = pearson([(f, r) for f, r, _ in reach if r is not None])
+    r_limit = pearson([(f, lim) for f, _, lim in reach if lim is not None])
     within = [(rel(a), rel(b)) for sess in order for a, b in lagged(sess, 1) if has_loss(a) and has_loss(b)]
     r_in = pearson(within)
     limit = T["session_within_r"]
@@ -210,6 +218,8 @@ def session_checks(ok_games: list[dict]) -> tuple[list[dict], dict]:
                + f"over {len(within)} pairs (target above {limit}).")
     c_in = chk("session_in", "Games within a session go together", st_in, head_in,
                [f"The form setting itself (shared by design): r = {_r(r_form)} over {len(within_form)} pairs. Whether it reaches the moves is what the check above measures.",
+                f"Form reaches the logged rating and limit (L3): across games, form vs the average effective rating r = {_r(r_rating)} (expect near +1), "
+                f"form vs the average limit r = {_r(r_limit)} (expect negative: better form, tighter limit).",
                 f"Sessions in this run held {min(len(x) for x in order)} to {max(len(x) for x in order)} games; "
                 f"{sum(1 for g in games if g['session'].get('after_break'))} games followed a break."],
                crit_in, fix=("Session form acts through the rating Maia imitates and the limit; warm-up and fatigue widen the limit. "

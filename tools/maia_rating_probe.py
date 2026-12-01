@@ -30,7 +30,8 @@ DEPTH = 12
 _state: dict = {}
 
 
-def _init() -> None:
+def _init(ratings: list) -> None:
+    _state["ratings"] = list(ratings)
     cfg = load_config(Path(__file__).resolve().parent.parent / "config.toml")
     _state["maia"] = start_maia(cfg)
     _state["sf"] = chess.engine.SimpleEngine.popen_uci(str(find_stockfish(None)))
@@ -39,7 +40,8 @@ def _init() -> None:
 
 def _one(fen: str) -> dict:
     board = chess.Board(fen)
-    probs = {r: _state["maia"].probabilities(board, r, r) for r in RATINGS}
+    ratings = _state["ratings"]
+    probs = {r: _state["maia"].probabilities(board, r, r) for r in ratings}
     top = {r: sorted(p, key=lambda m: -p[m])[:TOP] for r, p in probs.items()}
     wanted = sorted({m for moves in top.values() for m in moves}, key=lambda m: m.uci())
     best_info = _state["sf"].analyse(board, chess.engine.Limit(depth=DEPTH))
@@ -49,7 +51,7 @@ def _one(fen: str) -> dict:
     loss = {i["pv"][0]: max(0, best - cap(i["score"])) for i in infos if i.get("pv")}
     legal = list(board.legal_moves)
     out = {"legal": len(legal), "ratings": {}}
-    for r in RATINGS:
+    for r in ratings:
         p = probs[r]
         mass = sum(p[m] for m in top[r])
         out["ratings"][r] = {
@@ -74,7 +76,10 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--out", default="")
+    ap.add_argument("--ratings", default="", help="comma separated ratings to probe (L2 adds 700 and 900 below I2's list)")
     args = ap.parse_args()
+    if args.ratings:
+        RATINGS[:] = sorted(int(x) for x in args.ratings.split(","))
 
     fens = []
     for run in args.runs:
@@ -86,7 +91,7 @@ def main() -> None:
     fens = sorted(set(fens))
     random.Random(args.seed).shuffle(fens)
     fens = fens[:args.positions]
-    with Pool(args.workers, initializer=_init) as pool:
+    with Pool(args.workers, initializer=_init, initargs=(RATINGS,)) as pool:
         results = pool.map(_one, fens, chunksize=5)
 
     n = len(results)
@@ -94,7 +99,8 @@ def main() -> None:
              f"Stockfish loss is judged at depth {DEPTH} on Maia's top {TOP} moves, weighted by probability (cp, capped at 1000).", "",
              "## How far apart neighbouring ratings are", "",
              "| From | To | Total variation distance (mean) | Top move changes | ", "|---|---|---:|---:|"]
-    pairs = list(zip(RATINGS, RATINGS[1:])) + [(1100, 2300), (1500, 1900)]
+    pairs = list(zip(RATINGS, RATINGS[1:]))
+    pairs += [p for p in [(RATINGS[0], RATINGS[-1]), (1100, 2300), (1500, 1900)] if p not in pairs and p[0] in RATINGS and p[1] in RATINGS]
     stats = {}
     for a, b in pairs:
         d = sum(tv(r["ratings"][a]["probs"], r["ratings"][b]["probs"]) for r in results) / n
@@ -111,10 +117,13 @@ def main() -> None:
         tp = sum(x["ratings"][r]["top_p"] for x in results) / n
         summary[r] = (el, big, huge, tp)
         lines.append(f"| {r} | {el:.1f} | {big:.1%} | {huge:.1%} | {tp:.1%} |")
-    spread = summary[2300][0] - summary[1100][0]
+    lo, hi = RATINGS[0], RATINGS[-1]
+    spread = summary[hi][0] - summary[lo][0]
     step = max(abs(summary[b][0] - summary[a][0]) for a, b in zip(RATINGS, RATINGS[1:]))
-    lines += ["", f"Between 1100 and 2300 the expected loss moves by {spread:+.1f} cp; the biggest step between neighbouring ratings is {step:.1f} cp.",
-              f"Neighbouring ratings 1500-1600-1700-1800-1900 are on average {sum(stats[p][0] for p in pairs[1:5]) / 4:.3f} apart in total variation distance."]
+    lines += ["", f"Between {lo} and {hi} the expected loss moves by {spread:+.1f} cp; the biggest step between neighbouring ratings is {step:.1f} cp."]
+    mid = [(a, b) for a, b in zip(RATINGS, RATINGS[1:]) if b - a == 100]
+    if mid:
+        lines.append(f"Neighbouring ratings 100 apart are on average {sum(stats[p][0] for p in mid) / len(mid):.3f} apart in total variation distance.")
     text = "\n".join(lines) + "\n"
     print(text)
     if args.out:
