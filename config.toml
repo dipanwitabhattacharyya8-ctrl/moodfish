@@ -24,8 +24,9 @@ opponent_elo = 0          # 0 = the same as base_elo
 startup_timeout_s = 60
 move_timeout_s = 10
 
-# F1: the chance of playing a forced mate that is on the board. A missed one is picked from the
-# moves a human would consider, and never one that lets the opponent mate.
+# F1 (defined in I7): the chance of playing a mating move that Moodfish's own search sees. A miss is chosen from Maia's top
+# non-mating moves (never one that lets the opponent mate), so it may still leave a slower mate that only a deeper search
+# finds, as happens with human players. The report labels such a move mate_kept, and one that really throws the mate away mate_lost.
 [mate]
 find_mate_probability = 0.85
 
@@ -108,7 +109,7 @@ best_move_weight = 0.7    # damp the engine's #1 move
 clean_game_chance = 0.5
 min = 1
 max = 2
-chance_per_move = 0.18    # tuned in milestone 2 (F2 step 2); was 0.05
+chance_per_move = 0.20    # tuned again after I3 (200 games): 48% of games have a blunder, target 50% (F3)
 first_move = 8
 min_loss_cp = 150
 max_loss_cp = 500

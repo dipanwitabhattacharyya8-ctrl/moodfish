@@ -1,0 +1,59 @@
+MOODFISH TEST REPORT: i4 default final
+200 games (config.toml) against Stockfish at 1600, 2000, 2400 and Maia at none, 2026-12-01 13:56, took 12.7 min.
+
+Overall: 15 passed, 1 warnings, 1 failed, 3 without enough data.
+Warnings: Strength varies from game to game.
+Failed: Games within a session go together.
+
+WHAT PASSED
+  + Unit tests: The project's own test suite passed: 167 passed in 59.00s.
+  + Errors, crashes and timeouts: No crashes, illegal moves, timeouts or error messages in 200 games.
+  + Estimated strength: Moodfish plays at about 1887 (95% range 1821 to 1952) on Stockfish's own rating scale. That is close to the 1700 the config aims for. Time odds: Moodfish had 0.25 s a move; Stockfish opponents had 0.1 s a move (a time-limited Stockfish can play weaker than its UCI_Elo label, which would flatter Moodfish); Maia opponents have no clock.
+  + Per-game blunder dice: 100 of 200 games (50%) rolled "no blunders planned"; the config asks for 50%.
+  + Games with at least one blunder (F3): 96 of 200 games (48%) had a blunder; the target is 50% (1 - clean_game_chance), so 104 (52%) were blunder-free.
+  + Blunders per blundering game (F3): Every blundering game made between 1 and 2 blunders (1.43 on average).
+  + Where the blunders happen: 2 of 137 blunders (1%) came in the endgame; 120 in the middlegame and 15 in the opening.
+  + Accuracy by phase (the endgame should be best): Average loss per move: opening 34, middlegame 53, endgame 16 centipawns (100 = one pawn). The endgame is the most accurate phase, as intended.
+  + Ordinary mistakes (not planned blunders): 5.5% of 10,423 ordinary moves (not planned blunders) lost 1.5 pawns or more, and 16.5% lost 0.5 to 1.5 pawns (judged at depth 12, and again at depth 20 when the quick judge saw 100 cp or more). Of the big ones, 70 came while tilted (tilt mistakes) and 503 did not.
+  + Tilt after a blunder: While tilted, moves lost 63 cp on average versus 43 cp for normal moves in the same phases (+19), with the tilt veto widening at 0 cp (rating only). Tilt makes it play measurably worse.
+  + Opening book use: 182 of 200 games used the book (325 book moves, 1.8 per game), and every one of them is in the book file.
+  + Variety between games: 200 of 200 games were all different move-for-move; 97 different openings were played. Each game's form roll ranged from -132 to +173 Elo.
+  + Maia chooses the human-like moves: Maia (maia3-23m) weighed 11,072 of 11,072 decisions.
+  + Forced mates: found and missed (F1): Moodfish saw a forced mate on 514 moves; its find roll failed on 15.8% (expected 15.3%) and the judge confirmed a lost mate on 49 (9.5%). Deliberate misses 47, through blunders 2.
+  + Mate test (F1): mate-in-2: 85.6% found over 800 trials; mate-in-3: 84.9% found over 800 trials (setting 85%, with Maia); problems: 0.
+
+WHAT DID NOT PASS, AND WHAT I WOULD FIX
+  - [NOT ENOUGH DATA] Maia as the human yardstick: No games against Maia with judged Maia moves (run with --maia-levels).
+  - [WARN] Strength varies from game to game: Across 200 games the correlation between a game's form roll and its average loss is -0.14 (good form should mean less loss, so strongly negative). Form has little visible effect on play.
+      Fix: Form only moves the rating Maia imitates (D1). If it stays invisible over many games, a wider session_form_sd_elo is the lever (tuning, milestone 5).
+  - [FAIL] Games within a session go together: 200 games in 34 sessions. In play (per-game loss adjusted for opponent and colour), neighbouring games in a session have r = +0.03 (95% interval -0.13 to +0.18) over 166 pairs (target above 0.2).
+      Fix: Session form acts through the rating Maia imitates and the limit; warm-up and fatigue widen the limit. If play does not follow, the rating table's slope or session_form_sd_elo is the lever.
+  - [NOT ENOUGH DATA] Separate sessions are independent: Undecided: more sittings needed. In play, last game of one session vs first game of the next: r = -0.18 (95% interval -0.50 to +0.17); consecutive sessions' average loss: r = -0.09 (95% interval -0.42 to +0.26); 33 pairs.
+  - [NOT ENOUGH DATA] No pattern from game to game (blunder timing, openings): From one game to the next: whether a game has a blunder: r = +0.00 over 199 pairs; the move of the first blunder: r = +0.17 over 95 pairs; the first move as White: r = +0.04 over 100 pairs. Target: within +/-0.1. Anything above the target here is within chance for the number of pairs, so it cannot be settled yet.
+
+BLUNDER ROLLS (F2)
+  . Preset config.toml: 202 blunder rolls fired (1.01 per game), 137 became blunders (0.69 per game).
+  . Execution rate (played / fired): 68%.
+  . Blunders came from: glance 27, maia 110 (H3: Maia first, glance as the fallback).
+  . Fired rolls without a blunder: no good-looking move lost the right amount [no_move_in_range]: 64; every suitable move allowed a forced mate [allows_mate]: 1.
+
+NOT YET BUILT (so not tested)
+  . Seed sweep (C18, C7): not yet built - milestone 3.5 or later (needs C7's tolerance and list of metrics)
+  . Config consistency (C18, C8): not yet built - milestone 3.5 or later (needs C8's list of contradictions)
+  . Rating trajectory (C18): not yet built - milestone 3.5 or later (the account rating and IPR are not defined yet)
+  . Outcome realism: resigns, draws, forfeits (C18, C3): not yet built - milestone 3.5 or later (the engine does not resign, offer draws or run out of time yet)
+  . Profile contamination filter (C18, C4): not yet built - milestone 3.5 or later (needs the game corpus)
+  . Rating blend on unfamiliar positions (C18, C5, A6): not yet built - milestone 3.5 or later (needs the novelty score)
+  . Log-normal think time (C18, C6, A4): not yet built - milestone 3.5 or later (there is no think-time model yet)
+  . Reference-detector agreement (C18, C1, C11): not yet built - milestone 3.5 or later (there is no reference detector)
+  . Repertoire, regime change, clock, time pressure, long-think, candidate set, novelty (A11): not yet built - milestone 3.5 or later (needs the repertoire, clock, timing, novelty and candidate-set modules)
+  . Fatigue, warm-up and break effects on play (A16): not yet built - milestone 3.5 or later (not in D7's list for this milestone)
+  . Think-time autocorrelation (A15): not yet built - milestone 3.5 or later (there is no think-time model yet)
+  . C18 strict session independence (|r| < 0.05): not yet built - milestone 3.5 or later (E4: needs about 1,500 sessions; run before freezing a corpus)
+
+VERSUS PREVIOUS RUN (m2 final)
+  Estimated strength: WARN -> PASS
+  Ordinary mistakes (not planned blunders): WARN -> PASS
+  Tilt after a blunder: WARN -> PASS
+  Games within a session go together: PASS -> FAIL
+  No pattern from game to game (blunder timing, openings): PASS -> NOT ENOUGH DATA

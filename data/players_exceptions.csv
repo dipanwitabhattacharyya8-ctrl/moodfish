@@ -2,11 +2,16 @@
 # Outside every listed range the player's current FIDE federation applies. region empty = no region counts in that range.
 # Years are compared as whole years. Verified on 1 Dec 2026 unless marked.
 fide_id,name,region,from,to,note
-12573981,"Firouzja, Alireza",,,2020,IRI until his transfer; France from 2021 (naturalised in July 2021; chessbase.com, Wikipedia)
-8600694,"Zhang, Zhong",SGP,2008,2017,Moved to Singapore in December 2007; back to China in December 2017 (Wikipedia, chess.com blog); FIDE now lists CHN so other years count for CHN
-2000024,"Kamsky, Gata",,,2024,USA for 36 years; transferred to France (approved 2025; chess.com, Wikipedia says France since 2025). Lived in France since 2020
-,"Tkachiev, Vladislav",,,2005,Kazakhstan until he took French citizenship in 2006 (Wikipedia, chessbase.com); FIDE lists FRA now
-,"Skripchenko, Almira",,,2000,Moldova until 2001 (Wikipedia infobox, a single source); FIDE lists FRA now
+12573981,"Firouzja, Alireza",,,2020,"IRI until his transfer; France from 2021 (naturalised in July 2021; chessbase.com,  Wikipedia)"
+8600694,"Zhang, Zhong",SGP,2008,2017,"Moved to Singapore in December 2007; back to China in December 2017 (Wikipedia,  chess.com blog); FIDE now lists CHN so other years count for CHN"
+2000024,"Kamsky, Gata",,,2024,"USA for 36 years; transferred to France (approved 2025; chess.com,  Wikipedia says France since 2025). Lived in France since 2020"
+,"Tkachiev, Vladislav",,,2005,"Kazakhstan until he took French citizenship in 2006 (Wikipedia,  chessbase.com); FIDE lists FRA now"
+,"Skripchenko, Almira",,,2000,"Moldova until 2001 (Wikipedia infobox,  a single source); FIDE lists FRA now"
+,"Shchekachev, Andrei",,,2006,USSR then Russia until 2007; France since 2007 (Wikipedia infobox)
+,"Gong, Qianyun",,,2013,China until 2014; Singapore since 2014 (Wikipedia); she moved to Singapore as a coach in 2009
+,"Okhotnik, Vladimir",,,1990,Soviet Union / Ukraine until about 1991; France since the 1990s (Wikipedia)
+,"Vaisser, Anatoly",,,1990,"Soviet Union / Kazakhstan until 1991; France since 1991 (Wikipedia; naturalised 1996,  other sources differ)"
+,"Vaisser, Anatoli",,,1990,Same player: the spelling FIDE and some sources use
 # NOT VERIFIED: other players who moved to a region and are counted under their current federation for all years, for example
-# foreign-born players now listed under FRA, SGP, JPN or KOR (Shchekachev, Okhotnik, Vaisser, Villamayor, Paciencia, Schmidt, Tran Thanh Tu, Meric ...).
+# foreign-born players now listed under FRA, SGP, JPN or KOR (Villamayor, Paciencia, Wu Shaobin, Liu Xiangyi, Tran Thanh Tu, Averbukh, Meric ...).
 # FIDE's own transfer list could not be fetched by script. Add rows here when dates are found.

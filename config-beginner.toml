@@ -9,4 +9,4 @@ find_mate_probability = 0.70
 [blunders]
 clean_game_chance = 0.2
 max = 4
-chance_per_move = 0.16
+chance_per_move = 0.24

@@ -1,18 +1,18 @@
 # West Bengal players. FIDE lists them under IND, so they are listed by hand (BUILD_BRIEF 5.1).
-# fide_id comes from FIDE's player list (federation IND, same title and birth year as the public profiles).
+# fide_id comes from FIDE's player list (federation IND), checked against the public profiles.
 # source: where West Bengal was confirmed (all on 1 Dec 2026): thebridge.in state-wise GM list (updated 18 Mar 2026, "West Bengal (11 GMs)"),
 #         Wikipedia pages (Kolkata-born) and aicf.in (Aronyak Ghosh). Extend by adding rows; keep the source.
-name,fide_id,title,born,source
-"Barua, Dibyendu",5000025,GM,1966,thebridge.in state-wise list; India's second GM from West Bengal
-"Ganguly, Surya Shekhar",5002150,GM,1983,thebridge.in; Wikipedia (born Kolkata)
-"Chanda, Sandipan",5004225,GM,1983,thebridge.in; Wikipedia (born Kolkata)
-"Das, Neelotpal",5003512,GM,1982,thebridge.in
-"Sengupta, Deep",5008352,GM,1988,thebridge.in; Wikipedia
-"Roy Chowdhury, Saptarshi",5002974,GM,1982,thebridge.in (listed twice there: also as Saptarshi Roy)
-"Ghosh, Diptayan",5045207,GM,1998,thebridge.in
-"Guha, Mitrabha",5057000,GM,2001,thebridge.in (spelled Mitraba Guha there)
-"Chatterjee, Koustav",25073060,GM,2003,thebridge.in; chessbase.in (India's 78th GM)
-"Das, Sayantan",5034426,GM,1997,thebridge.in; the other FIDE players named Sayantan Das are not the GM
-"Ghosh, Aronyak",25072846,GM,2003,aicf.in (India's 95th GM, West Bengal)
-"Lahiri, Atanu",5002818,IM,1972,Wikipedia (Kolkata); not in the Bridge's GM-only list
-"Gomes, Mary Ann",5013623,WGM,1989,Wikipedia (Kolkata); not in the Bridge's GM-only list
+name,fide_id,title,source
+"Barua, Dibyendu",5000025,GM,thebridge.in state-wise list; India's second GM from West Bengal
+"Ganguly, Surya Shekhar",5002150,GM,thebridge.in; Wikipedia (born Kolkata)
+"Chanda, Sandipan",5004225,GM,thebridge.in; Wikipedia (born Kolkata)
+"Das, Neelotpal",5003512,GM,thebridge.in
+"Sengupta, Deep",5008352,GM,thebridge.in; Wikipedia
+"Roy Chowdhury, Saptarshi",5002974,GM,thebridge.in (listed twice there: also as Saptarshi Roy)
+"Ghosh, Diptayan",5045207,GM,thebridge.in
+"Guha, Mitrabha",5057000,GM,thebridge.in (spelled Mitraba Guha there)
+"Chatterjee, Koustav",25073060,GM,thebridge.in; chessbase.in (India's 78th GM)
+"Das, Sayantan",5034426,GM,thebridge.in; the other FIDE players named Sayantan Das are not the GM
+"Ghosh, Aronyak",25072846,GM,aicf.in (India's 95th GM
+"Lahiri, Atanu",5002818,IM,Wikipedia (Kolkata); not in the Bridge's GM-only list
+"Gomes, Mary Ann",5013623,WGM,Wikipedia (Kolkata); not in the Bridge's GM-only list

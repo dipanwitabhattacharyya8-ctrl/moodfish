@@ -104,6 +104,15 @@ Order: I2, I3, I5, I4, I6, I7. **Do not start milestone 3.5.** Commit, push and 
   warning and failure; mate misses are labelled mate_kept / mate_lost (depth 20); the mate test shows fastest / slower / no-mate splits for Moodfish and for Maia at the same rating
   (report only; the judge's hash is now cleared per verdict so the test is deterministic: 85.6% and 84.9% as before). The old "unplanned big mistakes" check is now "Ordinary mistakes (not planned
   blunders)", information only. Smoke run (40 games, base 1600): Maia 1500 loses 150+ cp on 10.8% of its moves, Moodfish on 7.6%.
+- **I4 DONE** (re-baseline after I3; 200 games per preset, seed 20261201, Stockfish opponents; default also 120 games against Maia 1100/1500/1900). Default run saved as
+  `reports/baseline-before-3.5` (the new reference). Roll rates (`chance_per_move`): default 0.20 (0.18 gave 45%), beginner 0.24 (0.16 gave 68%), strong 0.15 (unchanged).
+  Games with at least one blunder: **default 48%** (target 50), **beginner 74%** (80), **strong 20%** (25): all within the 10-point allowance. Execution 68% / 51% / 59%.
+  Default vs the milestone 2 final run: strength ~1890 on Stockfish's scale (was ~2480; Maia scale ~2100, was ~2430); accuracy by phase opening 34 / middlegame 53 / endgame 16 cp (was 17 / 29 / 14);
+  ordinary 150+ cp mistakes 5.5% of moves (was ~1%), 16.5% lose 50-150 cp; tilt's extra loss **+19 cp with no window widening** (was +8; so `tilt.veto_extra_cp` stays 0); find roll failed on 15.8% (setting 15%),
+  judge-confirmed lost mates 9.5%; mate test 85.6% / 84.9% unchanged. Maia yardstick (150+ cp rate, share of moves): Maia 1100 10.5% vs Moodfish 4.7% against it, Maia 1500 9.9% vs 8.7%, Maia 1900 9.4% vs 7.7%.
+  **Still not reaching play: form and session effects.** Form vs average loss r = -0.14 (default), -0.02 (beginner), +0.02 (Maia opponents); neighbouring games in a session, measured on play, r = +0.03
+  (95% interval -0.13 to +0.18) for default, i.e. the check FAILS (target above 0.2); across sessions undecided (33 pairs). The cause is the weak rating knob (I2) plus a small session_form_sd_elo (50): lever = wider
+  session_form_sd_elo or letting session form move the limit directly. Not changed.
 
 ### Open points from milestone 3
 1. Sacrifices (a habit metric in 5.3) are not measured: it needs Stockfish evals. The engine has no sacrifice weight anyway.
