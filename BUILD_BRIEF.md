@@ -1011,13 +1011,16 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 
 ### N2. Strong preset
 
-- L5 measured strong at 2423 against an aim of 2300 (2352 with no limit). Accept this until milestone 5, then lower strong's base by about 100. Don't shrink the endgame ramp: it's the "strong at the end" design.
+- L5 measured strong at 2423 against an aim of 2300 (2352 with no limit). Accept this until milestone 5, then lower strong's base by about 100. Milestone 5 already comes after retraining (I8), so this is tuned once. Don't shrink the endgame ramp: it's the "strong at the end" design.
 - Until then, user-facing levels above about 2000 play stronger than their labels.
 
 ### N3. Moods show through slips (next engine job)
 
 - Session form barely moves play through the rating (L3: r = +0.06 at a spread of 100, +0.02 at 150). Keep that path, and add one more: form also scales the per-game blunder chance.
 - A session one spread below average slips about 1.5 times as often; one spread above, about two-thirds as often. Across sessions, the share of games with a blunder stays on F3's targets.
+- One mood value per session drives both effects, in the same direction: a bad day lowers the rating and raises the slip chance. Log the rating offset and the slip multiplier for every game, so each effect can be measured on its own.
+- Normalise the slip multiplier so its average over sessions is exactly 1 (a plain 1.5× and ⅔× doesn't keep the average). Check with a batch that the share of games with a blunder stays on F3's targets.
+- Once slips cluster by session, compute the report's error range for the blunder share over sessions, not games.
 - Measure the within-session check on play again (target r > 0.2) and report it. This doesn't change the strength fit.
 
 ### N4. Engine snapshots
