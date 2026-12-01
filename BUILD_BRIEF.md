@@ -1004,8 +1004,8 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 
 ### N1. Private site for friends
 
-- Moodfish may be played on a private site that runs on the user's PC (`X:\moodfish-online`), reached through a link that only invited email addresses can use. Friends there know what they're playing.
-- In agreed engine duels on that site, the user's side may be played by Full power (Stockfish 19 at full settings). Friends use their own engines on their own devices.
+- Moodfish may be played on a private site that runs on the user's PC (`X:\moodfish-online`), reached through a secret link: a long random key in the link, new each time the site starts, shared only with friends. No email sign-in. Friends there know what they're playing.
+- In agreed engine duels on that site, the user's side may be played by Full power (Stockfish 19 at full settings). Friends use their own engines on their own devices. Only the user can start a Full power game, from the PC itself; those controls aren't reachable through the link.
 - The site gives visitors no engine help: no evaluation, no best moves, no analysis, no position setup.
 - Never used on other sites, or against people who don't know it's an engine.
 
