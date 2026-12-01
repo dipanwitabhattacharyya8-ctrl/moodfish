@@ -58,7 +58,7 @@ endgame = 500
 # or when the position doesn't continue the last one. Never on a time gap.
 [session]
 state_file = ''                    # empty = %APPDATA%\moodfish\session.json (the UCI option SessionFile overrides)
-session_form_sd_elo = 50           # spread of the shared session form
+session_form_sd_elo = 100          # spread of the shared session form (L3: was 50; section 4 first allowed up to 150)
 per_game_noise_elo = 20            # each game's own wobble around the session form
 warmup_games = 1                   # the first games of a session are a little worse...
 warmup_penalty_cp = 30             # ...by this much extra window, fading to 0

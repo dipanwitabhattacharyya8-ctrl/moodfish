@@ -51,7 +51,7 @@ DEFAULTS: dict[str, Any] = {
     # fatigue are in cp and only widen the acceptance window.
     "session": {
         "state_file": "",                  # empty = %APPDATA%\moodfish\session.json
-        "session_form_sd_elo": 50,
+        "session_form_sd_elo": 100,
         "per_game_noise_elo": 20,
         "session_length_games_mean": 6,    # generator only
         "session_length_games_sd": 2,      # generator only
