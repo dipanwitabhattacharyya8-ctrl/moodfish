@@ -116,6 +116,32 @@ def test_duplicate_games_get_the_same_id_across_sources():
     assert ra["id"] == rb["id"]
 
 
+def test_same_move_list_copies_become_one_game_keeping_the_most_complete_tags():
+    idx = make_index()
+    full = pgn_text(white="Bacrot, Etienne", black="Nobody, N", seed=8, plies=40, date="2019.03.04",
+                    extra='[WhiteElo "2700"]\n[ECO "C42"]\n')
+    sparse = pgn_text(white="Bacrot, Etienne", black="Nobodi, Nn", seed=8, plies=40, date="2019.??.??")   # spelling missed by 5.2
+    short_a = pgn_text(white="Bacrot, Etienne", black="Nobody, N", seed=9, plies=24, date="2019.01.01")
+    short_b = pgn_text(white="Bacrot, Etienne", black="Else, E", seed=9, plies=24, date="2018.01.01")
+    region, _, _ = run_process([sparse, full, short_a, short_b], idx)
+    records = {r["id"]: r for r in region}
+    assert len(records) == 4                                   # 5.2's rule keeps them apart
+    kept, stats = extract.dedupe_by_moves(records)
+    assert stats["removed"] == 1                               # the 24-ply pair is under the 30-ply floor
+    long_ones = [r for r in kept.values() if len(r["moves"].split()) == 40]
+    assert len(long_ones) == 1 and long_ones[0]["eco"] == "C42" and long_ones[0]["we"] == 2700
+
+
+def test_clock_comments_are_flagged():
+    idx = make_index()
+    plain = pgn_text(white="Bacrot, Etienne", black="Nobody, N", seed=10)
+    (r,), _, _ = run_process([plain], idx)
+    assert r["clk"] is False
+    timed = plain.replace(" 1-0", " { [%clk 0:01:00] } 1-0") if " 1-0" in plain else plain + " { [%clk 0:01:00] }"
+    (r2,), _, _ = run_process([timed], idx)
+    assert r2["clk"] is True
+
+
 # ----- blended book, style weights, report ------------------------------------
 
 import json

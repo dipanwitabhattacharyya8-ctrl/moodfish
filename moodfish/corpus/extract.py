@@ -1,5 +1,6 @@
 """Stage 1: scan the game sources, keep the games of region players (and a small baseline sample of
-general master games), check them, remove duplicates, and write them to `data/` (section 5.1 and 5.2).
+general master games), check them, remove duplicates (section 5.2's rule, then
+identical move lists of 30+ plies), and write them to `data/` (section 5.1 and 5.2).
 
 Outputs (all git-ignored):
     data/region_games.jsonl    one game per line, with the region of each side when it counts
@@ -25,6 +26,9 @@ from moodfish.corpus.players import PlayerIndex, build_index, name_key, team_con
 BASELINE_BUCKETS = 100          # one game in 100 of the eligible master games
 BASELINE_MIN_ELO = 2300
 TASK_BYTES = 256 * 1024 * 1024  # a task covers about this much of the big PGN
+# Section 5.2's rule (same players, date and moves) misses copies with a missing year or names spelled differently
+# (about 7% of region games). Games with the same move list of at least this many plies also count as one game.
+DUPLICATE_MIN_PLIES = 30
 
 _index: PlayerIndex | None = None
 
@@ -100,6 +104,7 @@ def process_games(blobs, source: str, index: PlayerIndex, limit: int | None = No
             "white": wname, "black": bname, "wid": tags.get("WhiteFideId", ""), "bid": tags.get("BlackFideId", ""),
             "wr": wr, "br": br, "we": we, "be": be, "res": tags.get("Result", "*"), "eco": tags.get("ECO", ""),
             "event": tags.get("Event", "")[:80], "moves": moves_text,
+            "clk": "%clk" in h.movetext,   # per-move clock times, for 3.5's think times
         }
         if wr or br:
             region_out.append(record)
@@ -110,6 +115,51 @@ def process_games(blobs, source: str, index: PlayerIndex, limit: int | None = No
         if limit and stats["games_read"] >= limit:
             break
     return region_out, baseline_out, stats
+
+
+def tag_completeness(r: dict) -> int:
+    """How complete a record's tags are: known date parts, FIDE ids, ratings, names, result, ECO and event."""
+    date_parts = sum(1 for part in (r.get("date") or "").split(".") if part and "?" not in part)
+    filled = sum(1 for k in ("wid", "bid", "white", "black", "eco", "event") if r.get(k))
+    rated = sum(1 for k in ("we", "be") if r.get(k) is not None)
+    return date_parts + filled + rated + (r.get("res", "*") != "*")
+
+
+def dedupe_by_moves(records: dict[str, dict], min_plies: int = DUPLICATE_MIN_PLIES) -> tuple[dict[str, dict], dict]:
+    """Treat games with identical move lists of at least `min_plies` plies as one game. Keep the copy with the most
+    complete tags (then one with clock times, then the first seen); a side's region missing there is taken from the
+    other copies, as section 5.2's merge does. Returns the kept records (in their original order) and counts."""
+    groups: dict[str, list[str]] = {}
+    for key, r in records.items():
+        if len(r["moves"].split()) >= min_plies:
+            groups.setdefault(r["moves"], []).append(key)
+    drop: set[str] = set()
+    by_source: Counter = Counter()
+    region_conflicts = 0
+    clock_lost = 0   # kept copy has no clock times but a dropped copy had them (the times stay in the source PGNs)
+    for keys in groups.values():
+        if len(keys) < 2:
+            continue
+        best = max(keys, key=lambda k: (tag_completeness(records[k]), bool(records[k].get("clk")), -keys.index(k)))
+        kept = records[best]
+        if not kept.get("clk") and any(records[k].get("clk") for k in keys):
+            clock_lost += 1
+            kept["clk_other_copy"] = True   # a dropped copy (usually a Lichess relay) has per-move clock times
+        for k in keys:
+            if k == best:
+                continue
+            other = records[k]
+            for side in ("wr", "br"):
+                if kept[side] is None:
+                    kept[side] = other[side]
+                elif other[side] and other[side] != kept[side]:
+                    region_conflicts += 1
+            drop.add(k)
+            by_source[other["src"]] += 1
+    out = {k: r for k, r in records.items() if k not in drop}
+    return out, {"min_plies": min_plies, "removed": len(drop), "removed_by_source": dict(by_source),
+                 "region_conflicts_kept_first": region_conflicts,
+                 "kept_copy_without_clock_where_another_had_it": clock_lost}
 
 
 def _task_big(args):
@@ -227,6 +277,9 @@ def extract(downloads: Path, data_dir: Path, workers: int = 12, limit: int | Non
             region, base, stats = fut.result()
             merge(source, region, base, stats)
 
+    before = len(seen)
+    seen, move_dups = dedupe_by_moves(seen)
+    log(f"same move list ({move_dups['min_plies']}+ plies): removed {move_dups['removed']:,} of {before:,} region games")
     data_dir.mkdir(parents=True, exist_ok=True)
     for path, records in (("region_games.jsonl", seen), ("baseline_games.jsonl", baseline)):
         with open(data_dir / path, "w", encoding="utf-8") as f:
@@ -235,6 +288,7 @@ def extract(downloads: Path, data_dir: Path, workers: int = 12, limit: int | Non
     summary = {
         "built": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(time.time() - started),
         "region_games": len(seen), "baseline_games": len(baseline), "duplicates_removed": dict(dups),
+        "region_games_before_move_list_dedupe": before, "move_list_duplicates": move_dups,
         "per_source": {k: dict(v) for k, v in totals.items()},
         "region_players_in_fide_list": dict(index.counts), "limit": limit,
     }
