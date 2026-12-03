@@ -32,7 +32,7 @@ suggests human-like moves. Our code decides which move is actually played.
 | Style source | One blended style from the 7 regions, each region weighted equally. Openings: a per-player repertoire (A2), replacing the single book |
 | Bengal | West Bengal (India) + Bangladesh |
 | Era | All of history |
-| Retraining | Yes: retrain Maia on the blend (milestone 6), using the GPU |
+| Retraining | ~~Yes: retrain Maia on the blend (milestone 6), using the GPU~~ No: tried once and closed (Addendum O); base Maia at every level |
 | Machine | Windows 11 (Linux also available); AMD Ryzen 9 9950X3D2 (16 cores), 32 GB RAM, AMD Radeon RX 9070 XT (no CUDA); internet about 30 Mbps, plus a one-hour 200–300 Mbps top-up for big downloads |
 
 ## 3. Architecture
@@ -112,6 +112,8 @@ Starting values, to be tuned with the simulator (milestone 5):
 
 ### 5.4 Retraining (planned, milestone 6, uses the GPU): make Maia itself play like the blend
 
+*Closed after one try: see Addendum O. Kept below as the record of what was planned.*
+
 - Fine-tune a human-like model on the blended corpus, training only on the region players' moves. Options:
   - CSSLab's `maia-individual` code (personalised Maia; that research needed about 5,000 games per player to beat the base model);
   - Maia-2's training code;
@@ -155,7 +157,7 @@ Starting values, to be tuned with the simulator (milestone 5):
 3. **Data pipeline** (section 5): player lists → corpus → blended book, style weights and report.
 4. **Windows packaging.** A PyInstaller one-file .exe, tested in a GUI: En Croissant, Lucas Chess or Arena.
 5. **Tuning.** Use the test report from milestone 1.5 to tune strength, blunder rates and tilt to the targets in section 4.
-6. **Retrain Maia on the blend** (planned; section 5.4).
+6. ~~**Retrain Maia on the blend** (planned; section 5.4).~~ Closed (Addendum O).
 
 ## 8. Acceptance checks
 
@@ -1031,3 +1033,43 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 ### N5. Prototypes (adds to M6)
 
 - The next-move page (`X:\moodfish-next-move`) is finished and in use. Full power (Stockfish 19 at full settings) is being added to the app and the next-move page, and the private site lives in `X:\moodfish-online`. None of these are in the repo.
+---
+
+## Addendum O: retraining closed (4 Dec 2026)
+
+### O1. Decision
+
+- Base Maia stays at every level: beginner, default and strong. Retraining (milestone 6) is closed as tried.
+- This replaces the "Retraining" row in section 2, section 5.4, I8's first point and M3.
+- Nothing in play changes. The engine, the app, the site and the next-move page never used the retrained model.
+
+### O2. What was tried (night of 2-3 Dec 2026)
+
+- Maia-3 23M was fine-tuned on the region players' moves on the RX 9070 XT for 5 hours. That was 42.8 million positions, with the regions weighted equally and no South Korean game used more than about 4 times per pass.
+- Whole games were held out and split into a check half and a final half. No held-out game's move list appears among the training games.
+- **As first scored:** +3.12 points of top-1 move match over base Maia on the final half, so M3 passed.
+- **As Moodfish's model (A/B test, same seeds):** it played stronger than base Maia at the same settings, on Maia's scale. Default was +221, beginner +358 and strong +63.
+
+### O3. Why it's closed
+
+- **Wrong rating scale:** training and M3's scoring fed the games' own rating tags as Maia ratings, unconverted. These are FIDE-style over-the-board ratings, and sides with no rating got 1800.
+- **Size of the gap:** Maia's scale sits well above FIDE. Base Maia matches the region players best when given about 500-800 points more than their FIDE rating, and the gap is largest at low ratings.
+- **The fair gain:** with matching ratings, base Maia is only 0.5 points behind (+0.51, 95% range +0.35 to +0.67; +0.60 when the inputs are chosen on other games). That is below M3's 1-point pass. About 83% of the reported gain was the model learning the rating gap, and the same gap made it play too strong.
+- **Only Strong's level has data:** even the region players rated under 1400 FIDE play like about 2000 on Maia's scale, so the region games can only teach style at Strong's level. Beginner and default have no games at their level.
+- **A second try:** with converted ratings, it would probably land near 0.5 points again and help only Strong.
+
+### O4. What still carries the regions
+
+- The blended opening book and the style weights (section 5), unchanged.
+
+### O5. Order
+
+- The order is now 3.5, 4, 5, then 9.5-9.7. Milestone 6 is dropped, so I8's "6 before 5" no longer applies.
+- N2's strong re-tune happens in milestone 5, with base Maia.
+
+### O6. Kept outside the repo, never committed
+
+- `X:\moodfish-retrain` keeps the data split, the scripts, night 1's model and `rating-scale.md`'s table of FIDE bands against Maia ratings.
+- If retraining ever returns:
+  - convert the ratings to Maia's scale before training;
+  - judge against base Maia given matching ratings.
