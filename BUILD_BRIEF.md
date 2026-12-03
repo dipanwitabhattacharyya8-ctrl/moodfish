@@ -1037,6 +1037,8 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 
 ## Addendum O: retraining closed (4 Dec 2026)
 
+> From the user, 4 Dec 2026.
+
 ### O1. Decision
 
 - Base Maia stays at every level: beginner, default and strong. Retraining (milestone 6) is closed as tried.
@@ -1045,7 +1047,7 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 
 ### O2. What was tried (night of 2-3 Dec 2026)
 
-- Maia-3 23M was fine-tuned on the region players' moves on the RX 9070 XT for 5 hours. That was 42.8 million positions, with the regions weighted equally and no South Korean game used more than about 4 times per pass.
+- Maia-3 23M was fine-tuned on the region players' moves on the RX 9070 XT for 5 hours. The 5 hours covered about 51.6 million positions, about 1.2 passes over the 42.8 million training positions, with the regions weighted equally and no South Korean game used more than about 4 times per pass. The model kept was the 3-hour one, which scored best on the check half.
 - Whole games were held out and split into a check half and a final half. No held-out game's move list appears among the training games.
 - **As first scored:** +3.12 points of top-1 move match over base Maia on the final half, so M3 passed.
 - **As Moodfish's model (A/B test, same seeds):** it played stronger than base Maia at the same settings, on Maia's scale. Default was +221, beginner +358 and strong +63.
@@ -1060,11 +1062,13 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 
 ### O4. What still carries the regions
 
-- The blended opening book and the style weights (section 5), unchanged.
+- The regions come through the opening book now, and through the per-player repertoires (A2) from milestone 3.5.
+- The style weights stay, but I8 measured them as near neutral, which agrees with O3's fair gain.
 
 ### O5. Order
 
-- The order is now 3.5, 4, 5, then 9.5-9.7. Milestone 6 is dropped, so I8's "6 before 5" no longer applies.
+- The order is now 3.5, 4, 5. Milestone 6 is dropped, so I8's "6 before 5" no longer applies.
+- 9.5-9.7 stay parked (J2).
 - N2's strong re-tune happens in milestone 5, with base Maia.
 
 ### O6. Kept outside the repo, never committed
@@ -1072,4 +1076,5 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 - `X:\moodfish-retrain` keeps the data split, the scripts, night 1's model and `rating-scale.md`'s table of FIDE bands against Maia ratings.
 - If retraining ever returns:
   - convert the ratings to Maia's scale before training;
-  - judge against base Maia given matching ratings.
+  - judge against base Maia given matching ratings;
+  - use games that reach Beginner's and Default's levels.
