@@ -1,3 +1,66 @@
+## Overnight 3-4 Dec 2026: brief fixes, merge, duplicate games removed, corpus rebuilt
+
+**State:** done, committed and pushed. Nothing is left running. Milestone 3.5 is still not started.
+
+1. **Main** (temporary checkout, pushed as 04ad078; the engine branch was never pushed to main):
+   - README now says "Its openings come from players of ...".
+   - Addendum O:
+     - O2: 51.6 million positions, about 1.2 passes; the 3-hour model was kept.
+     - O4: the regions come through the book now, then the A2 repertoires from 3.5; the style weights stay near neutral.
+     - O5: the order is 3.5, 4, 5; 9.5-9.7 stay parked.
+     - O6: use games that reach Beginner's and Default's levels.
+     - "> From the user, 4 Dec 2026." under O's heading.
+2. **N6 and the merge:**
+   - The uncommitted N6 section (the private-site status of 1 Dec) is saved in `X:\moodfish-notes\N6-uncommitted.diff` and was not committed. `BUILD_BRIEF.md` was restored first.
+   - origin/main is merged in (72adede). `BUILD_BRIEF.md` and `CLAUDE.md` are main's versions.
+   - **Only the branch had** these parts of the brief, saved in `X:\moodfish-notes\BUILD_BRIEF-branch-before-merge.md` and `BUILD_BRIEF-branch-only.diff`:
+     - "Status and implementation notes": milestone 1, 1.5, Addendum D work order, E1, milestone 2, milestone 3 and Addendum I.
+     - "L6. Implementation notes".
+     - The old "Retraining: yes" row and milestone 6 line (main has struck these out).
+   - `CLAUDE.md`: only the older addenda list (without O).
+3. **Duplicate games** (`moodfish/corpus/extract.py`, new tests in `tests/test_corpus.py`, commit 4e0bc14):
+   - **The rule:** games with the same move list of 30 or more plies now count as one game. The copy with the most complete tags is kept: date parts, FIDE ids, ratings, names, result, ECO and event. Ties go first to a copy with clock times, then to the first one seen. A region missing on the kept copy is taken from the other copies, as 5.2's merge does.
+   - **Choice made:** I read "30 moves" as 30 plies (half-moves). That catches 7.0%, which matches the "about 7%"; 30 full moves would catch 5.6%. Samples of the 30-59-ply matches were all the same games with names flipped or spelled differently.
+   - **Backup:** `data\backup-before-dedupe-2026-12-04\`. The re-extract reproduced the old 779,219 games exactly before the new step.
+   - **Clock times:** each game now has a `clk` flag (per-move `%clk` times, which so far only the Lichess relays carry). It has `clk_other_copy` when a dropped copy had clock times and the kept one doesn't (31,321 games; the times stay in the source PGNs).
+
+| Region | Games before | After | Change | %clk in kept copy | %clk in any copy |
+|---|---|---|---|---|---|
+| France | 486,224 | 462,378 | -4.9% | 21,726 | 33,870 (7.3%) |
+| Bengal | 58,342 | 50,377 | -13.7% | 5,970 | 10,736 (21.3%) |
+| Singapore | 29,118 | 26,243 | -9.9% | 3,583 | 5,464 (20.8%) |
+| Malaysia | 36,683 | 34,415 | -6.2% | 4,062 | 5,419 (15.7%) |
+| China | 154,719 | 138,587 | -10.4% | 25,798 | 36,175 (26.1%) |
+| South Korea | 7,793 | 6,625 | -15.0% | 1,599 | 2,483 (37.5%) |
+| Japan | 16,259 | 15,208 | -6.5% | 982 | 1,559 (10.3%) |
+| All | 779,219 | 724,736 | -7.0% | | |
+
+   (A game with players from two regions counts for both.)
+
+4. **Rebuilt from the corpus** (`build_corpus.py extract/book/style/report`, `audit_players.py`):
+   - Book positions 403,476 to 347,166 (-14%). The start position's move shares barely moved (e4 53%, d4 32%).
+   - Style weights changed by at most 0.004.
+   - The player audit's samples moved within their ranges (new random samples): Japan's upper bound 1.6% to 5.9%, South Korea's 3.7% to 5.8%.
+   - **Unit tests: 177 passed** (175 + 2 new). Nothing broke, so nothing needed fixing.
+5. **Default test report** (`config-blended.toml`, seed 20261204, 200 games; nothing else running, 20.2 GB free):
+   - Run `reports\runs\20261204-015919-dedupe-default-s20261204`, compared with the swap test's default A run of the same seed (same engine code, old book).
+   - **Strength:** 1741 to **1754** (95% range 1661 to 1852) on Maia's scale. Stockfish's scale is unchanged at 1547.
+   - **Clean:** no errors in 200 games.
+   - **Other measures:**
+     - book moves 5.0 a game either way;
+     - different openings 116 to 127;
+     - blunders 126 to 121;
+     - loss per move: opening 60 to 61, middlegame 70 to 73, endgame 26 to 31 cp;
+     - ordinary big mistakes 8.7% to 9.8%;
+     - tilt +28 to +23 cp.
+   - **Marks that changed:**
+     - unit tests not run to pass (last night's runs skipped them);
+     - "games within a session go together" fail to warn (r +0.01 to +0.07; this check moves both ways between runs).
+   - **Verdict:** no real change. Every difference is within run-to-run noise, and strength stays close to the 1700 aim.
+6. Committed and pushed on milestone-1-core-engine: the extractor change and its tests (4e0bc14), then this note. Data files stay git-ignored.
+
+---
+
 **Current state (1 Dec 2026, night): Addendum L (L1-L5) is done and pushed; Addenda J, K, M and N are merged from main (last merge f9c9ca9). The user's answers to L's open questions are in Addendum N and listed under "Decisions from the user (Addendum N)" below.
 Milestone 3.5 is NOT started. The next engine job is N3 (moods also change how often Moodfish slips), which the user said not to build yet.**
 Also: the test report page has a dark mode switch (Theme: auto / light / dark, remembered in the browser); old saved `report.html` files only get it when regenerated, and none were regenerated or committed.
