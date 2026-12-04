@@ -1,18 +1,135 @@
-## Milestone 3.5 (4 Dec 2026): IN PROGRESS
+## Milestone 3.5 (4 Dec 2026): repertoire, clock, think times, novelty, candidate set
 
-**State:** being built by a Claude Code session. If this section still says IN PROGRESS and nothing is running, the session stopped: carry on from the first unticked part.
+**State:** done, committed and pushed on milestone-1-core-engine. Nothing is left running. The app, the site, the next-move page and the frozen copies were not touched. Waiting for the user's review.
 
-- [x] 1. Addendum P on main (d1f82d7), main merged into this branch (4143774).
-- [x] 2. The implementation notes the 4 Dec merge removed from the brief are back in `docs/IMPLEMENTATION_NOTES.md` (unchanged text).
-- [x] 3. Clock times of dropped duplicates restored (da6ec4c): all 31,321; 93,826 region games now carry per-move clock times. Backup of the files before: `data\backup-before-clocks-2026-12-04\`.
-- [x] 4. Milestone 3.5 built (c6600a8): `moodfish/repertoire.py`, `moodfish/timing.py`, `tools/fit_think_time.py`, `moodfish/report/rt.py`, the new flow in `decide.py`, the clock in the report (`--clock 10+0`), tests in `tests/test_rt.py`.
-- [ ] 5. Unit tests: 201 passed. The three 10+0 reports are running (started about 14:35; about 45 minutes); run folders `reports\runs\*-m35-*`. If this session stopped, rerun them with the commands in the report section below.
-- [ ] 6. Final report here.
+### In short
 
-Choices made so far (the user reviews them afterwards): see the "Milestone 3.5" section at the end of `docs/IMPLEMENTATION_NOTES.md`, plus:
-- The notes file keeps the old text as it was, with its headings moved up one level, under a short note that the brief wins where they differ.
-- The reports started while the next-move page had a Full power Stockfish loaded (5 GB, idle: no CPU used in 15 minutes), so 16.5 GB was free rather than about 20. The runs need about 5 GB, so they went ahead, each preset first waiting until Full power is idle.
-- The first think-time fit (all clocks together, mostly classical games with 30 s increments) made Moodfish spend a 10+0 clock too fast in a 12-game check (8% left at the end against the region players' 18% in rapid games). The fit is now per time-control class (blitz, rapid, classical) and play uses the class of the game's clock.
+Moodfish now plays its openings from a fixed personal repertoire, keeps a clock, thinks for human-like lengths of time (fitted from the region players' own clock times), plays faster from memory than after it, and sometimes thinks long and then plays a weaker move. All 201 unit tests pass. In the three 200-game reports with a 10+0 clock, every preset stayed within about 100 points of its strength aim. There were no errors or crashes, and every A11 check passed except two:
+- time trouble raises the blunder rate (a warn in all three);
+- strong's clock (a warn: it ended with 16% of its time; the region players end with about 22%).
+
+### What was done
+
+1. **Addendum P on main** (d1f82d7: P1-P5 as given, plus P in CLAUDE.md's list), and main merged into this branch (4143774).
+2. **Implementation notes** that the 4 Dec merge removed from the brief are back, unchanged, in `docs/IMPLEMENTATION_NOTES.md`. That file also has a new "Milestone 3.5" section listing every choice below in detail.
+3. **Clock times restored** (da6ec4c): all 31,321 kept games that had lost their clock times now carry them, taken from the dropped duplicate copy. 93,826 region games now have per-move clock times. The game list itself is unchanged (724,736 games).
+4. **Milestone 3.5 built** (c6600a8 and the commits before it):
+   - `moodfish/repertoire.py`: repertoires (A2) and novelty (A6).
+   - `moodfish/timing.py`: complexity, think times and time trouble (A3, A4, P2-P4).
+   - The new move flow in `moodfish/decide.py`: candidate set first, with novelty and time-trouble widening (A5), and D4's blunder swap.
+   - `SimulateTime` and real waiting in `moodfish/uci.py`.
+   - `--clock 10+0` in the test report, A11's checks in `moodfish/report/rt.py`, and `tools/fit_think_time.py`.
+   - Blended preset files `config-blended-beginner.toml` and `config-blended-strong.toml`.
+   - 21 new tests in `tests/test_rt.py`.
+5. **Tests and reports:** 201 unit tests pass. The full comparison is in `reports/milestone-3.5-comparison.md`; the runs are `reports\runs\20261204-141216-m35-default-10-0`, `-143025-m35-beginner-10-0` and `-145018-m35-strong-10-0`.
+
+### The reports (10+0 clock, seed 20261204, 200 games each, compared with each preset's pre-3.5 run)
+
+| | Default (aim 1700) | Beginner (aim 1100) | Strong (aim 2300) |
+|---|---|---|---|
+| Strength, Maia's scale, before → after | 1754 → **1654** | 1173 → **1079** | 2372 → **2377** |
+| Games with a blunder (target) | 45% (50%) | 74% (80%) | 16% (25%) |
+| Book moves per game | 5.0 → 3.5 | 4.5 → 3.6 | 6.1 → 4.0 |
+| Different openings | 127 → 63 | 115 → 72 | 115 → 56 |
+| Clock left at the end (players: 22%) | 20% | 24% | 16% |
+| Lost on time | 0 | 0 | 0 |
+| Marks (pass / warn / fail / n.a.) | 23 / 2 / 2 / 1 | 22 / 2 / 2 / 2 | 21 / 4 / 1 / 2 |
+
+**What passed** (all three presets unless noted):
+- No errors, crashes or timeouts.
+- Strength within about 100 of the aim. Default and beginner came out about 95 points lower than before. That is inside the runs' ranges, and it fits the new widenings and long thinks; beginner is now closer to its aim.
+- The blunder dice, blunder phases, endgame accuracy, tilt (strong's tilt mark went from warn to pass) and the mate test (default and strong).
+- **A11:**
+  - The repertoire is consistent: 1.c4 as White in every game, and the same memorised move in every repeated position. Memory slips were 3-4% (setting 5%).
+  - Regime change: in the repertoire moves lose about 8 cp and take about 3.5 s; out of it they lose 46-75 cp and take about 11 s. Both differences are significant (p < 0.0001).
+  - Default's and beginner's clocks end within 10% of the players' 22%.
+  - Long thinks (about 55 s against 10 s) lose about 130-150 cp against about 50 for other moves.
+  - Every one of about 25,000 normal moves and blunders came from its considered set of at most 3 moves.
+  - Novelty is higher out of the repertoire, and the window widening follows it.
+  - Think times are log-normal (C18: skew 3.3, P99/P50 about 30).
+
+**What didn't pass:**
+- **Time trouble doesn't raise the blunder rate (warn, all three): 0 blunders in about 1,000-1,450 time-trouble moves.**
+  - Time trouble starts late (median move 55-60) and is mostly in endgames, where the blunder chance is near zero by design (`phase_weight.endgame` 0.05).
+  - By then the game's blunder budget is usually spent. Default had no eligible roll at all in time trouble.
+  - A3's 1.8× multiplier only acts on the dice, so it has nothing to act on. *What I'd fix (your call):* let time trouble cause slips outside the per-game budget (the way N3 plans for moods), or judge the A11 check only on moves that still have a blunder left.
+- **Default: 2 deliberate mate misses let the opponent mate (F1 fail; it passed before).**
+  - Moodfish's own search had already scored both moves as losing 10 pawns or more, but not as a proven mate, so F1's safety filter let them through.
+  - The gap is from milestone 2 and was hit by chance in this run.
+  - *What I'd fix:* treat any miss scored at -1000 cp or worse as unsafe. It's a one-line change plus a test, but I didn't change the engine after the runs.
+- **Strong's clock (warn): 16% left.** Its games are longer (107 plies on average, against 92 for default).
+- **Games within a session go together (fail): r about 0.0.** Default moved from warn to fail. This is the known issue that N3 is for, and it wasn't touched here.
+- **Beginner's mate test (fail, as before 3.5):** mate-in-3 found 80% against a 70% setting.
+
+### CPU use (P1, C9)
+- During the three runs the CPU averaged **25%**: 8 sessions at a time on 32 threads, about 17-19 minutes per 200 games.
+- Free memory dipped to 6.5 GB at one point (the next-move page's Full power Stockfish held 5 GB).
+- *What I'd suggest:* try `--workers 12` and watch memory. There's no Stockfish cache, as P1 says.
+
+### Every choice I made (details in `docs/IMPLEMENTATION_NOTES.md`, "Milestone 3.5")
+
+**Repertoire (A2):**
+- A "system" is a line tree in the blended book: one memorised move wherever Moodfish is to move, and every book reply for the opponent.
+- The player is seeded by name (`repertoire.player` = "moodfish"), so it is the same player in every game and every app start. This player's main White system is 1.c4.
+- `consistent = true`: always the first system of each colour.
+- Each line's memory is 6-15 plies, fixed per line.
+- No memory slips on each side's first move.
+- A new exit reason, `memory_slip`, is used when an in-book slip leaves the line.
+
+**Novelty (A6):** the distance from the repertoire lines only. It counts the pawn squares that differ from the nearest position on the lines, divided by 8, at most 1.
+- *Effect:* about 80% of moves out of the book end up "novel", so the 40 cp widening applies to most moves.
+- The limits are already 800-1280 cp, so this matters little. A larger scale would make novelty rarer.
+
+**Complexity (P2):**
+- Maia's chance spread (entropy) predicted real think times better than the top move's chance: rank correlation 0.36 against 0.33.
+- It is read at a fixed rating (2000), so the three levels hold a third of the region positions each.
+- This costs one extra Maia call per move out of the book.
+- Endgames came out fast at low complexity and slow at high, as P3 says.
+
+**Think times (A4, P4):**
+- A move's think time is a share of the time left. "Time left" counts 20 increments still to come.
+- Cells: book, exit (the first 3 own moves after leaving the book), and phase × complexity. Each cell is fitted per kind of clock (blitz, rapid, classical, plus no-increment blitz and rapid).
+- A 10+0 game uses no-increment rapid. That class has 819 games, mostly French and Chinese (Korea 2, Japan 13), so it is not region-balanced.
+- Moves made in time trouble are left out of the fit.
+- **Calibration:** drawing every move independently overspends: replaying the players' own 10+0 games left 14.5% instead of their 21%. So each kind of clock gets one scale on its shares, chosen so that replaying its own games with play's think-time function ends with the players' real share. For 10+0 the scale is -0.24 on the log share, about 21% less.
+- A4's eval-swing term isn't used.
+
+**Long think (A4):** 4% of moves out of the book. The think comes from the top decile, then the least likely move of the considered set that is inside the limit is played. A8's 45 s threshold isn't used; the top decile scales with the clock.
+
+**Time trouble (A3):**
+- It starts below 10% of (starting clock + 40 increments), which is 60 s at 10+0. That is scaled to the clock rather than A8's fixed 60 s.
+- Then the think is at most 15% of the clock, the jitter shrinks to 30%, the limit widens by 60 cp and the blunder chance is ×1.8.
+- A7's post-exit blunder spike isn't built (J3 doesn't list it).
+
+**Blunders (D4, H3):**
+- First a losing move inside the considered set. Then Maia's likeliest losing move (H3) or a glance move, swapped in for the set's least likely move, so the set keeps 3 moves.
+- `maia_swap` is a new source name; D4 named only `maia` and `glance_swap`.
+
+**Mates:** F1's misses stay Maia's top non-mating moves (H2). Book moves, forced moves, mates, mate misses and I3's fallbacks are counted apart from A11's candidate-set check.
+
+**Search and timing in play:**
+- The search never takes longer than 80% of the think time.
+- In timed GUI games Moodfish waits out its think time, and `stop` sends the move at once. The report sets `SimulateTime` and keeps a simulated clock, so runs take as long as before.
+- In the report a flag would lose the game; there were no flags.
+- The report's opponents aren't on a meaningful clock.
+
+**Configs:**
+- The reports used blended versions of the beginner and strong presets (new files `config-blended-beginner.toml` and `config-blended-strong.toml`, same overrides as the old presets), because repertoires need the blended book.
+- `config-blended.toml` now names `data/think_time.json`.
+- `config.toml` holds rough hand-set think times for when there is no fit.
+
+**Running the reports:** the next-move page had a Full power Stockfish loaded but idle: no CPU used in 15 minutes, 5 GB held, leaving 16.5 GB free rather than about 20. The runs need about 5 GB, so they went ahead, each preset first checking that Full power was still idle.
+
+**Data:**
+- New git-ignored files: `data/think_time.json` (the fit) and `data/think_time_cache.json` (Maia's answers, so a refit takes about 10 minutes).
+- Backups: `data\backup-before-clocks-2026-12-04\`.
+
+### Not done
+- Anything J2 parks, and N3.
+- A7's exit spike.
+- An eval-swing term in think times.
+
+To rerun the reports: `python -m moodfish.report --games 200 --config config-blended.toml --clock 10+0 --seed 20261204` (beginner: `--config config-blended-beginner.toml --levels 1350,1600 --maia-levels 700,1100,1500`; strong: `--config config-blended-strong.toml --levels 2000,2400,2800 --maia-levels 1900,2300,2500`).
 
 Implementation notes for milestones 1 to 3 and Addenda D, E1, I and L: `docs/IMPLEMENTATION_NOTES.md`.
 
