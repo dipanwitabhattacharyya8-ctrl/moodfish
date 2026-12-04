@@ -136,10 +136,31 @@ def test_clock_comments_are_flagged():
     idx = make_index()
     plain = pgn_text(white="Bacrot, Etienne", black="Nobody, N", seed=10)
     (r,), _, _ = run_process([plain], idx)
-    assert r["clk"] is False
+    assert r["clk"] is False and "clocks" not in r
     timed = plain.replace(" 1-0", " { [%clk 0:01:00] } 1-0") if " 1-0" in plain else plain + " { [%clk 0:01:00] }"
     (r2,), _, _ = run_process([timed], idx)
     assert r2["clk"] is True
+    assert len(r2["clocks"]) == len(r2["moves"].split()) and r2["clocks"][-1] == 60 and r2["clocks"][0] is None
+
+
+def test_move_clocks_follow_the_main_line():
+    body = "1. e4 {[%clk 0:59:30]} e5 {[%clk 1:00:00]} (1... c5 {[%clk 0:00:01]}) 2. Nf3 $1 {x} 2... Nc6 {[%clk 0:58:00.5]} 1-0"
+    assert pgn.move_clocks(body) == [3570.0, 3600.0, None, 3480.5]
+    assert len(pgn.clean_movetext(body)) == 4
+
+
+def test_clock_times_of_a_dropped_copy_are_kept():
+    idx = make_index()
+    full = pgn_text(white="Bacrot, Etienne", black="Nobody, N", seed=8, plies=40, date="2019.03.04",
+                    extra='[WhiteElo "2700"]\n[ECO "C42"]\n')
+    relay = pgn_text(white="Bacrot, Etienne", black="Nobodi, Nn", seed=8, plies=40, date="2019.??.??",
+                     extra='[TimeControl "5400+30"]\n')
+    relay = relay.replace(" 1-0", " { [%clk 0:10:00] } 1-0") if " 1-0" in relay else relay + " { [%clk 0:10:00] }"
+    region, _, _ = run_process([full, relay], idx)
+    kept, stats = extract.dedupe_by_moves({r["id"]: r for r in region})
+    (r,) = kept.values()
+    assert r["eco"] == "C42" and r["clk"] is True and r["clocks"][-1] == 600 and r["tc"] == "5400+30"
+    assert stats["clock_times_restored_from_a_dropped_copy"] == 1
 
 
 # ----- blended book, style weights, report ------------------------------------

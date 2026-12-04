@@ -128,6 +128,36 @@ def clean_movetext(body: str) -> list[str]:
     return tokens
 
 
+TOKEN = re.compile(r"\{[^}]*\}|;[^\n]*|\(|\)|[^\s{}();]+")
+CLOCK = re.compile(r"\[%clk\s+(\d+):(\d+):(\d+(?:\.\d+)?)\]")
+
+
+def move_clocks(body: str) -> list[float | None]:
+    """The `[%clk h:mm:ss]` time (seconds left after the move) for each main-line move, in the same order as
+    clean_movetext's tokens; None where a move has no clock comment. Comments inside variations are ignored."""
+    out: list[float | None] = []
+    depth = 0
+    for tok in TOKEN.findall(body):
+        if tok == "(":
+            depth += 1
+        elif tok == ")":
+            depth = max(0, depth - 1)
+        elif depth:
+            continue
+        elif tok[0] in "{;":
+            m = CLOCK.search(tok)
+            if m and out and out[-1] is None:
+                out[-1] = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+        else:
+            tok = NAG.sub("", tok)
+            if not tok or tok in RESULTS:
+                continue
+            tok = MOVE_NUMBER.sub("", tok)
+            if tok and tok not in RESULTS:
+                out.append(None)
+    return out
+
+
 def replay(tokens: list[str]) -> list[str] | None:
     """UCI moves of a legal game from the standard start, or None if a move is illegal."""
     board = chess.Board()

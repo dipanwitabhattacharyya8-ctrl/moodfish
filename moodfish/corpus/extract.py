@@ -104,8 +104,14 @@ def process_games(blobs, source: str, index: PlayerIndex, limit: int | None = No
             "white": wname, "black": bname, "wid": tags.get("WhiteFideId", ""), "bid": tags.get("BlackFideId", ""),
             "wr": wr, "br": br, "we": we, "be": be, "res": tags.get("Result", "*"), "eco": tags.get("ECO", ""),
             "event": tags.get("Event", "")[:80], "moves": moves_text,
-            "clk": "%clk" in h.movetext,   # per-move clock times, for 3.5's think times
+            "clk": False,   # per-move clock times (`clocks`, seconds left after each move), for 3.5's think times
         }
+        if "%clk" in h.movetext:
+            clocks = pgn.move_clocks(h.movetext)
+            if len(clocks) == len(moves) and any(c is not None for c in clocks):
+                record.update(clk=True, clocks=clocks, tc=tags.get("TimeControl", ""))
+            else:
+                stats["clock_times_not_aligned"] += 1
         if wr or br:
             region_out.append(record)
             stats["region_games"] += 1
@@ -128,7 +134,7 @@ def tag_completeness(r: dict) -> int:
 def dedupe_by_moves(records: dict[str, dict], min_plies: int = DUPLICATE_MIN_PLIES) -> tuple[dict[str, dict], dict]:
     """Treat games with identical move lists of at least `min_plies` plies as one game. Keep the copy with the most
     complete tags (then one with clock times, then the first seen); a side's region missing there is taken from the
-    other copies, as section 5.2's merge does. Returns the kept records (in their original order) and counts."""
+    other copies, as section 5.2's merge does, and so are clock times the kept copy lacks. Returns the kept records (in their original order) and counts."""
     groups: dict[str, list[str]] = {}
     for key, r in records.items():
         if len(r["moves"].split()) >= min_plies:
@@ -136,15 +142,17 @@ def dedupe_by_moves(records: dict[str, dict], min_plies: int = DUPLICATE_MIN_PLI
     drop: set[str] = set()
     by_source: Counter = Counter()
     region_conflicts = 0
-    clock_lost = 0   # kept copy has no clock times but a dropped copy had them (the times stay in the source PGNs)
+    clock_restored = 0   # kept copy has no clock times but a dropped copy had them: the times are copied over
     for keys in groups.values():
         if len(keys) < 2:
             continue
         best = max(keys, key=lambda k: (tag_completeness(records[k]), bool(records[k].get("clk")), -keys.index(k)))
         kept = records[best]
-        if not kept.get("clk") and any(records[k].get("clk") for k in keys):
-            clock_lost += 1
-            kept["clk_other_copy"] = True   # a dropped copy (usually a Lichess relay) has per-move clock times
+        if not kept.get("clk"):
+            timed = next((records[k] for k in keys if records[k].get("clk")), None)
+            if timed is not None:   # a dropped copy (usually a Lichess relay) has per-move clock times: keep them
+                clock_restored += 1
+                kept.update(clk=True, clocks=timed["clocks"], tc=timed.get("tc", ""), clocks_from=timed["src"])
         for k in keys:
             if k == best:
                 continue
@@ -159,7 +167,7 @@ def dedupe_by_moves(records: dict[str, dict], min_plies: int = DUPLICATE_MIN_PLI
     out = {k: r for k, r in records.items() if k not in drop}
     return out, {"min_plies": min_plies, "removed": len(drop), "removed_by_source": dict(by_source),
                  "region_conflicts_kept_first": region_conflicts,
-                 "kept_copy_without_clock_where_another_had_it": clock_lost}
+                 "clock_times_restored_from_a_dropped_copy": clock_restored}
 
 
 def _task_big(args):
