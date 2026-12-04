@@ -59,8 +59,9 @@ class UciEngine:
         self.maia = None
         self._maia_key: tuple | None = None
         # SimulateTime (P4): in a timed game Moodfish really takes its think time unless this is on (the test report).
+        # Player (Q4): the repertoire's player; empty means the config's `repertoire.player`.
         self.options = {"ConfigFile": "", "BaseElo": None, "Seed": 0, "Debug": False, "LogFile": "",
-                        "SessionFile": "", "SimulateTime": False}
+                        "SessionFile": "", "SimulateTime": False, "Player": ""}
         self._master: bytes | None = None           # A15: 32 bytes, fixed per process and Seed value
         self._master_for: int | None = None
         self._seed_mode = "entropy"
@@ -154,7 +155,7 @@ class UciEngine:
                 except (OSError, ValueError) as exc:
                     self.error(f"book: {exc}")
             self._book_key = bkey
-        r = cfg["repertoire"]
+        r = dict(cfg["repertoire"], player=self.player_name())
         rkey = (bkey, r["enabled"], r["player"], tuple(r["white_systems"]), tuple(r["black_defenses"]),
                 r["consistent"], tuple(r["depth_range"]), r["novelty_scale"])
         if rkey != self._rep_key:
@@ -176,6 +177,10 @@ class UciEngine:
                 self.error(f"timing: {exc} (using the config's think times)")
                 self.fit = load_fit(dict(cfg, timing=dict(t, file="")), None)
             self._fit_key = fkey
+
+    def player_name(self) -> str:
+        """Q4: the `Player` option names the repertoire's player; without it, the config's."""
+        return self.options["Player"].strip() or (self.cfg["repertoire"]["player"] if self.cfg else "moodfish")
 
     def _master_seed(self) -> bytes:
         seed = int(self.options["Seed"])
@@ -211,6 +216,7 @@ class UciEngine:
             "master_seed": master.hex(), "game_seed": seeding.game_seed(master, self.game_index).hex(),
             "config": str(self._cfg_key[0]) if self._cfg_key else None,
             "maia": self.cfg["maia"]["model"] if self.maia is not None else None,
+            "player": self.player_name() if self.repertoire is not None else None,
             "budget": mood.blunders_total, "form_elo": round(mood.form_elo, 1),
             **info.labels(),
         }
@@ -309,6 +315,7 @@ class UciEngine:
         self.send("option name LogFile type string default <empty>")
         self.send("option name SessionFile type string default <empty>")
         self.send("option name SimulateTime type check default false")
+        self.send("option name Player type string default <empty>")
         self.send("uciok")
 
     def cmd_setoption(self, args: list[str]) -> None:

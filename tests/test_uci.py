@@ -283,3 +283,35 @@ def test_entropy_seed_is_logged_in_hex(tmp_path):
     play("startpos moves h2h4")
     event = json.loads(log.read_text().splitlines()[0])
     assert event["seed_mode"] == "entropy" and len(bytes.fromhex(event["master_seed"])) == 32
+
+
+def test_player_option_sets_the_repertoires_player_and_keeps_games_fresh(tmp_path):
+    from moodfish.repertoire import player_seed
+    log = tmp_path / "log.jsonl"
+    e, out, _ = engine(LogFile=str(log))
+    e.handle("uci")
+    assert any(line.startswith("option name Player type string") for line in out.lines())
+    e.handle("isready")
+    if e.repertoire is None:
+        return   # no book here: nothing to check
+    assert e.repertoire.seed == player_seed(e.cfg["repertoire"]["player"])
+    e.handle("setoption name Player value Level 3 player")
+    e.handle("isready")
+    assert e.repertoire.seed == player_seed("Level 3 player")
+    e.handle("ucinewgame")
+    e.handle("position startpos")
+    e.handle("go depth 1")
+    out.wait_for("bestmove")
+    e.handle("ucinewgame")
+    e.handle("position startpos")
+    e.handle("go depth 1")
+    end = time.time() + 5
+    while sum(1 for l in out.lines() if l.startswith("bestmove")) < 2 and time.time() < end:
+        time.sleep(0.005)
+    games = [json.loads(l) for l in log.read_text().splitlines() if json.loads(l).get("event") == "game"]
+    assert [g["player"] for g in games] == ["Level 3 player"] * 2
+    # The player fixes only the openings: each game's own seed is still fresh (entropy).
+    assert games[0]["seed_mode"] == "entropy" and games[0]["game_seed"] != games[1]["game_seed"]
+    e.handle("setoption name Player value <empty>")
+    e.handle("isready")
+    assert e.repertoire.seed == player_seed(e.cfg["repertoire"]["player"])
