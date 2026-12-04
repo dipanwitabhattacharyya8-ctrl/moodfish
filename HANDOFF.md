@@ -5,12 +5,13 @@
 - [x] 1. Addendum P on main (d1f82d7), main merged into this branch (4143774).
 - [x] 2. The implementation notes the 4 Dec merge removed from the brief are back in `docs/IMPLEMENTATION_NOTES.md` (unchanged text).
 - [x] 3. Clock times of dropped duplicates restored (da6ec4c): all 31,321; 93,826 region games now carry per-move clock times. Backup of the files before: `data\backup-before-clocks-2026-12-04\`.
-- [ ] 4. Milestone 3.5 built. In progress: `moodfish/repertoire.py`, `moodfish/timing.py`, `tools/fit_think_time.py`, `moodfish/report/rt.py`, the new flow in `decide.py`, the clock in the report (`--clock 10+0`), tests in `tests/test_rt.py`.
-- [ ] 5. Unit tests, then the 10+0 reports for beginner, default and strong.
+- [x] 4. Milestone 3.5 built (c6600a8): `moodfish/repertoire.py`, `moodfish/timing.py`, `tools/fit_think_time.py`, `moodfish/report/rt.py`, the new flow in `decide.py`, the clock in the report (`--clock 10+0`), tests in `tests/test_rt.py`.
+- [ ] 5. Unit tests: 201 passed. The three 10+0 reports are running (started about 14:35; about 45 minutes); run folders `reports\runs\*-m35-*`. If this session stopped, rerun them with the commands in the report section below.
 - [ ] 6. Final report here.
 
 Choices made so far (the user reviews them afterwards): see the "Milestone 3.5" section at the end of `docs/IMPLEMENTATION_NOTES.md`, plus:
 - The notes file keeps the old text as it was, with its headings moved up one level, under a short note that the brief wins where they differ.
+- The reports started while the next-move page had a Full power Stockfish loaded (5 GB, idle: no CPU used in 15 minutes), so 16.5 GB was free rather than about 20. The runs need about 5 GB, so they went ahead, each preset first waiting until Full power is idle.
 - The first think-time fit (all clocks together, mostly classical games with 30 s increments) made Moodfish spend a 10+0 clock too fast in a 12-game check (8% left at the end against the region players' 18% in rapid games). The fit is now per time-control class (blitz, rapid, classical) and play uses the class of the game's clock.
 
 Implementation notes for milestones 1 to 3 and Addenda D, E1, I and L: `docs/IMPLEMENTATION_NOTES.md`.
