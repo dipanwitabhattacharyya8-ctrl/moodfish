@@ -102,9 +102,10 @@ def test_fill_and_slots():
          "facts": {"player": "Visitor", "move_label": "13... Qf6", "san": "Qf6", "win_before": 20, "win_after": 4,
                    "drop": 16, "best": "Nxe5", "best_line": "13... Nxe5 14. dxe5", "after_line": "14. Qxg4"}}
     s = nar.slots_for(m)
-    out = nar.fill("{player} played {move}, {class_phrase}: it {pattern_phrase}. {clock}", s)
-    assert out == ("Visitor played 13... Qf6, a mistake: it leaves the knight on g4 hanging, so Qxg4 takes it. "
-                   "0:41 left on the clock, played in under a second.")
+    out = nar.fill("{player} played {move}, {class_phrase}. {pattern_sentence} {find_sentence} {clock}", s)
+    assert out == ("Visitor played 13... Qf6, a mistake. It leaves the knight on g4 hanging, so Qxg4 takes it. "
+                   "Few players at this level find a good move here. 0:41 left on the clock, played in under a second.")
+    assert nar.fill("found {find_pct}% of the time", s) == "Found 12% of the time"
 
 
 class FakeNarrator(nar.Narrator):

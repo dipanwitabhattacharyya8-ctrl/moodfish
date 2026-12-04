@@ -342,17 +342,9 @@ def build_review(pgn_text: str, stockfish: str, *, maia=None, book: Book | None 
                 cand.append(mv)
                 total += p
             jobs.append((m, board, probs, cand, total))
-        found_scores: dict[int, dict] = {}
-
-        def work(job):
-            m, board, probs, cand, total = job
-            found_scores[m["ply"]] = analyse_moves(stockfish, board, cand, depth=depth)
-
-        threads = [threading.Thread(target=work, args=(j,)) for j in jobs]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
+        scored = analyse_moves(stockfish, [(board, cand) for _, board, _, cand, _ in jobs], depth=depth,
+                               workers=min(len(jobs), workers or 4))
+        found_scores = {job[0]["ply"]: sc for job, sc in zip(jobs, scored)}
         for m, board, probs, cand, total in jobs:
             scores = found_scores.get(m["ply"], {})
             if not scores:

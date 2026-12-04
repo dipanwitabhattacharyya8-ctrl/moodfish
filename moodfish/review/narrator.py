@@ -30,19 +30,21 @@ must come from a placeholder in curly braces, copied exactly, for example {move}
 placeholders listed for the moment. Never write a move (like Nf3), a square (like e4), a digit, a number word, a
 piece name (pawn, knight, bishop, rook, queen, king), White or Black, or the words inaccuracy, mistake, blunder,
 fork, pin, skewer, hanging, check or mate: use the placeholders instead. Write one to three sentences of plain
-English, no lists, no quotes, no headings. Reply with the explanation only."""
+English, no lists, no quotes, no headings. Placeholders whose names end in _sentence, and {clock}, are complete
+sentences: put each one on its own between your sentences, never inside a sentence of yours. Reply with the
+explanation only."""
 
 EXAMPLES = [
-    ({"player": "", "move": "", "class_phrase": "", "before": "", "after": "", "better": "", "pattern_phrase": "",
-      "find_phrase": ""},
-     "{player} played {move}, {class_phrase}: it took the winning chances from {before} down to {after}, because it "
-     "{pattern_phrase}. {better} was the move to find, and {find_phrase}."),
+    ({"player": "", "move": "", "class_phrase": "", "before": "", "after": "", "better": "", "pattern_sentence": "",
+      "find_sentence": ""},
+     "{player} played {move}, {class_phrase}: it took the winning chances from {before} down to {after}. "
+     "{pattern_sentence} {better} was the move to find. {find_sentence}"),
     ({"player": "", "move": "", "class_phrase": "", "drop": "", "better": "", "better_line": "", "reply_line": ""},
      "With {move}, {player} let slip {drop} points of winning chances, which makes it {class_phrase}. After it, the "
      "game could go {reply_line}, while {better} keeps things under control, for example {better_line}."),
-    ({"player": "", "move": "", "class_phrase": "", "pattern_phrase": "", "better": "", "clock": ""},
-     "{move} was {class_phrase} by {player}: it {pattern_phrase}. Playing {better} instead was the safer path. "
-     "{clock}"),
+    ({"player": "", "move": "", "class_phrase": "", "pattern_sentence": "", "better": "", "find_pct": "", "clock": ""},
+     "{move} was {class_phrase} by {player}. {pattern_sentence} Playing {better} instead was the safer path, and "
+     "players at this level find a good move here {find_pct} of the time. {clock}"),
 ]
 
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
@@ -86,6 +88,8 @@ def fact_check(template: str, allowed: set[str]) -> str | None:
 def fill(template: str, slots: dict[str, str]) -> str:
     out = PLACEHOLDER.sub(lambda m: slots[m.group(1)], template.strip())
     out = re.sub(r"\s+([.,;:])", r"\1", re.sub(r"\s{2,}", " ", out))
+    out = out.replace("%%", "%")                                  # the model often writes "{find_pct}%"
+    out = re.sub(r"(?<=[A-Za-z)])\.\.(?!\.)", ".", out)           # "{pattern_sentence}." (not "8... Qxc6")
     return out[0].upper() + out[1:] if out else out
 
 
@@ -116,37 +120,40 @@ def slots_for(m: dict) -> dict[str, str]:
     if f.get("after_line"):
         s["reply_line"] = f["after_line"]
     if m.get("pattern"):
-        s["pattern_phrase"] = PATTERN_PHRASE[m["pattern"]["name"]](m["pattern"])
+        phrase = PATTERN_PHRASE[m["pattern"]["name"]](m["pattern"])
+        s["pattern_sentence"] = f"It {phrase}."
     if m.get("find"):
         fd = m["find"]
-        s["find_phrase"] = {"most": "most players at this level find a good move here",
-                            "some": "some players at this level find a good move here",
-                            "few": "few players at this level find a good move here"}[fd["band"]]
+        s["find_sentence"] = {"most": "Most players at this level find a good move here.",
+                              "some": "Some players at this level find a good move here.",
+                              "few": "Few players at this level find a good move here."}[fd["band"]]
         s["find_pct"] = f"{fd['pct']}%"
     if m.get("clock_text"):
         s["clock"] = m["clock_text"]
     return s
 
 
+SEVERITY = {"inaccuracy": "a small slip", "mistake": "a costly error", "blunder": "a very costly error"}
 def _describe(m: dict, s: dict[str, str]) -> str:
-    """The facts in plain words for the prompt, each tagged with its placeholder."""
-    lines = [f"{{player}} = the player ({s['player']})", f"{{move}} = the move played ({s['move']})",
-             f"{{class_phrase}} = how bad it was ({s['class_phrase']})",
-             f"{{before}} and {{after}} = the player's winning chances before and after ({s['before']} -> {s['after']})",
-             f"{{drop}} = how many points of winning chances were lost ({s['drop']})"]
+    """What each placeholder means, in plain words with no chess facts in them: the model sees no move, square,
+    number or class word it could copy (the facts reach the reader only through the placeholders)."""
+    lines = ["{player} = the player's name", "{move} = the move played",
+             f"{{class_phrase}} = how bad it was, with its article (here: {SEVERITY[m['class']]})",
+             "{before} and {after} = the player's winning chances before and after the move",
+             "{drop} = how many points of winning chances were lost"]
     if "better" in s:
-        lines.append(f"{{better}} = the better move ({s['better']})")
+        lines.append("{better} = the better move")
     if "better_line" in s:
-        lines.append(f"{{better_line}} = how the game could go after the better move ({s['better_line']})")
+        lines.append("{better_line} = how the game could go after the better move")
     if "reply_line" in s:
-        lines.append(f"{{reply_line}} = how the game goes after the move played ({s['reply_line']})")
-    if "pattern_phrase" in s:
-        lines.append(f"{{pattern_phrase}} = what went wrong, to follow 'it' ({s['pattern_phrase']})")
-    if "find_phrase" in s:
-        lines.append(f"{{find_phrase}} = how often players at this level find a good move here ({s['find_phrase']}), "
-                     f"{{find_pct}} = the same as a share ({s['find_pct']})")
+        lines.append("{reply_line} = how the game goes after the move played")
+    if "pattern_sentence" in s:
+        lines.append("{pattern_sentence} = a complete sentence saying what went wrong")
+    if "find_sentence" in s:
+        lines.append("{find_sentence} = a complete sentence saying how many players at this level find a good move here; "
+                     "{find_pct} = how often players at this level play a good move here, already with its per cent sign")
     if "clock" in s:
-        lines.append(f"{{clock}} = a full sentence about the clock ({s['clock']})")
+        lines.append("{clock} = a complete sentence about the clock")
     return "\n".join(lines)
 
 
@@ -186,7 +193,8 @@ class Narrator:
     # -- the model ----------------------------------------------------------------------------------------
     def _chat(self, messages: list[dict]) -> str:
         body = {"model": self.model, "messages": messages, "temperature": self.temperature, "max_tokens": 400,
-                "stream": False, "chat_template_kwargs": {"enable_thinking": False}}
+                "stream": False, "reasoning_effort": "none",   # LM Studio: no thinking (Qwen3.5 thinks by default)
+                "chat_template_kwargs": {"enable_thinking": False}}
         req = urllib.request.Request(self.url, data=json.dumps(body).encode("utf-8"),
                                      headers={"Content-Type": "application/json"})
         t = time.perf_counter()

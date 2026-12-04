@@ -18,6 +18,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 
 import chess
@@ -117,12 +118,19 @@ def terminal_eval(board: chess.Board) -> Eval | None:
     return None
 
 
-def _popen(stockfish: str) -> chess.engine.SimpleEngine:
-    """A Stockfish at below-normal priority on Windows, so a review never makes other apps wait."""
+def _popen(stockfish: str, retries: int = 2) -> chess.engine.SimpleEngine:
+    """A Stockfish at below-normal priority on Windows, so a review never makes other apps wait. A start that fails
+    (for example when memory is short while many engines start at once) is tried again after a pause."""
     kwargs = {}
     if sys.platform == "win32":
         kwargs["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW
-    return chess.engine.SimpleEngine.popen_uci(stockfish, **kwargs)
+    for attempt in range(retries + 1):
+        try:
+            return chess.engine.SimpleEngine.popen_uci(stockfish, **kwargs)
+        except chess.engine.EngineTerminatedError:
+            if attempt == retries:
+                raise
+            time.sleep(1.0 + attempt)
 
 
 def default_workers() -> int:
@@ -182,21 +190,47 @@ def analyse_positions(stockfish: str, boards: list[chess.Board], depth: int = DE
     return results  # type: ignore[return-value]
 
 
-def analyse_moves(stockfish: str, board: chess.Board, moves: list[chess.Move], depth: int = DEPTH,
-                  hash_mb: int = 64) -> dict[chess.Move, Eval]:
-    """Each listed move's score (from the side to move's view) by one MultiPV search restricted to them.
-    Used only for findability (R6) at key moments."""
-    if not moves:
-        return {}
-    engine = _popen(stockfish)
-    try:
-        engine.configure({"Threads": 1, "Hash": hash_mb})
-        infos = engine.analyse(board, chess.engine.Limit(depth=depth), multipv=len(moves), root_moves=moves,
-                               game=object())
-    finally:
-        engine.quit()
-    out = {}
-    for info in infos:
-        if info.get("pv"):
-            out[info["pv"][0]] = _from_info(info, board.turn)
-    return out
+def analyse_moves(stockfish: str, jobs: list[tuple[chess.Board, list[chess.Move]]], depth: int = DEPTH,
+                  workers: int = 4, hash_mb: int = 16) -> list[dict[chess.Move, Eval]]:
+    """For each (board, moves) job, each listed move's score (from the side to move's view) by one MultiPV search
+    restricted to them. Used only for findability (R6) at key moments; a few engines share the jobs."""
+    results: list[dict[chess.Move, Eval]] = [{} for _ in jobs]
+    todo: queue.Queue = queue.Queue()
+    for i, (_, moves) in enumerate(jobs):
+        if moves:
+            todo.put(i)
+    errors: list[BaseException] = []
+
+    def run():
+        engine = None
+        try:
+            engine = _popen(stockfish)
+            engine.configure({"Threads": 1, "Hash": hash_mb})
+            while True:
+                try:
+                    i = todo.get_nowait()
+                except queue.Empty:
+                    return
+                board, moves = jobs[i]
+                infos = engine.analyse(board, chess.engine.Limit(depth=depth), multipv=len(moves), root_moves=moves,
+                                       game=object())
+                for info in infos:
+                    if info.get("pv"):
+                        results[i][info["pv"][0]] = _from_info(info, board.turn)
+        except BaseException as e:  # noqa: BLE001 - reported below
+            errors.append(e)
+        finally:
+            if engine is not None:
+                try:
+                    engine.quit()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    threads = [threading.Thread(target=run, daemon=True) for _ in range(max(1, min(workers, todo.qsize())))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if errors:
+        raise errors[0]
+    return results
