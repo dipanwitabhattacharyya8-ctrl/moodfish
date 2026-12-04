@@ -272,3 +272,39 @@ Built as Addendum J3 keeps it, with Addendum P's decisions. Choices made while b
 - **Q4, the `Player` option.** A UCI string option; empty means the config's `repertoire.player`. It only changes the
   repertoire (its seed is the player name), so each game's own seed and dice stay as they were (entropy unless `Seed`
   is set). The game record in the log carries `player`.
+
+
+## Addendum S (5 Dec 2026): how it was built
+
+- **Win%** is Lichess's formula, `50 + 50 * (2 / (1 + exp(-0.00368208 * cp)) - 1)`, with the score capped at +-1000 cp
+  as Lichess does (`decide.win_pct`). With the cap it never goes below about 2.5 except for a mate, so S5's "win% 2 or
+  less" is read as the floor: the judge's -1000 (10 pawns or more down, or mated).
+- **S1, resigning.** Moodfish's own win% is its main search's best score (`own_win_pct` in the log). `Game.low_streak`
+  counts its searched moves in a row at or below `resign_win_pct` (a mate against counts as 0%; book and forced moves
+  leave it as it is). When it reaches `resign_moves`, from `resign_min_ply`, with no mate on the board for either side,
+  the game's one resign roll is drawn from the new `resign` stream: a pass resigns, a fail plays the game out (a
+  per-game roll, so "0.85" is the share of hopeless games resigned). The move is still chosen as usual; the UCI front
+  end sends `info string resign` just before `bestmove`, once a game. The test report ends the game there as a loss
+  ("resignation") and judges the resigned position (`resign_eval_cp`).
+- **S1, draw-seeking.** At an own win% inside `draw_win_pct` with no forced win, the moves the main search scored within
+  `draw_level_cp` of 0 weigh `draw_weight` more when the considered set is drawn (and in the stand-in prior). Moves the
+  main search didn't score (outside its top 6) are unknown and keep their weight. Logged as `draw_seek` (how many).
+- **S2, blind spots.** The `blind_spot` stream draws twice at the start of each game: themed or not (`game_chance`), and
+  which theme. A fired blunder or slip looks for a fitting losing move first in the considered set, then among Maia's
+  likely moves (`maia_min_prob`), and only then makes the usual pick; the glance stage, used only when Maia has
+  nothing, prefers a fitting move too. Whether a move is found doesn't change, so neither does the blunder count (F3).
+  Fit (`blunder_themes`) is judged from the move and the opponent's main reply in the search line: `king_safety` (the
+  reply checks, or the move is a shelter pawn), `loose_pieces` (the reply takes an undefended piece), `forks` (the
+  replying piece then attacks two or more of our pieces other than pawns, the king included), `pawn_greed` (the move
+  takes a pawn). Logged: `blind_spot` on every move, `blunder_fit` and `blunder_themes` on blunders and slips.
+- **S3, misclicks.** After the decision (so the think time is known), on book, normal and fallback moves from
+  `min_ply`, the `misclick` stream rolls `chance_per_move` (x`fast_multiplier` under `fast_think_ms`; without a clock,
+  the plain chance). A hit plays a legal neighbouring move by the same piece: a knight's other jump nearest the
+  intended square, the square before or after it on a slider's line, one pawn step instead of two (kings, castling and
+  other pawn moves have none). The neighbour is scored by Stockfish and never lets the opponent mate. Kind `misclick`,
+  with `misclick_intended`; at most `max_per_game`. Logged: `misclick_roll` (None when not eligible). A misclick
+  doesn't start tilt.
+- **S5.** `moodfish/report/tells.py` computes the figures for any graded games; the test report adds S1-S3 check cards
+  from it and logs the judge's first choice per move (`judge_best`). `tools/maia_baseline.py` plays Maia at a preset's
+  aim against Maia at that preset's report opponents and judges it the same way; `tools/region_resign_baseline.py`
+  takes resigning from the region games; `tools/human_tells.py` writes `reports/human-tells.md`.
