@@ -1078,3 +1078,35 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
   - convert the ratings to Maia's scale before training;
   - judge against base Maia given matching ratings;
   - use games that reach Beginner's and Default's levels.
+
+---
+
+## Addendum P: milestone 3.5 decisions (4 Dec 2026)
+
+> From the user, 4 Dec 2026. The user accepted these for the milestone 3.5 job and will review them after it. They settle J3's two open points and supersede earlier text where they differ.
+
+### P1. Parked items from Addendum C
+
+- C6: think-time jitter is log-normal.
+- C9: no Stockfish cache. Just check that test runs use the CPU well.
+- C8, C11, C13 and the v2 memory store stay parked.
+
+### P2. Complexity (settles J3's first point)
+
+- Complexity comes from Maia's move chances: its top move's chance, or the spread of its chances, whichever better predicts real think times.
+- Three levels, each holding a third of the region games' positions.
+- It sets think times only. The move limit stays I3's, so `cp_loss_max_by_bin` isn't used.
+
+### P3. Endgames (settles J3's second point)
+
+- A4's endgame rule drops `in_distribution`: endgames are fast at low complexity and slow at high.
+
+### P4. Think times
+
+- Think times are fitted from the region games' clock times, as shares of the time left, and scaled to the game's clock.
+- A4's long think stays.
+- In real timed games Moodfish really takes its think time. In the test report time is simulated, so runs stay as fast as now. This replaces D3.
+
+### P5. The private site
+
+- N1 stands: Full power starts only from the PC. Nothing on the site changes.
