@@ -62,9 +62,9 @@ def load_fit(cfg: dict, base_dir: Path | None) -> dict:
     path = t.get("file") or ""
     if path:
         p = Path(path)
-        if not p.is_absolute() and base_dir is not None:
-            p = base_dir / p
-        if p.exists():
+        if not p.is_absolute():
+            p = base_dir / p if base_dir is not None else None   # no base folder: never guess from the current folder
+        if p is not None and p.exists():
             data = json.loads(p.read_text(encoding="utf-8"))
             fit.update(measure=data["measure"], cuts=list(data["cuts"]), source=str(p.name))
             fit["cells"] = {**fit["cells"], **{k: {"mu": v["mu"], "sigma": v["sigma"]} for k, v in data["cells"].items()}}

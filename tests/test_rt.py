@@ -344,3 +344,19 @@ def test_the_clocks_own_class_is_used_and_sudden_death_first(cfg):
     assert sd.ms == pytest.approx(600_000 * math.exp(-5.0), rel=0.01)
     assert inc.ms == pytest.approx((600_000 + 20 * 5_000) * math.exp(-3.0), rel=0.01)
     assert other.share == pytest.approx(math.exp(-4.0), rel=0.01)   # no class cell: the overall one
+
+
+def test_repertoire_structures_are_built_once_even_when_warmed_in_the_background(cfg):
+    rep = Repertoire(tree_book(), rep_cfg(cfg, depth_range=[8, 8])["repertoire"])
+    rep.warm().join(5)
+    first = rep.structures(chess.WHITE, 0)
+    assert first and rep.structures(chess.WHITE, 0) is first and rep.structures(chess.BLACK, 0)
+
+
+def test_a_relative_fit_file_needs_a_base_folder(cfg, tmp_path, monkeypatch):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "t.json").write_text('{"measure": "top", "cuts": [0.1, 0.2], "cells": {}}', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    c = dict(cfg, timing=dict(cfg["timing"], file="data/t.json"))
+    assert load_fit(c, None)["source"] == "config"           # not read from the current folder
+    assert load_fit(c, tmp_path)["source"] == "t.json"

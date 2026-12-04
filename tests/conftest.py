@@ -68,6 +68,8 @@ def cfg():
     c = load_config(REPO / "config.toml", required=True)
     # The unit tests of the selection logic use fixed limits; the rating tables have their own tests.
     c["veto"]["max_loss_cp"] = {"opening": 80, "middlegame": 100, "endgame": 40}
+    # Unit tests use the config's hand-set think times, never a fitted file (a frozen copy's config names one).
+    c["timing"]["file"] = ""
     return c
 
 

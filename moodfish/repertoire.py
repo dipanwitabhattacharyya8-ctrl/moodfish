@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+import threading
 
 import chess
 
@@ -47,6 +48,17 @@ class Repertoire:
         self.counts = {chess.WHITE: r.randint(lo_w, hi_w), chess.BLACK: r.randint(lo_b, hi_b)}
         self._first: list[chess.Move] | None = None
         self._structures: dict[tuple, list[tuple[int, int]]] = {}
+        self._lock = threading.Lock()
+
+    def warm(self) -> threading.Thread:
+        """Build the first system's pawn structures for both colours in the background, so the first move out of the
+        book doesn't wait for them (about 0.2-0.9 s each with the blended book) and `stop` stays prompt."""
+        def run():
+            for color in (chess.WHITE, chess.BLACK):
+                self.structures(color, 0)
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return t
 
     # ----- systems ---------------------------------------------------------------
     def systems(self, color: chess.Color) -> int:
@@ -104,6 +116,12 @@ class Repertoire:
         key = (color, system)
         if key in self._structures:
             return self._structures[key]
+        with self._lock:
+            if key not in self._structures:
+                self._structures[key] = self._build(color, system)
+        return self._structures[key]
+
+    def _build(self, color: chess.Color, system: int) -> list[tuple[int, int]]:
         seen_epd, found = set(), set()
         stack = [chess.Board()]
         limit = self.cfg["depth_range"][1]
@@ -127,8 +145,7 @@ class Repertoire:
                 child = b.copy(stack=True)
                 child.push(m)
                 stack.append(child)
-        self._structures[key] = sorted(found)
-        return self._structures[key]
+        return sorted(found)
 
     def novelty(self, board: chess.Board, color: chess.Color, system: int) -> float:
         wp = int(board.pieces_mask(chess.PAWN, chess.WHITE))

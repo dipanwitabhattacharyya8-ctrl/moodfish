@@ -159,6 +159,8 @@ class UciEngine:
                 r["consistent"], tuple(r["depth_range"]), r["novelty_scale"])
         if rkey != self._rep_key:
             self.repertoire = Repertoire(self.book, r) if (self.book is not None and r["enabled"]) else None
+            if self.repertoire is not None:
+                self.repertoire.warm()
             self._rep_key = rkey
         t = cfg["timing"]
         tpath = resolve_path(cfg, t["file"]) if t["file"] else None
