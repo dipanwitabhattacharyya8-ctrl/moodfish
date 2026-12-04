@@ -25,6 +25,7 @@ current Elo.
 from __future__ import annotations
 
 import math
+import time
 import random
 from dataclasses import dataclass, field
 from typing import Callable, Protocol
@@ -744,11 +745,19 @@ def deliberate_miss(
         chosen = rng.choices([c for c, _ in safe], weights=[w for _, w in safe])[0]
         if not check_depth or depth >= check_depth:
             return chosen, source, None, rejected
-        # The deeper check (Q2), like the report's judge: no time limit, so a short think can't skip it.
-        deep = score_moves(board, [chosen.move], grader, check_depth, None).get(chosen.move)
+        # The deeper check (Q2), like the report's judge, with a time limit of about a second, and never more than the
+        # move's think time, which already includes it: so the clock never pays for the check. A check that doesn't
+        # finish in time is not confirmed, and the mate is played: a miss is never unchecked.
+        limit = cfg["mate"]["miss_check_time_s"]
+        if think_time:
+            limit = min(limit, think_time)
+        started = time.perf_counter()
+        deep = score_moves(board, [chosen.move], grader, check_depth, limit).get(chosen.move)
+        if deep is None or deep.depth < check_depth or time.perf_counter() - started >= 0.98 * limit:
+            return None, source, "deep_check_timeout", rejected
         # Kept only if the deeper search confirms it: no mate for the opponent and above the floor. A slower mate that
-        # only the deeper search sees is fine (the report's mate_kept). With no result (an aborted search) it is not confirmed.
-        if deep is not None and not deep.allows_mate and deep.cp > -MISS_FLOOR_CP:
+        # only the deeper search sees is fine (the report's mate_kept).
+        if not deep.allows_mate and deep.cp > -MISS_FLOOR_CP:
             return chosen, source, None, rejected
         rejected.append(chosen.move.uci())
         safe = [(c, w) for c, w in safe if c.move != chosen.move]

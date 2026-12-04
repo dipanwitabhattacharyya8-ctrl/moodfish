@@ -80,7 +80,7 @@ DEFAULTS: dict[str, Any] = {
     },
     # F1: the chance of playing a forced mate that is on the board.
     # Q2: a deliberate miss is searched again at this depth (the report judge's deep depth; 0 turns the check off).
-    "mate": {"find_mate_probability": 0.85, "miss_check_depth": 20},
+    "mate": {"find_mate_probability": 0.85, "miss_check_depth": 20, "miss_check_time_s": 1.0},
     "book": {
         "enabled": True,
         "path": "data/sample_book.json",
@@ -292,6 +292,8 @@ def validate(cfg: dict) -> None:
         problems.append("mate.find_mate_probability must be between 0 and 1")
     if not 0 <= cfg["mate"]["miss_check_depth"] <= 60:
         problems.append("mate.miss_check_depth must be between 0 and 60")
+    if not 0 < cfg["mate"]["miss_check_time_s"] <= 30:
+        problems.append("mate.miss_check_time_s must be above 0 and at most 30")
     r = cfg["repertoire"]
     if not (1 <= r["white_systems"][0] <= r["white_systems"][1] and 1 <= r["black_defenses"][0] <= r["black_defenses"][1]):
         problems.append("repertoire.white_systems and black_defenses must be [low, high] counts of at least 1")

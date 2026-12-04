@@ -138,6 +138,17 @@ def _manifest(meta: dict, sessions: list[dict], games: list[dict]) -> dict:
             "sessions": out}
 
 
+def lower_priority(priority: str = "below_normal") -> None:
+    """Run a report worker at below-normal priority on Windows. The engines it starts (Moodfish, Stockfish, Maia)
+    inherit the priority class, so the user's other apps stay responsive during a run."""
+    if priority != "below_normal" or sys.platform != "win32":
+        return
+    import ctypes
+    BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+    kernel32 = ctypes.windll.kernel32
+    kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="moodfish-report", description="Play test games and write the Moodfish test report.")
     ap.add_argument("--games", type=int, default=40, help="number of games (default 40; the brief's acceptance run is 200)")
@@ -155,6 +166,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--opp-movetime", type=float, default=0.1, help="seconds per opponent move")
     ap.add_argument("--judge-depth", type=int, default=12, help="depth of the judging Stockfish")
     ap.add_argument("--max-plies", type=int, default=240, help="game length limit; longer games are judged")
+    ap.add_argument("--priority", choices=["below_normal", "normal"], default="below_normal",
+                    help="the workers' priority (and so the engines they start); below normal keeps other apps responsive")
     ap.add_argument("--workers", type=int, default=0, help="games at a time (default: 3 per 8 CPU threads, 12 on a 32-thread PC)")
     ap.add_argument("--seed", type=int, default=None, help="master seed (default: random, and saved in the report)")
     ap.add_argument("--out", default=str(REPO / "reports" / "runs"), help="folder that keeps every run")
@@ -205,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Playing {args.games} games in {len(sessions)} sessions, {workers} sessions at a time, "
           f"vs Stockfish {levels or 'none'}, Maia {maia_levels or 'none'} ...", flush=True)
     games: list[dict] = []
-    with ProcessPoolExecutor(max_workers=workers) as pool:
+    with ProcessPoolExecutor(max_workers=workers, initializer=lower_priority, initargs=(args.priority,)) as pool:
         # Longest sessions first, so one long session does not run alone at the end.
         futures = {pool.submit(play_session, s): s
                    for s in sorted(sessions, key=lambda s: -len(s["games"]))}

@@ -28,10 +28,12 @@ move_timeout_s = 10
 # non-mating moves (never one that lets the opponent mate, nor one rated at -5 pawns or worse: Q2), so it may still leave a
 # slower mate that only a deeper search finds, as happens with human players. The report labels such a move mate_kept, and
 # one that really throws the mate away mate_lost. Q2: the chosen miss is searched again at miss_check_depth (the report
-# judge's deep depth), so it never lets the opponent mate.
+# judge's deep depth), so it never lets the opponent mate. The check has a time limit (about a second, never more than the move's
+# think time); one that doesn't finish in time doesn't confirm the miss, and the mate is played (deep_check_timeout).
 [mate]
 find_mate_probability = 0.85
 miss_check_depth = 20
+miss_check_time_s = 1.0
 
 [selection]
 candidate_set_size = 3    # how many non-mating moves a human considers when missing a mate

@@ -34,3 +34,6 @@ reports/corpus*
 !data/players_west_bengal.csv
 !data/players_historical.csv
 !data/players_exceptions.csv
+
+# Game reviews (milestone 3.6): sample reviews hold the user's own games
+reports/reviews/
