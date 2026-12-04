@@ -15,6 +15,8 @@ from __future__ import annotations
 import math
 import os
 import queue
+import subprocess
+import sys
 import threading
 from dataclasses import dataclass, field
 
@@ -115,8 +117,12 @@ def terminal_eval(board: chess.Board) -> Eval | None:
     return None
 
 
-def checkmate_eval_for_mover() -> float:
-    return 100.0
+def _popen(stockfish: str) -> chess.engine.SimpleEngine:
+    """A Stockfish at below-normal priority on Windows, so a review never makes other apps wait."""
+    kwargs = {}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW
+    return chess.engine.SimpleEngine.popen_uci(stockfish, **kwargs)
 
 
 def default_workers() -> int:
@@ -143,7 +149,7 @@ def analyse_positions(stockfish: str, boards: list[chess.Board], depth: int = DE
     def run():
         engine = None
         try:
-            engine = chess.engine.SimpleEngine.popen_uci(stockfish)
+            engine = _popen(stockfish)
             engine.configure({"Threads": 1, "Hash": hash_mb})
             while True:
                 try:
@@ -182,7 +188,7 @@ def analyse_moves(stockfish: str, board: chess.Board, moves: list[chess.Move], d
     Used only for findability (R6) at key moments."""
     if not moves:
         return {}
-    engine = chess.engine.SimpleEngine.popen_uci(stockfish)
+    engine = _popen(stockfish)
     try:
         engine.configure({"Threads": 1, "Hash": hash_mb})
         infos = engine.analyse(board, chess.engine.Limit(depth=depth), multipv=len(moves), root_moves=moves,

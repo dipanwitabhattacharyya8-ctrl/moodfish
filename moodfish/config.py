@@ -173,6 +173,7 @@ DEFAULTS: dict[str, Any] = {
             "model": "qwen3.5-9b",
             "timeout_s": 120,
             "temperature": 0.4,
+            "stats_file": "",            # R9's running fact-check counts; empty = %APPDATA%\moodfish\narrator_stats.json
         },
     },
 }

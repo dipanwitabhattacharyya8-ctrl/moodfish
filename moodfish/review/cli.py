@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -48,7 +49,9 @@ class Reviewer:
         want = r["narrator"]["enabled"] if narrator is None else narrator
         if want:
             from moodfish.review.narrator import Narrator
-            self.narrator = Narrator(r["narrator"])
+            stats = r["narrator"].get("stats_file") or ""
+            stats_path = Path(stats) if stats else Path(os.environ.get("APPDATA", Path.home())) / "moodfish" / "narrator_stats.json"
+            self.narrator = Narrator(r["narrator"], stats_path=stats_path)
 
     def review(self, pgn_text: str, source: str = "", opponent_rating: int | None = None) -> dict:
         r = self.cfg["review"]
