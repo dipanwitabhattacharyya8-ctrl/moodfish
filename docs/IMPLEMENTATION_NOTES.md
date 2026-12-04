@@ -212,6 +212,16 @@ Built as Addendum J3 keeps it, with Addendum P's decisions. Choices made while b
   `book`, `exit` (the first 3 own moves after leaving the repertoire), and phase x complexity level. A4's eval-swing term
   is not used (the fit does not include it). A long think (4%) draws from the top decile and then plays the least likely
   move of the considered set that is inside the limit.
+- **The fit (`tools/fit_think_time.py`, `data/think_time.json`).** 300 games per region and per kind of clock (blitz,
+  rapid, classical, and blitz and rapid without increment, "sudden death"), half of each game's moves read by Maia;
+  Maia's answers are cached in `data/think_time_cache.json`, so a refit takes about 10 minutes. Moves made in time trouble
+  are left out of the cells (time trouble has its own rule in play). Play uses the cells of the game's kind of clock
+  (10+0 is sudden-death rapid), else the overall ones.
+  - **Calibration:** drawing each move's share on its own ignores that players pace themselves to the clock, so it spends
+    more than they did (a 10+0 replay of the region players' own games left 14.5% of the clock; they left 21%). Each kind
+    of clock gets one shift of every log share, chosen so that replaying its own games with play's think-time function
+    (long thinks and time trouble included) leaves the same share as the players did. Sudden-death rapid: -0.24.
+  - Sudden-death rapid has 819 games, mostly from France and China (Korea 2, Japan 13), so it is not region-balanced.
 - **Clock (A3).** Time trouble below 10% of (the starting clock + 40 increments), scaled to the clock rather than A8's fixed
   60 s; then the think is capped at 15% of the clock, the jitter shrinks to 30%, the limit widens by 60 cp and the
   blunder chance is multiplied by 1.8. A8's `long_think_threshold_ms` is not used: the top decile scales with the clock.

@@ -123,6 +123,8 @@ def rt_checks(ok_games: list[dict], all_moves: list[dict], cfg: dict, meta: dict
     else:
         initial = clock["initial_ms"]
         cls = clock.get("class")
+        if not clock["inc_ms"] and (fit_end or {}).get(f"{cls}-sd"):
+            cls = f"{cls}-sd"   # the same kind of clock without an increment (sudden death)
         exp = (fit_end or {}).get(cls) or (fit_end or {}).get("all")
         frac = m["clock"]["mean_end_ms"] / (initial + clock["inc_ms"] * 40)
         m["clock"].update(fraction=frac, expected=exp)

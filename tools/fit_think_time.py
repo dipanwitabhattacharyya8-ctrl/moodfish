@@ -44,11 +44,12 @@ from moodfish.book import Book  # noqa: E402
 from moodfish.config import load_config  # noqa: E402
 from moodfish.maia import start_maia  # noqa: E402
 from moodfish.phase import detect_phase  # noqa: E402
-from moodfish.timing import LEVELS, complexity_value  # noqa: E402
+from moodfish.timing import LEVELS, complexity_value, think_ms_for, zeitnot_threshold_ms  # noqa: E402
 
 REGIONS = ("FRA", "BEN", "SGP", "MAS", "CHN", "KOR", "JPN")
 FUTURE_INC_MOVES = 20
 EXIT_MOVES = 3
+ZEITNOT_SHARE = 0.1          # as config [clock] zeitnot_share
 MIN_THINK_S = 0.5            # the clocks have whole seconds: a 0 s move counts as half a second
 REFERENCE_ELO = 2000         # complexity is read at this rating for both sides (the same in play)
 STANDARD_INC = (0, 1, 2, 3, 5, 10, 15, 20, 30, 60)
@@ -134,6 +135,7 @@ def side_moves(rec: dict, book: Book):
             kind = "book" if out_since is None else ("exit" if k - out_since < EXIT_MOVES else "out")
             prev, cur = (own[k - 1] if k else None), own[k]
             think = share = None
+            trouble = False
             if prev is not None and cur is not None:
                 bonus_now = sum(bv for bk, bv in bonuses if bk == k)
                 think = prev - cur + g_inc + bonus_now
@@ -141,21 +143,24 @@ def side_moves(rec: dict, book: Book):
                 effective = prev + pending + FUTURE_INC_MOVES * g_inc
                 if -2 <= think <= prev + 5 and effective > 0:
                     share = max(think, MIN_THINK_S) / effective
+                # Time trouble (A3's rule, as in play): Moodfish handles it apart, so these moves are not in the cells.
+                trouble = bool(g_initial) and prev + pending < ZEITNOT_SHARE * (g_initial + 40 * g_inc)
             rows.append({"ply": i, "kind": kind, "phase": phase_at[i], "share": share, "region": region,
-                         "moves": moves})
+                         "moves": moves, "key": f"{rec['id']}:{i}", "trouble": trouble})
         last = next((c for c in reversed(own) if c is not None), None)
         budget = (g_initial or 0) + g_inc * len(own) + sum(bv for _, bv in bonuses)
-        end = {"cls": tc_class(g_initial or 0, g_inc), "fraction": last / budget if (last is not None and budget > 0) else None,
+        end = {"cls": tc_class(g_initial or 0, g_inc) + ("-sd" if g_inc == 0 else ""), "fraction": last / budget if (last is not None and budget > 0) else None,
                "initial": g_initial, "inc": g_inc, "tc_from_tag": initial is not None}
         out.append((rows, end))
     return out
 
 
-CLASSES = ("blitz", "rapid", "classical")
+CLASSES = ("blitz", "rapid", "classical", "blitz-sd", "rapid-sd")
 
 
 def game_class(rec: dict) -> str:
-    """The game's time-control class, from its TimeControl tag, or from its clock times when the tag is missing."""
+    """The game's time-control class, from its TimeControl tag, or from its clock times when the tag is missing.
+    Games with no increment get "-sd" (sudden death) after the class: they spend their time differently."""
     initial, inc, _ = parse_tc(rec.get("tc", ""))
     own = [c for c in rec["clocks"][0::2] if c is not None]
     if not own:
@@ -164,7 +169,7 @@ def game_class(rec: dict) -> str:
         inc = infer_increment(own)
     if initial is None or own[0] > initial + inc + 60:
         initial = math.ceil(own[0] / 60) * 60
-    return tc_class(initial, inc)
+    return tc_class(initial, inc) + ("-sd" if inc == 0 else "")
 
 
 def ranks(xs: list[float]) -> list[float]:
@@ -210,6 +215,7 @@ def main() -> int:
     args = ap.parse_args()
     started = time.time()
     cfg = load_config(REPO / "config.toml", required=True)
+    play_cfg = cfg   # the calibration replays games with play's own think-time settings
     book = Book.load(REPO / "data" / "blend_book.json", 30, 3)
 
     by_region = defaultdict(list)
@@ -242,6 +248,7 @@ def main() -> int:
             for r in side_rows:
                 r["cls"] = end["cls"]
             rows += [r for r in side_rows if rng.random() < args.row_share]
+            end["seq"] = side_rows   # the whole move sequence, for the calibration replay
             ends.append(end)
     print(f"{len(rows):,} region-player moves read, {sum(r['share'] is not None for r in rows):,} with a think time", flush=True)
 
@@ -262,16 +269,31 @@ def main() -> int:
         row["entropy"] = complexity_value(probs, "entropy")
         del row["moves"]
 
+    cache_path = REPO / "data" / "think_time_cache.json"   # Maia's answers by game and ply, so a refit is quick
+    cache = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
+    todo = []
+    for r in rows:
+        hit = cache.get(r["key"])
+        if hit:
+            r["top"], r["entropy"] = hit
+            del r["moves"]
+        else:
+            todo.append(r)
+    print(f"{len(rows) - len(todo):,} positions from the cache, {len(todo):,} to ask Maia", flush=True)
     done = 0
     try:
         with ThreadPoolExecutor(args.workers) as pool:
-            for _ in pool.map(ask, rows, chunksize=64):
+            for _ in pool.map(ask, todo, chunksize=64):
                 done += 1
                 if done % 20000 == 0:
                     print(f"  Maia: {done:,}/{len(rows):,} ({time.time() - started:.0f} s)", flush=True)
     finally:
         for c in clients:
             c.close()
+        for r in todo:
+            if "entropy" in r:
+                cache[r["key"]] = [round(r["top"], 5), round(r["entropy"], 5)]
+        cache_path.write_text(json.dumps(cache), encoding="utf-8")
 
     # Which measure predicts think time better: rank correlation with the log share, out of book, within each phase.
     timed = [r for r in rows if r["share"] is not None]
@@ -309,8 +331,60 @@ def main() -> int:
                             "mean_share": round(sum(math.exp(x) for x in logs) / len(logs), 5)}
         return fitted
 
-    fitted = fit_cells(timed)
-    by_class = {c: fit_cells([r for r in timed if r["cls"] == c]) for c in CLASSES}
+    calm = [r for r in timed if not r["trouble"]]
+    fitted = fit_cells(calm)
+    by_class = {c: fit_cells([r for r in calm if r["cls"] == c]) for c in CLASSES}
+
+    # Calibration: drawing each move's share on its own ignores that players pace themselves to the clock, so the
+    # draws spend more than the players did. For each class, one shift of every cell's log share is chosen so that
+    # replaying the class's own games (their moves' cells, their clock) leaves the same share of time at the end.
+    shift = {}
+    crng = random.Random(args.seed)
+    for c in CLASSES:
+        sides = [e for e in ends if e["cls"] == c and e["fraction"] is not None and e["initial"] and len(e["seq"]) > 5]
+        if len(sides) < 50:
+            continue
+        seqs = []
+        for e in sides:
+            cells_ = []
+            for r in e["seq"]:
+                if r["kind"] in ("book", "exit"):
+                    cells_.append(r["kind"])
+                    continue
+                v = r.get(measure)
+                lv = level(v) if v is not None else LEVELS[crng.randrange(3)]   # not read by Maia: a level at random
+                cells_.append(f"{r['phase']}-{lv}")
+            seqs.append((cells_[1:], e["initial"], e["inc"]))
+        target = sum(e["fraction"] for e in sides) / len(sides)
+        table = {k: v for k, v in by_class[c].items() if v["n"] >= 200}
+
+        def replay(d):
+            """The end-of-game clock share when these games are played with play's own think-time function
+            (long thinks and time trouble included) and every log share moved by d."""
+            fit_d = {"cells": {k: {"mu": v["mu"] + d, "sigma": v["sigma"]} for k, v in {**fitted, **table}.items()},
+                     "future_increment_moves": FUTURE_INC_MOVES}
+            out_ = []
+            rr = random.Random(1)
+            for cells_, ini, inc in seqs:
+                clock, budget = ini * 1000.0, ini * 1000.0
+                for cell in cells_:
+                    zeit = clock < zeitnot_threshold_ms(play_cfg["clock"], ini * 1000.0, inc * 1000.0)
+                    t = think_ms_for(play_cfg, fit_d, cell, clock, inc * 1000.0, zeit, rr, cell != "book")
+                    clock = clock - t.ms + inc * 1000.0
+                    budget += inc * 1000.0
+                out_.append(max(0.0, clock) / budget)
+            return sum(out_) / len(out_)
+
+        lo, hi = -2.0, 1.0
+        for _ in range(18):
+            mid = (lo + hi) / 2
+            if replay(mid) > target:
+                lo = mid
+            else:
+                hi = mid
+        shift[c] = {"mu_shift": round((lo + hi) / 2, 4), "target_end_fraction": round(target, 4),
+                    "uncalibrated_end_fraction": round(replay(0.0), 4), "sides": len(sides)}
+        print(f"  calibration {c}: {shift[c]}", flush=True)
 
     by_cls = defaultdict(list)
     for e in ends:
@@ -325,12 +399,14 @@ def main() -> int:
         "built": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(time.time() - started),
         "games": len(picked), "games_per_class": args.games_per_class, "row_share": args.row_share, "seed": args.seed,
         "moves": len(rows), "moves_with_think_time": len(timed),
+        "moves_in_time_trouble_left_out": len(timed) - len(calm),
         "reference_elo": REFERENCE_ELO, "future_increment_moves": FUTURE_INC_MOVES, "exit_moves": EXIT_MOVES,
         "measure": measure, "rho": rho, "cuts": [round(c, 5) for c in cuts], "level_share": level_share,
         "cells": fitted,
         "cells_by_class": by_class,
+        "class_shift": shift,
         "end_fraction": end_fraction,
-        "tc_classes": {c: sum(1 for e in ends if e["cls"] == c) for c in ("bullet", "blitz", "rapid", "classical")},
+        "tc_classes": dict(Counter(e["cls"] for e in ends)),
         "tc_from_tag": sum(1 for e in ends if e["tc_from_tag"]), "sides": len(ends),
     }
     Path(args.out).write_text(json.dumps(out, indent=1), encoding="utf-8")

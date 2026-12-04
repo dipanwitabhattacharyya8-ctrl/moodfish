@@ -69,6 +69,7 @@ def load_fit(cfg: dict, base_dir: Path | None) -> dict:
             fit.update(measure=data["measure"], cuts=list(data["cuts"]), source=str(p.name))
             fit["cells"] = {**fit["cells"], **{k: {"mu": v["mu"], "sigma": v["sigma"]} for k, v in data["cells"].items()}}
             fit["end_fraction"] = data.get("end_fraction")
+            fit["class_shift"] = {c: v["mu_shift"] for c, v in (data.get("class_shift") or {}).items()}
             fit["cells_by_class"] = {c: {k: v for k, v in cells.items() if v.get("n", 0) >= MIN_CLASS_CELL}
                                      for c, cells in (data.get("cells_by_class") or {}).items()}
             fit["future_increment_moves"] = data.get("future_increment_moves", t["future_increment_moves"])
@@ -97,9 +98,14 @@ def think_ms_for(cfg: dict, fit: dict, cell: str, clock_ms: float, inc_ms: float
     Long think (A4): with `long_think_probability`, the share comes from the top decile instead.
     Time trouble (A3): at most `zeitnot_cap_share` of the clock, and the jitter shrinks by `zeitnot_jitter`."""
     t, k = cfg["timing"], cfg["clock"]
-    own = (fit.get("cells_by_class") or {}).get(tc_class or "", {})
-    c = own.get(cell) or fit["cells"].get(cell) or fit["cells"]["middlegame-mid"]
-    mu, sigma = c["mu"], c["sigma"]
+    by_class = fit.get("cells_by_class") or {}
+    shifts = fit.get("class_shift") or {}
+    c, shift = None, 0.0
+    for cls in ([f"{tc_class}-sd"] if inc_ms == 0 else []) + [tc_class or ""]:   # sudden death first, then the class
+        if c is None and (by_class.get(cls, {}).get(cell) or cls in shifts):
+            c, shift = by_class.get(cls, {}).get(cell), shifts.get(cls, 0.0)
+    c = c or fit["cells"].get(cell) or fit["cells"]["middlegame-mid"]
+    mu, sigma = c["mu"] + shift, c["sigma"]   # the class's calibration: players pace themselves to the clock
     effective = clock_ms + fit.get("future_increment_moves", t["future_increment_moves"]) * inc_ms
     long_think = allow_long and not zeitnot and rng.random() < t["long_think_probability"]
     if long_think:

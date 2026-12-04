@@ -289,3 +289,18 @@ def test_stop_sends_the_move_at_once_while_waiting(tmp_path):
     e.handle("stop")
     out.wait_for("bestmove", timeout=2)
     assert time.time() - t < 0.5
+
+
+def test_the_clocks_own_class_is_used_and_sudden_death_first(cfg):
+    from moodfish.timing import clock_class
+    fit = load_fit(cfg, None)
+    fit["cells_by_class"] = {"rapid": {"middlegame-mid": {"mu": -3.0, "sigma": 0.0001, "n": 999}},
+                             "rapid-sd": {"middlegame-mid": {"mu": -5.0, "sigma": 0.0001, "n": 999}}}
+    assert clock_class(600_000, 0) == "rapid" and clock_class(180_000, 2_000) == "blitz" and clock_class(5_400_000, 30_000) == "classical"
+    sd = think_ms_for(cfg, fit, "middlegame-mid", 600_000, 0, False, random.Random(1), False, "rapid")
+    inc = think_ms_for(cfg, fit, "middlegame-mid", 600_000, 5_000, False, random.Random(1), False, "rapid")
+    fit["cells"] = dict(fit["cells"], **{"endgame-low": {"mu": -4.0, "sigma": 0.0001}})
+    other = think_ms_for(cfg, fit, "endgame-low", 600_000, 0, False, random.Random(1), False, "rapid")
+    assert sd.ms == pytest.approx(600_000 * math.exp(-5.0), rel=0.01)
+    assert inc.ms == pytest.approx((600_000 + 20 * 5_000) * math.exp(-3.0), rel=0.01)
+    assert other.share == pytest.approx(math.exp(-4.0), rel=0.01)   # no class cell: the overall one
