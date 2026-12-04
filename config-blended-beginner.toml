@@ -13,7 +13,7 @@ clean_game_chance = 0.2
 max = 4
 chance_per_move = 0.42
 
-# Q1: time-trouble slips, outside the per-game count: 1.8 x the average move's blunder rate (3.6% in the 3.5 runs),
-# divided by the share of fired rolls that find a move (57%).
+# Q1: time-trouble slips, outside the per-game count: 1.8 x the average move's blunder rate (4.3% of judged moves in
+# the first Q run), divided by the share of fired slip rolls that found a move in time trouble (30%, mostly endgames).
 [clock]
-zeitnot_slip_chance = 0.11
+zeitnot_slip_chance = 0.25

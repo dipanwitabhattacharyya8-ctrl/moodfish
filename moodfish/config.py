@@ -48,7 +48,8 @@ DEFAULTS: dict[str, Any] = {
         "zeitnot_share": 0.1,            # time trouble below this share of (starting clock + 40 increments)
         "zeitnot_quality_penalty_cp": 60,
         "zeitnot_blunder_multiplier": 1.8,   # Q1: the target, time-trouble moves blunder about this many times an average move...
-        "zeitnot_slip_chance": 0.04,         # ...reached by this slip chance per time-trouble move, outside the per-game count
+        "zeitnot_slip_chance": 0.10,         # ...reached by this slip chance per time-trouble move, outside the per-game count
+                                             # (1.8 x 1.56% / 27%: only about a quarter of fired slip rolls find a move in time trouble)
         "zeitnot_cap_share": 0.15,       # A4: in time trouble, think at most this share of the clock...
         "zeitnot_jitter": 0.3,           # ...and the jitter collapses to this fraction
     },
