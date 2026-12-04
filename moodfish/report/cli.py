@@ -155,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--opp-movetime", type=float, default=0.1, help="seconds per opponent move")
     ap.add_argument("--judge-depth", type=int, default=12, help="depth of the judging Stockfish")
     ap.add_argument("--max-plies", type=int, default=240, help="game length limit; longer games are judged")
-    ap.add_argument("--workers", type=int, default=0, help="games at a time (default: CPU threads / 4)")
+    ap.add_argument("--workers", type=int, default=0, help="games at a time (default: 3 per 8 CPU threads, 12 on a 32-thread PC)")
     ap.add_argument("--seed", type=int, default=None, help="master seed (default: random, and saved in the report)")
     ap.add_argument("--out", default=str(REPO / "reports" / "runs"), help="folder that keeps every run")
     ap.add_argument("--no-tests", action="store_true", help="skip running the pytest suite")
@@ -181,7 +181,9 @@ def main(argv: list[str] | None = None) -> int:
     opponents = [("sf", x) for x in levels] + [("maia", x) for x in maia_levels]
     if not opponents:
         ap.error("no opponents: give --levels or --maia-levels")
-    workers = args.workers or max(1, min(args.games, (os.cpu_count() or 4) // 4))
+    # Q / P1 (C9): 3 sessions per 8 CPU threads (12 on the 32-thread PC). 8 used a quarter of the CPU; 12 ran a 200-game
+    # report about 38% faster with at least 7 GB of memory still free.
+    workers = args.workers or max(1, min(args.games, (os.cpu_count() or 4) * 3 // 8))
     base_seed = args.seed if args.seed is not None else secrets.randbelow(2**31 - 1)
     label = args.label or f"run {datetime.now():%Y-%m-%d %H:%M}"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

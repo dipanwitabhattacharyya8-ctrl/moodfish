@@ -77,7 +77,7 @@ with a plain-English summary:
   more human strength scale. `--levels=` drops the Stockfish opponents. Write the empty value with `=` in PowerShell.
 - The F1 mate test (mate-in-2 and mate-in-3 trials with blunders off) runs inside each report; `--no-mate-test` skips it,
   and `python -m moodfish.report.matetest` runs it alone (about 10 s).
-- Default: 40 games, a few minutes. `--games 200` is the brief's acceptance run (roughly 10 minutes).
+- Default: 40 games, a few minutes. `--games 200` is the brief's acceptance run (roughly 10 minutes with the default 12 games at a time).
 - Games are played in "sessions" with temporary session files; your own session file is never touched.
 - Every run is saved in `reports\runs\<date>-<label>\` (`report.html`, `summary.txt`, `results.json`,
   `games.pgn`, `moves.jsonl`, `manifest.json`), and each report is compared with the previous run. Only a chosen baseline
