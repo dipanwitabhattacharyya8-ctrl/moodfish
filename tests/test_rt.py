@@ -199,7 +199,7 @@ def test_clock_labels_and_the_think_budget(cfg):
     assert det["think_cell"] == f"middlegame-{det['complexity_level']}"
 
 
-def test_time_trouble_widens_the_limit_and_raises_the_blunder_chance(cfg):
+def test_time_trouble_widens_the_limit_and_caps_the_think(cfg):
     game = make_game(cfg)
     game.clock_start_ms = 600_000
     d = decide(MID.copy(), game, cfg, FakeGrader(DEEP), maia=fake_maia({"a2a3": 0.5}), clock=Clock(30_000, 0),
@@ -207,15 +207,55 @@ def test_time_trouble_widens_the_limit_and_raises_the_blunder_chance(cfg):
     assert d.details["zeitnot_active"] is True
     assert d.details["limit_zeitnot_cp"] == cfg["clock"]["zeitnot_quality_penalty_cp"]
     assert d.details["think_ms"] <= 0.15 * 30_000 + 1
-    # The roll's chance is multiplied: with a base chance of 0.5 x 1.8 the roll always fires.
-    c = dict(cfg, blunders=dict(cfg["blunders"], chance_per_move=0.56))
-    fired = 0
+
+
+def zeitnot_game(c, seed, blunders=0):
+    g = make_game(c, seed, blunders=blunders)
+    g.clock_start_ms = 600_000
+    return g
+
+
+def test_q1_time_trouble_slips_are_outside_the_per_game_count(cfg):
+    c = dict(cfg, clock=dict(cfg["clock"], zeitnot_slip_chance=1.0))
+    g = zeitnot_game(c, 1, blunders=0)          # a clean game: no per-game blunder left
+    d = decide(MID.copy(), g, c, FakeGrader(DEEP, GLANCE), clock=Clock(30_000, 0), fit=load_fit(c, None))
+    assert d.kind == "slip" and d.details["slip_fired"] and 150 <= d.details["loss_cp"] <= 500
+    assert g.mood.blunders_left == 0 and g.mood.blunders_total == 0 and g.mood.tilting
+    # Out of time trouble there is no slip roll at all, and the per-game dice no longer change in time trouble.
+    calm = decide(MID.copy(), make_game(c, 1), c, FakeGrader(DEEP, GLANCE), clock=Clock(500_000, 0), fit=load_fit(c, None))
+    assert calm.kind != "slip" and calm.details["slip_roll"] is False
+    never = dict(cfg, clock=dict(cfg["clock"], zeitnot_slip_chance=0.0))
+    d = decide(MID.copy(), zeitnot_game(never, 1), never, FakeGrader(DEEP, GLANCE), clock=Clock(30_000, 0), fit=load_fit(never, None))
+    assert d.details["slip_roll"] is True and d.details["slip_fired"] is False and d.kind != "slip"
+
+
+def test_q1_a_slip_that_finds_no_move_is_logged_and_play_goes_on(cfg):
+    c = dict(cfg, clock=dict(cfg["clock"], zeitnot_slip_chance=1.0))
+    none_fits = dict(DEEP, d3h7=Cp(-900), c3d5=Cp(-1500), f3e5=Cp(-1500))
+    d = decide(MID.copy(), zeitnot_game(c, 1), c, FakeGrader(none_fits, GLANCE), clock=Clock(30_000, 0), fit=load_fit(c, None))
+    assert d.kind == "normal" or d.kind == "fallback"
+    assert d.details["slip_fired"] and d.details["slip_reason"] == "no_move_in_range"
+
+
+def test_q1_the_slip_stream_leaves_the_other_streams_unchanged(cfg):
+    from moodfish.seeding import game_streams, master_seed
+    s = game_streams(master_seed(5)[0], 1)
+    assert "slip" in s and s["blunder"].random() == game_streams(master_seed(5)[0], 1)["blunder"].random()
+
+
+def test_q2_a_mate_miss_is_never_rated_at_minus_ten_pawns_or_worse(cfg):
+    from test_decide import MATING, mate_cfg
+    c = mate_cfg(cfg, 0.0, k=2)
+    # Maia's two likeliest non-mating moves: one loses 10+ pawns by Moodfish's own search (no proven mate), one is fine.
+    deep = dict(MATING, d1e2=Cp(-1200), h2h3=Cp(300))
     for s in range(40):
-        g = make_game(c, s, blunders=1)
-        g.clock_start_ms = 600_000
-        dd = decide(MID.copy(), g, c, FakeGrader(DEEP, GLANCE), clock=Clock(30_000, 0), fit=load_fit(c, None))
-        fired += dd.details["blunder_fired"]
-    assert fired == 40
+        d = decide(MID.copy(), make_game(c, s), c, FakeGrader(deep), maia=fake_maia({"e1g1": 0.5, "d1e2": 0.3, "h2h3": 0.1}))
+        assert d.move.uci() != "d1e2"
+        if d.kind == "mate_miss":
+            assert d.move.uci() == "h2h3"
+    only_bad = dict(MATING, d1e2=Cp(-1200), h2h3=Cp(-1000))
+    d = decide(MID.copy(), make_game(c, 0), c, FakeGrader(only_bad), maia=fake_maia({"e1g1": 0.5, "d1e2": 0.3, "h2h3": 0.1}))
+    assert d.kind == "mate" and d.details["mate_miss_blocked"] == "all_unsafe"
 
 
 def test_a_long_think_plays_the_least_likely_move_of_the_set_inside_the_limit(cfg):

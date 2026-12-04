@@ -235,3 +235,16 @@ Built as Addendum J3 keeps it, with Addendum P's decisions. Choices made while b
 - **Real time (P4).** With `go wtime/btime`, the engine waits until the think time is up (`stop` sends the move at once);
   the UCI option `SimulateTime` turns that off. The test report sets it and keeps the clock itself (`--clock 10+0`);
   a flag (clock at 0) loses the game.
+
+
+## Addendum Q (4 Dec 2026): how it was built
+
+- **Q1, time-trouble slips.** In time trouble, when the per-game blunder roll did not fire, a second roll (its own seeded
+  `slip` stream) with `clock.zeitnot_slip_chance` looks for a losing move exactly as a blunder does (the set first, then
+  Maia's likeliest losing move, then a glance move, swapped into the set). A slip starts tilt like a blunder but does not
+  use up the game's blunder count; its kind is `slip`, and F3's checks count only `blunder`. A3's multiplier on the
+  per-game dice is gone (it is now Q1's target). The chances: 1.8 x the average move's blunder rate in the 3.5 runs,
+  divided by the share of fired rolls that found a move: default 0.04 (1.37% / 0.59), beginner 0.11 (3.6% / 0.57),
+  strong 0.014 (0.29% / 0.38). A11's time-trouble check now compares with the average move's blunder rate, as Q1 does.
+- **Q2.** A deliberate mate miss is never a move Moodfish's own search scores at -1000 cp or worse (`MISS_FLOOR_CP`).
+  If no considered move is safe, the mate is played and the block is logged as `all_unsafe`.

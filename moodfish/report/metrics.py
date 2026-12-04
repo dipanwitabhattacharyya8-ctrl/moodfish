@@ -19,7 +19,8 @@ from moodfish.report.rt import rt_checks
 PHASES = ("opening", "middlegame", "endgame")
 # Moves where the engine really had a choice. Book moves, forced moves and
 # forced-mate conversions are lossless by construction, so they would flatter every average.
-JUDGED = {"normal", "fallback", "blunder"}
+JUDGED = {"normal", "fallback", "blunder", "slip"}
+DICE = ("blunder", "slip")   # Q1: a slip is a time-trouble blunder outside the per-game count; F3 counts only "blunder"
 
 TARGETS = {
     "share_tolerance": 0.10,        # brief section 8: within 10 percentage points
@@ -481,7 +482,7 @@ def _phase_stats(moves: list[dict], skip_blunders: bool = False) -> dict:
     out = {}
     for ph in PHASES:
         losses = [m["loss"] for m in moves
-                  if m["phase"] == ph and m["kind"] in JUDGED and not (skip_blunders and m["kind"] == "blunder")]
+                  if m["phase"] == ph and m["kind"] in JUDGED and not (skip_blunders and m["kind"] in DICE)]
         out[ph] = {"n": len(losses), "mean": _mean(losses),
                    "median": statistics.median(losses) if losses else None,
                    "big": sum(1 for x in losses if x >= 100)}
@@ -496,14 +497,14 @@ def tilt_lengths(game_moves: list[dict]) -> list[tuple[int, bool]]:
     when tilted moves follow them. When the tilt ends right after them, the length is unknown."""
     out = []
     for i, m in enumerate(game_moves):
-        if m["kind"] != "blunder":
+        if m["kind"] not in DICE:
             continue
         run, unrecorded, cut = 0, 0, False
         for nxt in game_moves[i + 1:]:
             if nxt["kind"] in ("only", "book"):
                 unrecorded += 1
             elif nxt["tilt"] and nxt["tilt"] > 0:
-                if nxt["kind"] == "blunder":
+                if nxt["kind"] in DICE:
                     cut = True
                     break
                 run += unrecorded + 1
@@ -561,7 +562,7 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
     phase_clean = _phase_stats(all_moves, skip_blunders=True)
 
     # ---- tilt
-    non_blunder = [m for m in all_moves if m["kind"] in JUDGED and m["kind"] != "blunder"]
+    non_blunder = [m for m in all_moves if m["kind"] in JUDGED and m["kind"] not in DICE]
     tilt_rows = [m for m in non_blunder if m["tilt"] > 0]
     base_rows = [m for m in non_blunder if m["tilt"] == 0]
     base_by_phase = {ph: _mean([m["loss"] for m in base_rows if m["phase"] == ph]) for ph in PHASES}
@@ -828,7 +829,7 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
                           "Information only: it shows what a human-like player at that rating does, next to Moodfish."))
 
     # 8c. does the form roll change how well it plays?
-    pairs = [(g["form_elo"], _mean([m["loss"] for m in g["moves"] if m["kind"] in JUDGED and m["kind"] != "blunder"]))
+    pairs = [(g["form_elo"], _mean([m["loss"] for m in g["moves"] if m["kind"] in JUDGED and m["kind"] not in DICE]))
              for g in ok_games if g.get("form_elo") is not None]
     pairs = [(f, a) for f, a in pairs if a is not None]
     r = None

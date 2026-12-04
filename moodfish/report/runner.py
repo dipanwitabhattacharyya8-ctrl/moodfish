@@ -43,7 +43,7 @@ LOG_FIELDS = ("blunder_roll", "blunder_fired", "blunder_reason", "blunder_note",
               "in_repertoire", "repertoire_system", "book_exit_ply", "book_exit_reason", "in_book_error", "novelty_score",
               "candidate_set_size", "candidate_set", "candidate_set_source", "complexity", "complexity_level", "think_cell",
               "think_ms", "clock_before_ms", "clock_remaining_ms", "zeitnot_active", "long_think_fired",
-              "limit_novelty_cp", "limit_zeitnot_cp")
+              "limit_novelty_cp", "limit_zeitnot_cp", "slip_roll", "slip_fired", "slip_reason")
 
 
 class MaiaOpponent:
@@ -496,7 +496,7 @@ def _grade_moves(rec, ours, our_color, judge, spec, rows) -> list[dict]:
             "maia_top_in_candidates": (any(row["maia_top"][0] == u for u, _ in row.get("candidates", []))
                                        if row and row.get("maia_top") else None),
         }
-        if entry["kind"] == "blunder":
+        if entry["kind"] in ("blunder", "slip"):
             entry["engine"] = {k: row.get(k) for k in ("glance_cp", "glance_best_cp", "best_cp", "played_cp", "loss_cp")}
             try:
                 entry["why"] = explain_blunder(judge, board, move, our_color, depth)

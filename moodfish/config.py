@@ -47,7 +47,8 @@ DEFAULTS: dict[str, Any] = {
     "clock": {
         "zeitnot_share": 0.1,            # time trouble below this share of (starting clock + 40 increments)
         "zeitnot_quality_penalty_cp": 60,
-        "zeitnot_blunder_multiplier": 1.8,
+        "zeitnot_blunder_multiplier": 1.8,   # Q1: the target, time-trouble moves blunder about this many times an average move...
+        "zeitnot_slip_chance": 0.04,         # ...reached by this slip chance per time-trouble move, outside the per-game count
         "zeitnot_cap_share": 0.15,       # A4: in time trouble, think at most this share of the clock...
         "zeitnot_jitter": 0.3,           # ...and the jitter collapses to this fraction
     },
@@ -273,6 +274,8 @@ def validate(cfg: dict) -> None:
         problems.append("repertoire.depth_range must be [low, high] plies")
     if not 0.0 <= r["in_book_error_rate"] <= 1.0:
         problems.append("repertoire.in_book_error_rate must be between 0 and 1")
+    if not 0.0 <= cfg["clock"]["zeitnot_slip_chance"] <= 1.0:
+        problems.append("clock.zeitnot_slip_chance must be between 0 and 1")
     if cfg["timing"]["complexity_measure"] not in ("top", "entropy"):
         problems.append("timing.complexity_measure must be 'top' or 'entropy'")
     if cfg["selection"]["candidate_set_size"] < 1:

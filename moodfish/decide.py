@@ -9,7 +9,8 @@ Stockfish judges moves; Maia says how likely a human at the current level is to 
   `novelty_penalty_cp` when the position is far from the repertoire lines (A5, A6) and `zeitnot_quality_penalty_cp`
   in time trouble (A3). I3's fallbacks stay (J2).
 - Blunders (D4 from 3.5, H3): a losing move inside the set; otherwise Maia's most likely losing move, then a glance
-  candidate, swapped in for the set's least likely move so the set keeps K moves. Time trouble raises the chance (A3).
+  candidate, swapped in for the set's least likely move so the set keeps K moves. In time trouble a second roll, outside
+  the per-game count, can make a slip found the same way (Q1, replacing A3's multiplier on the per-game dice).
 - A forced mate is found with `mate.find_mate_probability` (F1).
 - Think times (A4, P2-P4): a share of the time left, drawn from a log-normal per kind of move (book, the moves just
   after leaving the book, and phase x complexity), with A4's long think, which then plays the least likely move of
@@ -37,6 +38,7 @@ from moodfish.timing import Think, clock_class, complexity_level, complexity_val
 
 MATE_SCORE = 100_000
 BLUNDER_CAP = 1000
+MISS_FLOOR_CP = 1000   # Q2: a deliberate mate miss is never a move rated at -10 pawns or worse
 ELO_MIN, ELO_MAX = 600, 2600
 
 # (board, self_elo, opponent_elo) -> probability of every legal move, or None if unavailable
@@ -391,19 +393,24 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
 
     # 5. Blunder roll (D4: before the mate probe). If the roll fires and no move fits, there is
     # no blunder this move: the game's count is not used up and nothing is made up later.
-    # F2: every roll is logged, and why a fired roll produced nothing. A3: time trouble raises the chance.
+    # F2: every roll is logged, and why a fired roll produced nothing.
+    # Q1: in time trouble a second roll, outside the per-game count, can make a slip (kind "slip").
     b = cfg["blunders"]
     eligible = mood.blunders_left > 0 and board.fullmove_number >= b["first_move"]
-    chance = b["chance_per_move"] * b["phase_weight"][phase]
-    if ctx.zeitnot:
-        chance *= cfg["clock"]["zeitnot_blunder_multiplier"]
-    fired = eligible and streams["blunder"].random() < chance
+    fired = eligible and streams["blunder"].random() < b["chance_per_move"] * b["phase_weight"][phase]
     details.update(blunder_roll=eligible, blunder_fired=fired, blunder_reason=None)
-    if fired:
+    slip_roll = ctx.zeitnot and not fired
+    slip_fired = slip_roll and streams["slip"].random() < cfg["clock"]["zeitnot_slip_chance"]
+    if ctx.timing:
+        details.update(slip_roll=slip_roll, slip_fired=slip_fired, slip_reason=None)
+    for kind, rolled in (("blunder", fired), ("slip", slip_fired)):
+        if not rolled:
+            continue
         search = find_blunder(board, cands, cfg, grader, think_time, depth, probs, sampled)
         found = search.found
         if found is not None:
-            mood.blunders_left -= 1
+            if kind == "blunder":
+                mood.blunders_left -= 1
             mood.start_tilt(cfg, streams["tilt"])
             game.last_expected = found.capped
             details["loss_cp"] = details["own_loss_cp"] = best.capped - found.capped
@@ -419,7 +426,10 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
                            glance_cp=search.glance_cp, glance_best_cp=search.glance_best_cp)
             if probs:
                 details["maia_p"] = round(probs.get(found.move, 0.0), 4)
-            return Decision(found.move, "blunder", phase, elo, window, found, details)
+            return Decision(found.move, kind, phase, elo, window, found, details)
+        if kind == "slip":
+            details["slip_reason"] = search.reason
+            continue
         details.update(blunder_reason=search.reason, blunder_deferred=True)
         if search.maia_reason:
             details["blunder_maia_reason"] = search.maia_reason
@@ -710,7 +720,8 @@ def deliberate_miss(
             considered = [(c, math.exp(-(top - c.capped) / temp) + 1e-9) for c in others]
     if not considered:
         return None, source, "candidate_set_exhausted"
-    safe = [(c, w) for c, w in considered if not c.allows_mate]
+    # Q2: never a move that lets the opponent mate, nor one Moodfish's own search rates at -10 pawns or worse.
+    safe = [(c, w) for c, w in considered if not c.allows_mate and c.cp > -MISS_FLOOR_CP]
     if not safe:
         return None, source, "all_unsafe"
     chosen = rng.choices([c for c, _ in safe], weights=[w for _, w in safe])[0]

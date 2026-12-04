@@ -11,8 +11,8 @@ import math
 import statistics
 from collections import Counter, defaultdict
 
-JUDGED = {"normal", "fallback", "blunder"}
-SELECTED = {"normal", "blunder"}   # moves chosen from the considered set (A5); fallbacks, mates and book moves are not
+JUDGED = {"normal", "fallback", "blunder", "slip"}
+SELECTED = {"normal", "blunder", "slip"}   # moves chosen from the considered set (A5); fallbacks, mates and book moves are not
 
 
 def card(cid, title, status, headline, details=None, criterion="", fix=None) -> dict:
@@ -142,29 +142,39 @@ def rt_checks(ok_games: list[dict], all_moves: list[dict], cfg: dict, meta: dict
             "A11: the mean clock left at the end is within 10% of what the human games show for this kind of time control. "
             "Game length matters: games against engines can be longer or shorter than the region players' games, so a miss is a warn, not a fail."))
 
-    # 4. Time trouble
-    zt = [x for x in all_moves if x.get("zeitnot_active") and x["kind"] in JUDGED]
-    calm = [x for x in all_moves if x.get("zeitnot_active") is False and x["kind"] in JUDGED]
-    rate = lambda xs: (sum(1 for x in xs if x["kind"] == "blunder") / len(xs)) if xs else None
-    m["zeitnot"] = {"moves": len(zt), "blunder_rate": rate(zt), "calm_moves": len(calm), "calm_blunder_rate": rate(calm),
+    # 4. Time trouble (A11, with Q1): time-trouble moves blunder (per-game blunders plus Q1's slips) about 1.8 times as
+    # often as an average move. The average move's rate counts only the per-game blunders, over all judged moves.
+    judged = [x for x in all_moves if x["kind"] in JUDGED]
+    zt = [x for x in judged if x.get("zeitnot_active")]
+    bad = lambda xs: sum(1 for x in xs if x["kind"] in ("blunder", "slip"))
+    avg = (sum(1 for x in judged if x["kind"] == "blunder") / len(judged)) if judged else None
+    slips = [x for x in all_moves if x["kind"] == "slip"]
+    rolls = [x for x in all_moves if x.get("slip_fired")]
+    m["zeitnot"] = {"moves": len(zt), "blunder_rate": (bad(zt) / len(zt)) if zt else None, "average_rate": avg,
+                    "slips": len(slips), "slip_rolls_fired": len(rolls),
+                    "slip_reasons": dict(Counter(x.get("slip_reason") or "unknown" for x in rolls if x["kind"] != "slip")),
                     "games_reaching_it": len({x["game"] for x in zt})}
-    if len(zt) < 30 or not calm:
-        checks.append(card("a11_zeitnot", "Time trouble raises the blunder rate (A11)", "na",
+    if len(zt) < 30 or not avg:
+        checks.append(card("a11_zeitnot", "Time trouble raises the blunder rate (A11, Q1)", "na",
                            f"Only {len(zt)} judged moves were played in time trouble (needs 30)."
                            + (f" {m['zeitnot']['games_reaching_it']} games reached it." if clock else " No clock in this run.")))
     else:
-        ratio = (m["zeitnot"]["blunder_rate"] / m["zeitnot"]["calm_blunder_rate"]) if m["zeitnot"]["calm_blunder_rate"] else None
-        st = "pass" if ratio and ratio > 1.5 else "warn"
+        ratio = m["zeitnot"]["blunder_rate"] / avg
+        st = "pass" if ratio > 1.5 else "warn"
         checks.append(card(
-            "a11_zeitnot", "Time trouble raises the blunder rate (A11)", st,
-            f"In time trouble {m['zeitnot']['blunder_rate']:.1%} of {len(zt)} judged moves were blunders, against {m['zeitnot']['calm_blunder_rate']:.1%} otherwise"
-            + (f" ({ratio:.1f} times)." if ratio else "."),
-            [f"{m['zeitnot']['games_reaching_it']} games reached time trouble."],
-            f"A11: the blunder rate in time trouble is more than 1.5 times the rest (multiplier {cfg['clock']['zeitnot_blunder_multiplier']}). Few moves make this noisy, so a miss is a warn."))
+            "a11_zeitnot", "Time trouble raises the blunder rate (A11, Q1)", st,
+            f"In time trouble {m['zeitnot']['blunder_rate']:.1%} of {len(zt)} judged moves were blunders or slips, against {avg:.1%} "
+            f"for an average move ({ratio:.1f} times). {len(slips)} time-trouble slips were played ({len(rolls)} slip rolls fired); "
+            "they are counted apart from the per-game blunders, so the F3 checks don't include them.",
+            [f"{m['zeitnot']['games_reaching_it']} games reached time trouble."]
+            + ([f"Fired slip rolls that found no move: " + ", ".join(f"{k} {v}" for k, v in m["zeitnot"]["slip_reasons"].items())]
+               if m["zeitnot"]["slip_reasons"] else []),
+            f"A11 with Q1: the rate in time trouble is more than 1.5 times an average move's (Q1 aims at {cfg['clock']['zeitnot_blunder_multiplier']} times). "
+            "Few moves make this noisy, so a miss is a warn."))
 
     # 5. Long think, then a mediocre move
-    lt = [x for x in all_moves if x.get("long_think_fired") and x["kind"] in JUDGED and x["kind"] != "blunder"]
-    rest = [x for x in all_moves if x.get("long_think_fired") is False and x["kind"] in JUDGED and x["kind"] != "blunder"]
+    lt = [x for x in all_moves if x.get("long_think_fired") and x["kind"] in JUDGED and x["kind"] not in ("blunder", "slip")]
+    rest = [x for x in all_moves if x.get("long_think_fired") is False and x["kind"] in JUDGED and x["kind"] not in ("blunder", "slip")]
     m["long_think"] = {"moves": len(lt), "mean_loss": _mean([x["loss"] for x in lt]), "rest_mean_loss": _mean([x["loss"] for x in rest]),
                        "mean_think_ms": _mean([x["think_ms"] for x in lt]), "rest_think_ms": _mean([x.get("think_ms") for x in rest])}
     if len(lt) < 15:

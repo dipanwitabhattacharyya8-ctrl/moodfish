@@ -551,3 +551,21 @@ def test_report_has_a_dark_mode_switch(tmp_path):
     assert 'prefers-color-scheme:dark' in html_text and ':root[data-theme="dark"] .rep' in html_text
     # the saved choice is applied in the head, before the body is drawn
     assert html_text.index("moodfish-theme") < html_text.index("<body")
+
+
+def test_q1_slips_are_counted_apart_from_the_per_game_blunders():
+    games = []
+    for i in range(1, 41):
+        ms = [move(zeitnot_active=False, think_ms=1000) for _ in range(20)]
+        ms += [move(zeitnot_active=True, think_ms=200) for _ in range(5)]
+        if i % 4 == 0:
+            ms[-1] = move("slip", phase="endgame", loss=300, zeitnot_active=True, think_ms=200, slip_fired=True)
+        if i % 10 == 0:
+            ms[3] = move("blunder", loss=300, zeitnot_active=False, think_ms=1000, budget=1)
+        games.append(game(i, ms, budget=1 if i % 10 == 0 else 0))
+    res = metrics.analyse(games, CFG, dict(META, games=40, clock={"initial_ms": 600000, "inc_ms": 0, "label": "10+0", "class": "rapid"}))
+    assert res["metrics"]["blunders_total"] == 4               # F3 counts only the per-game blunders
+    z = res["metrics"]["rt"]["zeitnot"]
+    assert z["slips"] == 10 and z["blunder_rate"] == pytest.approx(10 / 200)
+    card = by_id(res)["a11_zeitnot"]
+    assert card["status"] == "pass" and "slips" in card["headline"]
