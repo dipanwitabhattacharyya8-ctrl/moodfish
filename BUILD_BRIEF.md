@@ -1115,7 +1115,7 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 
 ## Addendum Q: fixes after milestone 3.5 (4 Dec 2026)
 
-> From the user, 4 Dec 2026, after the milestone 3.5 report; Q1 and Q2 revised and Q4 added on 4 Dec after the first Q report. These supersede earlier text where they differ.
+> From the user, 4 Dec 2026, after the milestone 3.5 report; Q1 and Q2 revised and Q4 added on 4 Dec after the first Q report; Q2's time limit added later on 4 Dec. These supersede earlier text where they differ.
 
 ### Q1. Time trouble gets its own slips
 
@@ -1128,6 +1128,8 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 
 - A missed mate (F1) may never be a move that Moodfish's own search rates at -5 pawns or worse.
 - The chosen miss is also checked with a deeper search, like the report's judge, so it can never let the opponent mate.
+- The deeper check has a time limit of about 1 second (never more than the move's think time, which already includes it, so the clock never pays for the check). If it doesn't finish in time, the miss isn't confirmed and Moodfish plays the mate: a miss is never unchecked. (Added 4 Dec 2026.)
+- Test-report workers, and the engines they start, run at below-normal priority so the user's other apps stay responsive during runs. (Added 4 Dec 2026.)
 
 ### Q3. Order
 
