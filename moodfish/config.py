@@ -157,6 +157,24 @@ DEFAULTS: dict[str, Any] = {
         "log_file": "",
         "debug": False,
     },
+    # Milestone 3.6, game review (Addenda K and R).
+    "review": {
+        "depth": 20,                     # R5: one depth-20 search per position
+        "workers": 0,                    # K2: 0 = one single-threaded Stockfish per CPU core
+        "book_path": "data/blend_book.json",   # R1: moves in the blended book count as book...
+        "openings_path": "data/openings.json", # ...as do positions in the app's opening-name list (Lichess, CC0)
+        "opponent_rating": 0,            # R4: the non-Moodfish side; 0 = the level of the Moodfish it played, else 1500
+        "findability_mass": 0.95,        # R6: Maia's moves are judged until they cover this much of its probability...
+        "findability_max_moves": 10,     # ...or this many moves
+        # K3/R9: the narrator, an OpenAI-compatible local server (LM Studio). Off = the code's plain sentences.
+        "narrator": {
+            "enabled": False,
+            "url": "http://127.0.0.1:1234/v1/chat/completions",
+            "model": "qwen3.5-9b",
+            "timeout_s": 120,
+            "temperature": 0.4,
+        },
+    },
 }
 
 

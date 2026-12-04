@@ -1,0 +1,108 @@
+"""moodfish-review: a finished game's PGN in, a one-page HTML review and its JSON out (milestone 3.6).
+
+    moodfish-review game.pgn [--out folder] [--config config-blended.toml] [--opponent-rating 1500]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from moodfish.book import Book
+from moodfish.config import load_config, resolve_path
+from moodfish.grader import find_stockfish
+from moodfish.review.review import ReviewError, build_review, load_openings
+
+
+class Reviewer:
+    """Holds what reviews share (book, opening list, Maia, narrator), so a batch loads them once."""
+
+    def __init__(self, cfg: dict, use_maia: bool = True, narrator: bool | None = None, log=print):
+        self.cfg = cfg
+        r = cfg["review"]
+        sf = find_stockfish(resolve_path(cfg, cfg["engine"]["stockfish_path"]) if cfg["engine"]["stockfish_path"] else None)
+        if sf is None:
+            raise ReviewError("Stockfish was not found (engines\\, PATH or a winget install).")
+        self.stockfish = str(sf)
+        self.log = log
+        book_path = resolve_path(cfg, r["book_path"])
+        self.book = None
+        if book_path and book_path.exists():
+            b = cfg["book"]
+            self.book = Book.load(book_path, max_ply=b.get("max_ply", 30), min_games=b.get("min_games", 3))
+        else:
+            log(f"note: no blended book at {book_path}; only the opening-name list marks book moves")
+        self.openings = load_openings(resolve_path(cfg, r["openings_path"]))
+        if not self.openings:
+            log(f"note: no opening-name list at {r['openings_path']}")
+        self.maia = None
+        if use_maia:
+            from moodfish.maia import MaiaError, start_maia
+            try:
+                self.maia = start_maia(cfg)
+            except MaiaError as e:
+                log(f"note: Maia unavailable ({e}); findability is left out")
+        self.narrator = None
+        want = r["narrator"]["enabled"] if narrator is None else narrator
+        if want:
+            from moodfish.review.narrator import Narrator
+            self.narrator = Narrator(r["narrator"])
+
+    def review(self, pgn_text: str, source: str = "", opponent_rating: int | None = None) -> dict:
+        r = self.cfg["review"]
+        rv = build_review(pgn_text, self.stockfish, maia=self.maia, book=self.book, openings=self.openings,
+                          depth=r["depth"], workers=r["workers"] or None,
+                          opponent_rating=r["opponent_rating"] if opponent_rating is None else opponent_rating,
+                          find_mass=r["findability_mass"], find_max=r["findability_max_moves"], source=source)
+        if self.narrator is not None:
+            self.narrator.narrate_review(rv)
+        else:
+            rv["narrator"] = {"used": False, "reason": "the narrator is off"}
+        return rv
+
+    def close(self):
+        if self.maia is not None:
+            self.maia.close()
+
+
+def write_review(rv: dict, out_dir: Path, stem: str) -> tuple[Path, Path]:
+    from moodfish.review.page import render
+    out_dir.mkdir(parents=True, exist_ok=True)
+    html_path = out_dir / f"{stem}.html"
+    json_path = out_dir / f"{stem}.json"
+    html_path.write_text(render(rv), encoding="utf-8")
+    json_path.write_text(json.dumps(rv, indent=1, ensure_ascii=False), encoding="utf-8")  # R11
+    return html_path, json_path
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="moodfish-review", description="Review a finished game (PGN) with Stockfish and Maia.")
+    ap.add_argument("pgn", type=Path)
+    ap.add_argument("--out", type=Path, default=None, help="folder for the HTML and JSON (default: next to the PGN)")
+    ap.add_argument("--config", type=Path, default=None)
+    ap.add_argument("--opponent-rating", type=int, default=None, help="R4: the non-Moodfish side's rating on Maia's scale")
+    ap.add_argument("--no-maia", action="store_true", help="leave findability out")
+    ap.add_argument("--narrator", choices=["on", "off"], default=None)
+    args = ap.parse_args(argv)
+    cfg = load_config(args.config)
+    try:
+        text = args.pgn.read_text(encoding="utf-8-sig")
+        reviewer = Reviewer(cfg, use_maia=not args.no_maia,
+                            narrator=None if args.narrator is None else args.narrator == "on",
+                            log=lambda s: print(s, file=sys.stderr))
+        try:
+            rv = reviewer.review(text, source=str(args.pgn), opponent_rating=args.opponent_rating)
+        finally:
+            reviewer.close()
+    except ReviewError as e:
+        print(f"moodfish-review: {e}", file=sys.stderr)
+        return 2
+    html_path, json_path = write_review(rv, args.out or args.pgn.parent, args.pgn.stem + "-review")
+    print(f"{html_path}\n{json_path}\n({rv['timing']['total_s']:.0f} s)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
