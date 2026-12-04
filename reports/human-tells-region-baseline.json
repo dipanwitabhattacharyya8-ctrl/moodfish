@@ -1,0 +1,69 @@
+{
+ "meta": {
+  "band": 200,
+  "sample": 300,
+  "seed": 20261205,
+  "judge_depth": 12,
+  "warning": "rating_scale_mismatch",
+  "scale": "each game's own ratings (mostly FIDE, over the board); the aims are on Maia's (Lichess) scale",
+  "resign_note": "decisive games not ending in checkmate: resignations, plus losses on time (not recorded apart)",
+  "duration_s": 106.6
+ },
+ "presets": {
+  "beginner": {
+   "aim": 1100,
+   "games": 3244,
+   "draws": 293,
+   "decisive": 2951,
+   "draw_share": 0.09032059186189889,
+   "mate_checked": 2951,
+   "mated": 1270,
+   "resign_share": 0.5696374110471026,
+   "judged": 300,
+   "hopeless_moves_mean": 1.1066666666666667,
+   "hopeless_moves_resigned_mean": 0.6511627906976745,
+   "hopeless_moves_mated_mean": 1.71875,
+   "sources": {
+    "lumbra": 299,
+    "lichess": 1
+   }
+  },
+  "default": {
+   "aim": 1700,
+   "games": 56480,
+   "draws": 13107,
+   "decisive": 43373,
+   "draw_share": 0.23206444759206799,
+   "mate_checked": 5000,
+   "mated": 696,
+   "resign_share": 0.8608,
+   "judged": 300,
+   "hopeless_moves_mean": 0.2966666666666667,
+   "hopeless_moves_resigned_mean": 0.16342412451361868,
+   "hopeless_moves_mated_mean": 1.0930232558139534,
+   "sources": {
+    "lumbra": 277,
+    "lichess": 23
+   }
+  },
+  "strong": {
+   "aim": 2300,
+   "games": 178298,
+   "draws": 62113,
+   "decisive": 116185,
+   "draw_share": 0.3483662183535429,
+   "mate_checked": 5000,
+   "mated": 130,
+   "resign_share": 0.974,
+   "judged": 300,
+   "hopeless_moves_mean": 0.023333333333333334,
+   "hopeless_moves_resigned_mean": 0.017241379310344827,
+   "hopeless_moves_mated_mean": 0.2,
+   "sources": {
+    "lichess": 26,
+    "lumbra": 273,
+    "twic": 1
+   }
+  }
+ }
+}

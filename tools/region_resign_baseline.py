@@ -81,6 +81,18 @@ def replay(moves: str) -> chess.Board:
     return b
 
 
+def judge_chunk(items: list) -> list[dict]:
+    """One worker's share, with its own judge, closed before it returns (an engine left open keeps the worker alive)."""
+    global _JUDGE
+    lower_priority("below_normal")
+    _JUDGE = _popen(str(find_stockfish(None)))
+    _JUDGE.configure({"Threads": 1, "Hash": 64})
+    try:
+        return [hopeless_tail(it) for it in items]
+    finally:
+        _JUDGE.quit()
+
+
 def hopeless_tail(item) -> dict:
     """The loser's trailing moves played at the judge's floor, counted back from the last one."""
     gid, res, moves, src = item
@@ -108,13 +120,6 @@ def hopeless_tail(item) -> dict:
 _JUDGE = None
 
 
-def _init():
-    global _JUDGE
-    lower_priority("below_normal")
-    _JUDGE = _popen(str(find_stockfish(None)))
-    _JUDGE.configure({"Threads": 1, "Hash": 64})
-
-
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--band", type=int, default=200, help="both players within this many points of the aim")
@@ -131,11 +136,12 @@ def main(argv=None) -> int:
                        "scale": "each game's own ratings (mostly FIDE, over the board); the aims are on Maia's (Lichess) scale",
                        "resign_note": "decisive games not ending in checkmate: resignations, plus losses on time (not recorded apart)"},
               "presets": {}}
-    with ProcessPoolExecutor(max_workers=args.workers, initializer=_init) as pool:
+    with ProcessPoolExecutor(max_workers=args.workers) as pool:
         for preset, o in bands.items():
             mated = sum(replay(m).is_checkmate() for _, _, m, _ in o["pool"])
             n_pool = len(o["pool"])
-            tails = list(pool.map(hopeless_tail, o["eval_pool"], chunksize=4))
+            items = o["eval_pool"]
+            tails = [t for part in pool.map(judge_chunk, [items[k::args.workers] for k in range(args.workers)]) for t in part]
             resigned = [t["tail"] for t in tails if not t["mated"]]
             mates = [t["tail"] for t in tails if t["mated"]]
             mean = lambda xs: (sum(xs) / len(xs)) if xs else None
