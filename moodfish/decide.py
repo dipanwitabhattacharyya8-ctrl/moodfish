@@ -10,8 +10,10 @@ Stockfish judges moves; Maia says how likely a human at the current level is to 
   in time trouble (A3). I3's fallbacks stay (J2).
 - Blunders (D4 from 3.5, H3): a losing move inside the set; otherwise Maia's most likely losing move, then a glance
   candidate, swapped in for the set's least likely move so the set keeps K moves. In time trouble a second roll, outside
-  the per-game count, can make a slip found the same way (Q1, replacing A3's multiplier on the per-game dice).
-- A forced mate is found with `mate.find_mate_probability` (F1).
+  the per-game count, can make a slip found the same way (Q1, replacing A3's multiplier on the per-game dice); a slip
+  roll that finds no move carries over to the next time-trouble move.
+- A forced mate is found with `mate.find_mate_probability` (F1). A deliberate miss is never rated at -5 pawns or worse,
+  and is checked again at the judge's depth so that it never lets the opponent mate (Q2).
 - Think times (A4, P2-P4): a share of the time left, drawn from a log-normal per kind of move (book, the moves just
   after leaving the book, and phase x complexity), with A4's long think, which then plays the least likely move of
   the set that is inside the limit.
@@ -38,7 +40,7 @@ from moodfish.timing import Think, clock_class, complexity_level, complexity_val
 
 MATE_SCORE = 100_000
 BLUNDER_CAP = 1000
-MISS_FLOOR_CP = 1000   # Q2: a deliberate mate miss is never a move rated at -10 pawns or worse
+MISS_FLOOR_CP = 500    # Q2: a deliberate mate miss is never a move rated at -5 pawns or worse
 ELO_MIN, ELO_MAX = 600, 2600
 
 # (board, self_elo, opponent_elo) -> probability of every legal move, or None if unavailable
@@ -91,6 +93,7 @@ class Game:
     last_expected: int | None = None  # capped eval we expected after our last move
     rep: RepertoireState = field(default_factory=RepertoireState)   # A2: in the repertoire, or out since when and why
     clock_start_ms: float | None = None   # the most our clock has shown this game: the starting clock, near enough
+    slip_pending: bool = False   # Q1: a fired slip roll that found no move, carried over to the next time-trouble move
 
 
 @dataclass
@@ -399,10 +402,12 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
     eligible = mood.blunders_left > 0 and board.fullmove_number >= b["first_move"]
     fired = eligible and streams["blunder"].random() < b["chance_per_move"] * b["phase_weight"][phase]
     details.update(blunder_roll=eligible, blunder_fired=fired, blunder_reason=None)
+    # A fired slip roll that finds no move carries over to the next time-trouble move (no new roll meanwhile).
     slip_roll = ctx.zeitnot and not fired
-    slip_fired = slip_roll and streams["slip"].random() < cfg["clock"]["zeitnot_slip_chance"]
+    slip_carried = slip_roll and game.slip_pending
+    slip_fired = slip_roll and (slip_carried or streams["slip"].random() < cfg["clock"]["zeitnot_slip_chance"])
     if ctx.timing:
-        details.update(slip_roll=slip_roll, slip_fired=slip_fired, slip_reason=None)
+        details.update(slip_roll=slip_roll, slip_fired=slip_fired, slip_carried=slip_carried, slip_reason=None)
     for kind, rolled in (("blunder", fired), ("slip", slip_fired)):
         if not rolled:
             continue
@@ -411,6 +416,8 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
         if found is not None:
             if kind == "blunder":
                 mood.blunders_left -= 1
+            else:
+                game.slip_pending = False
             mood.start_tilt(cfg, streams["tilt"])
             game.last_expected = found.capped
             details["loss_cp"] = details["own_loss_cp"] = best.capped - found.capped
@@ -429,6 +436,7 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
             return Decision(found.move, kind, phase, elo, window, found, details)
         if kind == "slip":
             details["slip_reason"] = search.reason
+            game.slip_pending = True
             continue
         details.update(blunder_reason=search.reason, blunder_deferred=True)
         if search.maia_reason:
@@ -441,8 +449,9 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
         found_it = streams["mate"].random() < cfg["mate"]["find_mate_probability"]
         details.update(mate_in=best.score.mate(), mate_find_roll=found_it)
         if not found_it:
-            miss, source, blocked = deliberate_miss(board, cands, cfg, grader, probs, think_time, depth,
-                                                    streams["mate"], temp)
+            miss, source, blocked, rejected = deliberate_miss(board, cands, cfg, grader, probs, think_time, depth,
+                                                              streams["mate"], temp)
+            details["mate_miss_deep_rejected"] = rejected
             if miss is not None:
                 mood.advance_tilt()
                 game.last_expected = miss.capped
@@ -680,12 +689,17 @@ def deliberate_miss(
     depth: int,
     rng: random.Random,
     temp: float,
-) -> tuple[Candidate | None, str, str | None]:
-    """F1: miss a forced mate the way a human would. Returns (move, source, blocked reason).
+) -> tuple[Candidate | None, str, str | None, list[str]]:
+    """F1: miss a forced mate the way a human would. Returns (move, source, blocked reason, the moves the deeper check
+    turned down).
 
     The move comes from moves a human would consider (Maia's top K non-mating moves, or the
     glance candidates without Maia). The loss window is bypassed for this move only, but a move
     that lets the opponent mate is never chosen: a miss must not become a blunder into mate.
+
+    Q2: nor one Moodfish's own search rates at -5 pawns or worse. The chosen move is searched again at
+    `mate.miss_check_depth` (the report judge's deep depth); if that shows the opponent mating or -5 pawns or worse,
+    it is dropped and another is chosen, and with none left the mate is played. The move keeps its first score.
     """
     score_time = 0.5 * think_time if think_time else None
     scored = {c.move: c for c in cands}
@@ -719,10 +733,23 @@ def deliberate_miss(
             top = max(c.capped for c in others)
             considered = [(c, math.exp(-(top - c.capped) / temp) + 1e-9) for c in others]
     if not considered:
-        return None, source, "candidate_set_exhausted"
-    # Q2: never a move that lets the opponent mate, nor one Moodfish's own search rates at -10 pawns or worse.
+        return None, source, "candidate_set_exhausted", []
+    # Q2: never a move that lets the opponent mate, nor one Moodfish's own search rates at -5 pawns or worse.
     safe = [(c, w) for c, w in considered if not c.allows_mate and c.cp > -MISS_FLOOR_CP]
     if not safe:
-        return None, source, "all_unsafe"
-    chosen = rng.choices([c for c, _ in safe], weights=[w for _, w in safe])[0]
-    return chosen, source, None
+        return None, source, "all_unsafe", []
+    check_depth = cfg["mate"]["miss_check_depth"]
+    rejected: list[str] = []
+    while safe:
+        chosen = rng.choices([c for c, _ in safe], weights=[w for _, w in safe])[0]
+        if not check_depth or depth >= check_depth:
+            return chosen, source, None, rejected
+        # The deeper check (Q2), like the report's judge: no time limit, so a short think can't skip it.
+        deep = score_moves(board, [chosen.move], grader, check_depth, None).get(chosen.move)
+        # Kept only if the deeper search confirms it: no mate for the opponent and above the floor. A slower mate that
+        # only the deeper search sees is fine (the report's mate_kept). With no result (an aborted search) it is not confirmed.
+        if deep is not None and not deep.allows_mate and deep.cp > -MISS_FLOOR_CP:
+            return chosen, source, None, rejected
+        rejected.append(chosen.move.uci())
+        safe = [(c, w) for c, w in safe if c.move != chosen.move]
+    return None, source, "deep_check_unsafe", rejected

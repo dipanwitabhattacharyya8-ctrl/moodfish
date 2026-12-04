@@ -43,7 +43,9 @@ LOG_FIELDS = ("blunder_roll", "blunder_fired", "blunder_reason", "blunder_note",
               "in_repertoire", "repertoire_system", "book_exit_ply", "book_exit_reason", "in_book_error", "novelty_score",
               "candidate_set_size", "candidate_set", "candidate_set_source", "complexity", "complexity_level", "think_cell",
               "think_ms", "clock_before_ms", "clock_remaining_ms", "zeitnot_active", "long_think_fired",
-              "limit_novelty_cp", "limit_zeitnot_cp", "slip_roll", "slip_fired", "slip_reason")
+              "limit_novelty_cp", "limit_zeitnot_cp", "slip_roll", "slip_fired", "slip_reason",
+              # Addendum Q, revised: a carried-over slip roll (Q1) and misses the deeper check turned down (Q2)
+              "slip_carried", "mate_miss_deep_rejected")
 
 
 class MaiaOpponent:

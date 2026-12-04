@@ -292,7 +292,7 @@ MATING = {"e1g1": Mate(2), "a2a3": Mate(3), "h2h3": Cp(300), "d1e2": Cp(-250), "
 
 
 def mate_cfg(cfg, p, k=3):
-    return dict(cfg, mate={"find_mate_probability": p}, selection=dict(cfg["selection"], candidate_set_size=k))
+    return dict(cfg, mate=dict(cfg["mate"], find_mate_probability=p), selection=dict(cfg["selection"], candidate_set_size=k))
 
 
 def test_a_found_mate_is_the_fastest_one(cfg):
@@ -319,7 +319,13 @@ def test_a_miss_comes_from_maias_top_non_mating_moves_and_is_safe(cfg):
         assert d.kind == "mate_miss" and d.details["mate_miss_override"] is True
         assert d.details["mate_miss_source"] == "maia_top"
         moves[d.move.uci()] += 1
-    # Top 3 non-mating = d1e2, f3e5, d3h7; f3e5 is unsafe. The cp window is bypassed (losses far beyond it).
+    # Top 3 non-mating = d1e2, f3e5, d3h7; f3e5 lets them mate and d3h7 (-6 pawns) is below Q2's floor of -5 pawns.
+    # The cp window is bypassed (a loss far beyond it).
+    assert set(moves) == {"d1e2"}
+    # With d3h7 above the floor, both safe moves are played, the likelier one more often.
+    c4 = dict(MATING, d3h7=Cp(-450))
+    moves = collections.Counter(decide(MID.copy(), make_game(c, s), c, FakeGrader(c4), maia=maia).move.uci()
+                                for s in range(300))
     assert set(moves) == {"d1e2", "d3h7"} and moves["d1e2"] > moves["d3h7"]
 
 

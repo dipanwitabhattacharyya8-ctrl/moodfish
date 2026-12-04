@@ -25,10 +25,13 @@ startup_timeout_s = 60
 move_timeout_s = 10
 
 # F1 (defined in I7): the chance of playing a mating move that Moodfish's own search sees. A miss is chosen from Maia's top
-# non-mating moves (never one that lets the opponent mate), so it may still leave a slower mate that only a deeper search
-# finds, as happens with human players. The report labels such a move mate_kept, and one that really throws the mate away mate_lost.
+# non-mating moves (never one that lets the opponent mate, nor one rated at -5 pawns or worse: Q2), so it may still leave a
+# slower mate that only a deeper search finds, as happens with human players. The report labels such a move mate_kept, and
+# one that really throws the mate away mate_lost. Q2: the chosen miss is searched again at miss_check_depth (the report
+# judge's deep depth), so it never lets the opponent mate.
 [mate]
 find_mate_probability = 0.85
+miss_check_depth = 20
 
 [selection]
 candidate_set_size = 3    # how many non-mating moves a human considers when missing a mate

@@ -149,10 +149,15 @@ def rt_checks(ok_games: list[dict], all_moves: list[dict], cfg: dict, meta: dict
     bad = lambda xs: sum(1 for x in xs if x["kind"] in ("blunder", "slip"))
     avg = (sum(1 for x in judged if x["kind"] == "blunder") / len(judged)) if judged else None
     slips = [x for x in all_moves if x["kind"] == "slip"]
-    rolls = [x for x in all_moves if x.get("slip_fired")]
+    # Q1: a fired roll that finds no move carries over, so a roll is counted once (where it fired) and every
+    # attempt that found nothing is counted with its reason.
+    attempts = [x for x in all_moves if x.get("slip_fired")]
+    rolls = [x for x in attempts if not x.get("slip_carried")]
+    carried = [x for x in attempts if x.get("slip_carried")]
     m["zeitnot"] = {"moves": len(zt), "blunder_rate": (bad(zt) / len(zt)) if zt else None, "average_rate": avg,
-                    "slips": len(slips), "slip_rolls_fired": len(rolls),
-                    "slip_reasons": dict(Counter(x.get("slip_reason") or "unknown" for x in rolls if x["kind"] != "slip")),
+                    "slips": len(slips), "slip_rolls_fired": len(rolls), "slip_attempts": len(attempts),
+                    "slips_carried_over": sum(1 for x in carried if x["kind"] == "slip"),
+                    "slip_reasons": dict(Counter(x.get("slip_reason") or "unknown" for x in attempts if x["kind"] != "slip")),
                     "games_reaching_it": len({x["game"] for x in zt})}
     if len(zt) < 30 or not avg:
         checks.append(card("a11_zeitnot", "Time trouble raises the blunder rate (A11, Q1)", "na",
@@ -164,10 +169,11 @@ def rt_checks(ok_games: list[dict], all_moves: list[dict], cfg: dict, meta: dict
         checks.append(card(
             "a11_zeitnot", "Time trouble raises the blunder rate (A11, Q1)", st,
             f"In time trouble {m['zeitnot']['blunder_rate']:.1%} of {len(zt)} judged moves were blunders or slips, against {avg:.1%} "
-            f"for an average move ({ratio:.1f} times). {len(slips)} time-trouble slips were played ({len(rolls)} slip rolls fired); "
+            f"for an average move ({ratio:.1f} times). {len(slips)} time-trouble slips were played ({len(rolls)} slip rolls fired, "
+            f"{m['zeitnot']['slips_carried_over']} of the slips after a roll carried over); "
             "they are counted apart from the per-game blunders, so the F3 checks don't include them.",
             [f"{m['zeitnot']['games_reaching_it']} games reached time trouble."]
-            + ([f"Fired slip rolls that found no move: " + ", ".join(f"{k} {v}" for k, v in m["zeitnot"]["slip_reasons"].items())]
+            + ([f"Slip attempts that found no move ({len(attempts)} attempts in all): " + ", ".join(f"{k} {v}" for k, v in m["zeitnot"]["slip_reasons"].items())]
                if m["zeitnot"]["slip_reasons"] else []),
             f"A11 with Q1: the rate in time trouble is more than 1.5 times an average move's (Q1 aims at {cfg['clock']['zeitnot_blunder_multiplier']} times). "
             "Few moves make this noisy, so a miss is a warn."))

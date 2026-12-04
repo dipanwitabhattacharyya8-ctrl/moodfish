@@ -48,8 +48,9 @@ DEFAULTS: dict[str, Any] = {
         "zeitnot_share": 0.1,            # time trouble below this share of (starting clock + 40 increments)
         "zeitnot_quality_penalty_cp": 60,
         "zeitnot_blunder_multiplier": 1.8,   # Q1: the target, time-trouble moves blunder about this many times an average move...
-        "zeitnot_slip_chance": 0.10,         # ...reached by this slip chance per time-trouble move, outside the per-game count
-                                             # (1.8 x 1.56% / 27%: only about a quarter of fired slip rolls find a move in time trouble)
+        "zeitnot_slip_chance": 0.04,         # ...reached by this slip chance per time-trouble move, outside the per-game count.
+                                             # A roll that finds no move carries over to the next time-trouble move. Set by
+                                             # replaying the first Q run's time-trouble moves (about 20% of attempts find a move).
         "zeitnot_cap_share": 0.15,       # A4: in time trouble, think at most this share of the clock...
         "zeitnot_jitter": 0.3,           # ...and the jitter collapses to this fraction
     },
@@ -77,7 +78,8 @@ DEFAULTS: dict[str, Any] = {
         },
     },
     # F1: the chance of playing a forced mate that is on the board.
-    "mate": {"find_mate_probability": 0.85},
+    # Q2: a deliberate miss is searched again at this depth (the report judge's deep depth; 0 turns the check off).
+    "mate": {"find_mate_probability": 0.85, "miss_check_depth": 20},
     "book": {
         "enabled": True,
         "path": "data/sample_book.json",
@@ -268,6 +270,8 @@ def validate(cfg: dict) -> None:
         problems.append("tilt.min_moves must be between 1 and tilt.max_moves")
     if not 0.0 <= cfg["mate"]["find_mate_probability"] <= 1.0:
         problems.append("mate.find_mate_probability must be between 0 and 1")
+    if not 0 <= cfg["mate"]["miss_check_depth"] <= 60:
+        problems.append("mate.miss_check_depth must be between 0 and 60")
     r = cfg["repertoire"]
     if not (1 <= r["white_systems"][0] <= r["white_systems"][1] and 1 <= r["black_defenses"][0] <= r["black_defenses"][1]):
         problems.append("repertoire.white_systems and black_defenses must be [low, high] counts of at least 1")

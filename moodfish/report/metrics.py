@@ -297,6 +297,7 @@ def mate_check(ok_games: list[dict], moves: list[dict], cfg: dict) -> tuple[dict
     unseen = [m for m in spots if not m.get("saw_mate") and not m.get("mate_kept") and m["kind"] != "blunder"]
     unsafe = [m for m in spots if m["kind"] == "mate_miss" and m.get("allows_mate")]
     blocked = Counter(m["mate_miss_blocked"] for m in spots if m.get("mate_miss_blocked"))
+    deep_rejected = sum(len(m.get("mate_miss_deep_rejected") or []) for m in spots)   # Q2's deeper check
     has_roll = any(m.get("mate_find_roll") is not None for m in moves)
     b = sum(1 for m in seen if m["kind"] == "blunder") / len(seen) if seen else 0.0
     expected = b + (1 - b) * (1 - p)
@@ -314,12 +315,13 @@ def mate_check(ok_games: list[dict], moves: list[dict], cfg: dict) -> tuple[dict
             "expected": expected, "roll_miss_rate": roll_miss, "deliberate_kept_mate": len(still_mating),
             "find_probability": p, "blunder_share": b, "deliberate": len(deliberate),
             "by_blunder": len(by_blunder), "other": len(other), "unseen": len(unseen), "unsafe": len(unsafe),
-            "blocked": dict(blocked), "sources": dict(Counter(m.get("mate_miss_source") for m in deliberate)),
+            "blocked": dict(blocked), "deep_rejected": deep_rejected, "sources": dict(Counter(m.get("mate_miss_source") for m in deliberate)),
             "mate_in_1": len(ones), "mate_in_1_missed": sum(1 for m in ones if not m.get("mate_kept")),
             "has_find_roll": has_roll, "mate_kept": labels["mate_kept"], "mate_lost": labels["mate_lost"]}
     details = [f"{len(deliberate)} deliberate misses (sources: {data['sources'] or 'none'}), {len(by_blunder)} through blunders, "
                f"{len(other)} otherwise; {len(unseen)} more moves where only the judge saw a mate.",
-               f"Blocked misses (the mate was played after all): {dict(blocked) or 'none'}.",
+               f"Blocked misses (the mate was played after all): {dict(blocked) or 'none'}. "
+               f"Q2's deeper check (depth {cfg['mate'].get('miss_check_depth', 0)}) turned down {deep_rejected} chosen miss{'es' if deep_rejected != 1 else ''}.",
                f"The find roll failed on {roll_miss:.1%} of these moves; of the {len(deliberate_rows)} moves played as deliberate misses, "
                f"the judge found that {len(still_mating)} still kept a forced mate (deeper than Moodfish searched), which F1 counts as finding it."
                if roll_miss is not None else "No find-roll data.",

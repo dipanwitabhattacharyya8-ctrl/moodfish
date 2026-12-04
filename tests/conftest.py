@@ -31,8 +31,11 @@ class FakeGrader:
     `deep` are not reported by the full-depth MultiPV, as with a real engine."""
 
     def __init__(self, deep: dict[str, chess.engine.Score], glance: dict[str, int] | None = None,
-                 glance_depth: int = 2, multipv_only: set[str] | None = None):
+                 glance_depth: int = 2, multipv_only: set[str] | None = None,
+                 deeper: dict[str, chess.engine.Score] | None = None, deeper_depth: int = 20):
         self.deep = deep
+        self.deeper = deeper or {}            # scores that only a search of `deeper_depth` or more sees (Q2's check)
+        self.deeper_depth = deeper_depth
         self.glance_table = glance or {}
         self.glance_depth = glance_depth
         self.multipv_only = multipv_only  # moves the MultiPV search reports (others need root_moves)
@@ -48,6 +51,8 @@ class FakeGrader:
             table = {m: chess.engine.Cp(cp) for m, cp in self.glance_table.items()}
         else:
             table = dict(self.deep)
+            if limit.depth and limit.depth >= self.deeper_depth:
+                table.update(self.deeper)
             if root_moves:
                 wanted = {m.uci() for m in root_moves}
                 table = {m: s for m, s in table.items() if m in wanted}

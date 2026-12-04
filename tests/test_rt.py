@@ -10,7 +10,7 @@ import time
 
 import chess
 import pytest
-from chess.engine import Cp
+from chess.engine import Cp, Mate
 
 from conftest import FakeGrader, make_game
 from moodfish.book import Book
@@ -243,19 +243,85 @@ def test_q1_the_slip_stream_leaves_the_other_streams_unchanged(cfg):
     assert "slip" in s and s["blunder"].random() == game_streams(master_seed(5)[0], 1)["blunder"].random()
 
 
-def test_q2_a_mate_miss_is_never_rated_at_minus_ten_pawns_or_worse(cfg):
+def test_q1_a_slip_that_finds_no_move_carries_over_to_the_next_time_trouble_move(cfg):
+    c = dict(cfg, clock=dict(cfg["clock"], zeitnot_slip_chance=1.0))
+    none_fits = dict(DEEP, d3h7=Cp(-900), c3d5=Cp(-1500), f3e5=Cp(-1500))
+    g = zeitnot_game(c, 1)
+    d = decide(MID.copy(), g, c, FakeGrader(none_fits, GLANCE), clock=Clock(30_000, 0), fit=load_fit(c, None))
+    assert d.details["slip_fired"] and not d.details["slip_carried"] and d.kind != "slip" and g.slip_pending
+    # A move out of time trouble leaves it pending (no slip roll there).
+    never = dict(cfg, clock=dict(cfg["clock"], zeitnot_slip_chance=0.0))
+    calm = decide(MID.copy(), g, never, FakeGrader(DEEP, GLANCE), clock=Clock(500_000, 0), fit=load_fit(never, None))
+    assert calm.details["slip_roll"] is False and calm.kind != "slip" and g.slip_pending
+    # The next time-trouble move slips even with a slip chance of 0: the roll carried over, and is then used up.
+    d = decide(MID.copy(), g, never, FakeGrader(DEEP, GLANCE), clock=Clock(29_000, 0), fit=load_fit(never, None))
+    assert d.kind == "slip" and d.details["slip_carried"] and d.details["slip_fired"] and not g.slip_pending
+    assert g.mood.blunders_total == 0
+    d = decide(MID.copy(), g, never, FakeGrader(DEEP, GLANCE), clock=Clock(28_000, 0), fit=load_fit(never, None))
+    assert d.kind != "slip" and not d.details["slip_fired"] and not d.details["slip_carried"]
+
+
+def test_q1_a_carried_slip_draws_no_new_roll(cfg):
+    from moodfish.seeding import game_streams, master_seed
+    c = dict(cfg, clock=dict(cfg["clock"], zeitnot_slip_chance=0.5))
+    none_fits = dict(DEEP, d3h7=Cp(-900), c3d5=Cp(-1500), f3e5=Cp(-1500))
+    g = zeitnot_game(c, 3)
+    g.slip_pending = True
+    before = g.streams["slip"].getstate()
+    d = decide(MID.copy(), g, c, FakeGrader(none_fits, GLANCE), clock=Clock(30_000, 0), fit=load_fit(c, None))
+    assert d.details["slip_carried"] and d.details["slip_reason"] == "no_move_in_range" and g.slip_pending
+    assert g.streams["slip"].getstate() == before
+
+
+def test_q2_a_mate_miss_is_never_rated_at_minus_five_pawns_or_worse(cfg):
     from test_decide import MATING, mate_cfg
     c = mate_cfg(cfg, 0.0, k=2)
-    # Maia's two likeliest non-mating moves: one loses 10+ pawns by Moodfish's own search (no proven mate), one is fine.
+    # Maia's two likeliest non-mating moves: one loses 6 pawns by Moodfish's own search (no proven mate), one is fine.
+    deep = dict(MATING, d1e2=Cp(-600), h2h3=Cp(300))
+    for s in range(40):
+        d = decide(MID.copy(), make_game(c, s), c, FakeGrader(deep), maia=fake_maia({"e1g1": 0.5, "d1e2": 0.3, "h2h3": 0.1}))
+        assert d.move.uci() != "d1e2"
+        if d.kind == "mate_miss":
+            assert d.move.uci() == "h2h3"
     deep = dict(MATING, d1e2=Cp(-1200), h2h3=Cp(300))
     for s in range(40):
         d = decide(MID.copy(), make_game(c, s), c, FakeGrader(deep), maia=fake_maia({"e1g1": 0.5, "d1e2": 0.3, "h2h3": 0.1}))
         assert d.move.uci() != "d1e2"
         if d.kind == "mate_miss":
             assert d.move.uci() == "h2h3"
-    only_bad = dict(MATING, d1e2=Cp(-1200), h2h3=Cp(-1000))
+    only_bad = dict(MATING, d1e2=Cp(-1200), h2h3=Cp(-500))
     d = decide(MID.copy(), make_game(c, 0), c, FakeGrader(only_bad), maia=fake_maia({"e1g1": 0.5, "d1e2": 0.3, "h2h3": 0.1}))
     assert d.kind == "mate" and d.details["mate_miss_blocked"] == "all_unsafe"
+
+
+def test_q2_the_chosen_miss_is_checked_deeper_and_never_lets_the_opponent_mate(cfg):
+    from test_decide import MATING, mate_cfg
+    c = mate_cfg(cfg, 0.0, k=2)
+    maia = fake_maia({"e1g1": 0.5, "d1e2": 0.3, "h2h3": 0.1})
+    # At Moodfish's own depth both look fine; the judge's depth sees that d1e2 lets the opponent mate.
+    deep = dict(MATING, d1e2=Cp(-200), h2h3=Cp(100))
+    seen = collections.Counter()
+    for s in range(60):
+        g = FakeGrader(deep, deeper={"d1e2": Mate(-4)})
+        d = decide(MID.copy(), make_game(c, s), c, g, maia=maia)
+        assert d.kind == "mate_miss" and d.move.uci() == "h2h3"
+        assert any(depth == 20 and roots == (d.move.uci(),) for depth, _, roots in g.calls)
+        seen[tuple(d.details["mate_miss_deep_rejected"])] += 1
+    assert seen[("d1e2",)] > 0 and seen[()] > 0     # d1e2 was drawn first sometimes, and turned down
+    # The deeper check also enforces the -5 pawn floor; with every miss turned down the mate is played.
+    g = FakeGrader(deep, deeper={"d1e2": Mate(-4), "h2h3": Cp(-700)})
+    d = decide(MID.copy(), make_game(c, 0), c, g, maia=maia)
+    assert d.kind == "mate" and d.move.uci() == "e1g1" and d.details["mate_miss_blocked"] == "deep_check_unsafe"
+    assert sorted(d.details["mate_miss_deep_rejected"]) == ["d1e2", "h2h3"]
+    # A slower mate that only the deeper search sees is still a fine miss (the report's mate_kept).
+    g = FakeGrader(deep, deeper={"d1e2": Mate(6), "h2h3": Mate(7)})
+    d = decide(MID.copy(), make_game(c, 0), c, g, maia=maia)
+    assert d.kind == "mate_miss" and d.details["mate_miss_deep_rejected"] == []
+    # With the check off (depth 0) no deeper search is made.
+    off = dict(c, mate=dict(c["mate"], miss_check_depth=0))
+    g = FakeGrader(deep, deeper={"d1e2": Mate(-4), "h2h3": Mate(-4)})
+    d = decide(MID.copy(), make_game(off, 0), off, g, maia=maia)
+    assert d.kind == "mate_miss" and all(depth != 20 for depth, _, _ in g.calls)
 
 
 def test_a_long_think_plays_the_least_likely_move_of_the_set_inside_the_limit(cfg):
