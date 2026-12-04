@@ -14,6 +14,7 @@ import chess
 
 from moodfish.book import Book
 from moodfish.config import resolve_path
+from moodfish.report.rt import rt_checks
 
 PHASES = ("opening", "middlegame", "endgame")
 # Moves where the engine really had a choice. Book moves, forced moves and
@@ -47,21 +48,19 @@ TARGETS = {
     "mate_unseen_share": 0.02,      # my own line: misses because the quick search saw no mate
 }
 
-# D7: everything else is reported as not yet built, so a clean report never implies it was tested.
-LATER = "not yet built - milestone 3.5 or later"
+# D7: everything else is reported as not built, so a clean report never implies it was tested.
+PARKED = "parked (Addenda J2 and P1)"
+LATER = "not built yet"
 NOT_BUILT = [
-    ("Seed sweep (C18, C7)", "needs C7's tolerance and list of metrics", LATER),
-    ("Config consistency (C18, C8)", "needs C8's list of contradictions", LATER),
-    ("Rating trajectory (C18)", "the account rating and IPR are not defined yet", LATER),
-    ("Outcome realism: resigns, draws, forfeits (C18, C3)", "the engine does not resign, offer draws or run out of time yet", LATER),
-    ("Profile contamination filter (C18, C4)", "needs the game corpus", LATER),
-    ("Rating blend on unfamiliar positions (C18, C5, A6)", "needs the novelty score", LATER),
-    ("Log-normal think time (C18, C6, A4)", "there is no think-time model yet", LATER),
-    ("Reference-detector agreement (C18, C1, C11)", "there is no reference detector", LATER),
-    ("Repertoire, regime change, clock, time pressure, long-think, candidate set, novelty (A11)",
-     "needs the repertoire, clock, timing, novelty and candidate-set modules", LATER),
-    ("Fatigue, warm-up and break effects on play (A16)", "not in D7's list for this milestone", LATER),
-    ("Think-time autocorrelation (A15)", "there is no think-time model yet", LATER),
+    ("Seed sweep (C18, C7)", "parked by J2", PARKED),
+    ("Config consistency (C18, C8)", "parked by P1", PARKED),
+    ("Rating trajectory (C18)", "account labels (C2) are parked by J2", PARKED),
+    ("Outcome realism: resigns, draws, forfeits (C18, C3)", "outcome labels (C3) are parked by J2; the engine does not resign or offer draws", PARKED),
+    ("Profile contamination filter (C18, C4)", "parked by J2", PARKED),
+    ("Rating blend on unfamiliar positions (C18, C5, A6)", "the rating blend (C5) is parked by J2", PARKED),
+    ("Reference-detector agreement (C18, C1, C11)", "parked by J2 and P1", PARKED),
+    ("Fatigue, warm-up and break effects on play (A16)", "not in D7's list", LATER),
+    ("Think-time autocorrelation (A15, C13)", "C13 is parked by P1", PARKED),
     ("C18 strict session independence (|r| < 0.05)", "E4: needs about 1,500 sessions; run before freezing a corpus", LATER),
 ]
 
@@ -906,6 +905,14 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
     extra = mate_test_check(meta.get("mate_test"))
     if extra:
         checks.append(extra)
+    try:   # milestone 3.5 (A11): the human games' end-of-game clock share, for the clock check
+        from moodfish.timing import load_fit
+        from pathlib import Path
+        fit_end = load_fit(cfg, Path(cfg["_base_dir"])).get("end_fraction")
+    except Exception:
+        fit_end = None
+    rt_cards, metrics["rt"] = rt_checks(ok_games, all_moves, cfg, meta, fit_end)
+    checks += rt_cards
     metrics["blunder_rolls"] = blunder_rolls(ok_games, all_moves, blunder_moves)
 
     return {"metrics": metrics, "checks": checks, "blunders": blunder_moves,

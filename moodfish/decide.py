@@ -1,16 +1,22 @@
-"""Choosing the move to play (BUILD_BRIEF section 3, with Addenda D, E and F).
+"""Choosing the move to play (BUILD_BRIEF section 3, with the addenda; milestone 3.5 as Addendum J3 keeps it, with P).
 
-Stockfish judges moves; Maia says how likely a human at the current level is to play
-each one. Until milestone 3.5, normal moves follow Maia's own odds (I3, L1): Maia draws
-three moves, the first is the one it intends, and Stockfish vetoes any that lose more than
-the rating's limit (a backup, then fallbacks). Blunders (H3) come first from Maia: the most likely move
-in the blunder loss band that Maia gives at least `blunders.maia_min_prob`; if none
-qualifies, from "glance" candidates (moves a depth 1-2 search likes but the full search
-refutes), taking the one Maia rates most likely. A forced mate is found with
-`mate.find_mate_probability` (F1).
+Stockfish judges moves; Maia says how likely a human at the current level is to play each one.
 
-Without Maia, a stand-in prior is used: a softmax over Stockfish's candidates whose
-temperature depends on the current Elo.
+- Openings come from the player's repertoire (A2): the memorised move, with an in-book error rate. Leaving it
+  (the opponent deviates, or the memory runs out) is logged with the ply and the reason.
+- Out of the repertoire, Maia draws a considered set of K moves (A5, I3, L1); the first is the move it intends, and
+  Stockfish vetoes any that lose more than the limit: the rating's limit (I3) plus warm-up and fatigue, plus
+  `novelty_penalty_cp` when the position is far from the repertoire lines (A5, A6) and `zeitnot_quality_penalty_cp`
+  in time trouble (A3). I3's fallbacks stay (J2).
+- Blunders (D4 from 3.5, H3): a losing move inside the set; otherwise Maia's most likely losing move, then a glance
+  candidate, swapped in for the set's least likely move so the set keeps K moves. Time trouble raises the chance (A3).
+- A forced mate is found with `mate.find_mate_probability` (F1).
+- Think times (A4, P2-P4): a share of the time left, drawn from a log-normal per kind of move (book, the moves just
+  after leaving the book, and phase x complexity), with A4's long think, which then plays the least likely move of
+  the set that is inside the limit.
+
+Without Maia, a stand-in prior is used: a softmax over Stockfish's candidates whose temperature depends on the
+current Elo.
 """
 
 from __future__ import annotations
@@ -26,6 +32,8 @@ import chess.engine
 from moodfish.book import Book
 from moodfish.mood import Mood
 from moodfish.phase import detect_phase
+from moodfish.repertoire import Repertoire, RepertoireState
+from moodfish.timing import Think, complexity_level, complexity_value, think_ms_for, zeitnot_threshold_ms
 
 MATE_SCORE = 100_000
 BLUNDER_CAP = 1000
@@ -79,6 +87,15 @@ class Game:
     mood: Mood
     streams: dict[str, random.Random]
     last_expected: int | None = None  # capped eval we expected after our last move
+    rep: RepertoireState = field(default_factory=RepertoireState)   # A2: in the repertoire, or out since when and why
+    clock_start_ms: float | None = None   # the most our clock has shown this game: the starting clock, near enough
+
+
+@dataclass
+class Clock:
+    """What `go` said about our clock (A3): milliseconds left and the increment."""
+    remaining_ms: float
+    inc_ms: float = 0.0
 
 
 @dataclass
@@ -184,7 +201,54 @@ def decide(
     go_depth: int | None = None,
     go_nodes: int | None = None,
     maia: HumanModel | None = None,
+    repertoire: Repertoire | None = None,
+    clock: Clock | None = None,
+    fit: dict | None = None,
 ) -> Decision:
+    """Milestone 3.5's move decision (A10 with the addenda after it). `repertoire` (A2) replaces the plain book when
+    given; `clock` (what `go` said about our clock) and `fit` (the think-time model) turn on think times (A4), the
+    clock labels and time trouble (A3). Without them the decision is as before 3.5."""
+    ctx = _Ctx(board, game, cfg, clock, fit)
+    d = _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_nodes, maia, repertoire, ctx)
+    ctx.finish(d)
+    return d
+
+
+class _Ctx:
+    """Per-move timing and repertoire facts, and the A9 labels that go with them."""
+
+    def __init__(self, board, game, cfg, clock, fit):
+        self.cfg, self.game, self.clock, self.fit = cfg, game, clock, fit
+        self.timing = clock is not None and fit is not None
+        self.zeitnot = False
+        if self.timing:
+            game.clock_start_ms = max(game.clock_start_ms or 0.0, float(clock.remaining_ms))
+            self.zeitnot = clock.remaining_ms < zeitnot_threshold_ms(cfg["clock"], game.clock_start_ms, clock.inc_ms)
+        self.think: Think | None = None
+        self.labels = {"in_repertoire": False, "repertoire_system": None, "book_exit_ply": None, "book_exit_reason": None,
+                       "novelty_score": None, "candidate_set_size": cfg["selection"]["candidate_set_size"],
+                       "candidate_set": None, "candidate_set_source": None, "complexity": None, "complexity_level": None,
+                       "think_cell": None, "think_ms": None, "clock_before_ms": None, "clock_remaining_ms": None,
+                       "zeitnot_active": self.zeitnot if self.timing else None, "long_think_fired": False if self.timing else None}
+
+    def plan_think(self, cell: str, allow_long: bool) -> None:
+        if not self.timing or self.think is not None:
+            return
+        self.think = think_ms_for(self.cfg, self.fit, cell, self.clock.remaining_ms, self.clock.inc_ms, self.zeitnot,
+                                  self.game.streams["timing"], allow_long)
+
+    def finish(self, d: Decision) -> None:
+        if self.timing:
+            self.plan_think("book" if d.kind in ("book", "only") else "middlegame-mid", False)
+            t = self.think
+            self.labels.update(think_cell=t.cell, think_ms=t.ms, long_think_fired=t.long_think,
+                               clock_before_ms=int(self.clock.remaining_ms),
+                               clock_remaining_ms=int(self.clock.remaining_ms - t.ms + self.clock.inc_ms))
+        for k, v in self.labels.items():
+            d.details.setdefault(k, v)
+
+
+def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_nodes, maia, repertoire, ctx) -> Decision:
     legal = list(board.legal_moves)
     if not legal:
         raise ValueError("no legal moves")
@@ -193,6 +257,8 @@ def decide(
     mood, streams = game.mood, game.streams
     if base_elo is None:
         base_elo = cfg["maia"]["base_elo"]
+    st = game.rep
+    color = board.turn
 
     # 1. Only one legal move.
     if len(legal) == 1:
@@ -201,16 +267,68 @@ def decide(
         return Decision(legal[0], "only", phase,
                         details={"consult": False, "consult_reason": "only legal move"})
 
-    # 2. Book.
-    if book is not None and cfg["book"]["enabled"]:
+    # 2. Repertoire (A2), or the plain book when there is no repertoire.
+    memorised = None
+    rep_on = repertoire is not None and cfg["repertoire"]["enabled"]
+    if rep_on:
+        if st.system is None:
+            st.system = repertoire.choose_system(color, streams["book"])
+        ctx.labels["repertoire_system"] = repertoire.system_name(color, st.system)
+        if st.active:
+            if st.slipped:
+                st.leave(board.ply(), "memory_slip")
+            else:
+                move = repertoire.pick(board, color, st.system)
+                if move is None:
+                    st.leave(board.ply(), "deviation")
+                elif board.ply() >= repertoire.line_depth(board, color, st.system):
+                    st.leave(board.ply(), "memory_end")
+                else:
+                    memorised = move
+        if memorised is not None:
+            ctx.labels.update(in_repertoire=True, novelty_score=0.0)
+            # A2's imperfect memory, from each side's second move on (nobody forgets their first move).
+            slip = board.ply() >= 2 and streams["book"].random() < cfg["repertoire"]["in_book_error_rate"]
+            if not slip:
+                mood.advance_tilt()
+                game.last_expected = None
+                return Decision(memorised, "book", phase, details={"consult": False, "consult_reason": "in repertoire"})
+            ctx.labels["in_book_error"] = True   # A2: imperfect memory; the move comes from the steps below
+    elif book is not None and cfg["book"]["enabled"]:
         move = book.choose(board, streams["book"])
         if move is not None:
             mood.advance_tilt()
             game.last_expected = None
             return Decision(move, "book", phase, details={"consult": False, "consult_reason": "in book"})
+        st.leave(board.ply(), "out_of_book")
+    else:
+        st.leave(board.ply(), "no_book")
+    if not st.active:
+        st.own_moves_since_exit += 1
+    ctx.labels.update(book_exit_ply=st.exit_ply, book_exit_reason=st.exit_reason)
+    novelty = 0.0
+    if rep_on and memorised is None:
+        novelty = repertoire.novelty(board, color, st.system)
+        ctx.labels["novelty_score"] = round(novelty, 3)
 
-    # 5. Ask Stockfish for its top candidates.
-    # `go depth N` from the GUI caps our phase depth; it never deepens it.
+    # 3. Complexity (P2) and the think time (A4), before searching, so the search never takes longer than the thought.
+    if ctx.timing:
+        cell = "book"
+        if memorised is None:
+            t = cfg["timing"]
+            ref = maia(board, t["complexity_elo"], t["complexity_elo"]) if maia is not None else None
+            level = "mid"
+            if ref:
+                value = complexity_value(ref, ctx.fit["measure"])
+                level = complexity_level(value, ctx.fit["cuts"])
+                ctx.labels.update(complexity=round(value, 4), complexity_level=level)
+            exiting = st.exit_reason not in (None, "no_book") and st.own_moves_since_exit <= t["exit_moves"]
+            cell = "exit" if exiting else f"{phase}-{level}"
+        ctx.plan_think(cell, allow_long=memorised is None)
+        budget = max(0.05, 0.8 * ctx.think.ms / 1000)
+        think_time = min(think_time, budget) if think_time else budget
+
+    # Search: Stockfish's top candidates. `go depth N` from the GUI caps our phase depth; it never deepens it.
     depth = min(go_depth, ph["depth"][phase]) if go_depth else ph["depth"][phase]
     main_time = 0.75 * think_time if think_time else None
     limit = chess.engine.Limit(depth=depth, time=main_time, nodes=go_nodes)
@@ -229,15 +347,20 @@ def decide(
             and game.last_expected - best.capped >= t["eval_drop_cp"]):
         mood.start_tilt(cfg, streams["tilt"])
 
-    # 4. Current level (after the possible tilt above), and the consult decision (D5).
+    # 4. Current level (after the possible tilt above), the limit, and the consult decision (D5).
     elo = current_elo(cfg, base_elo, phase, mood)
-    window = veto_window(cfg, phase, mood, elo)
+    sel = cfg["selection"]
+    novelty_cp = sel["novelty_penalty_cp"] if novelty > sel["novelty_threshold"] else 0.0   # A5
+    zeitnot_cp = cfg["clock"]["zeitnot_quality_penalty_cp"] if ctx.zeitnot else 0.0       # A3
+    window = veto_window(cfg, phase, mood, elo) + novelty_cp + zeitnot_cp
     rate = cfg["consult"]["consult_rate"]
     consult_roll = streams["consult"].random()
     consult = consult_roll < rate
     reason = (f"consult_rate {rate:g}: always" if rate >= 1.0 else
               f"consult_rate {rate:g}: roll {consult_roll:.2f} {'<' if consult else '>='} {rate:g}")
-    details = {**mood_parts(cfg, base_elo, phase, mood, elo),
+    parts = mood_parts(cfg, base_elo, phase, mood, elo)
+    parts.update(limit_novelty_cp=novelty_cp, limit_zeitnot_cp=zeitnot_cp, limit_cp=round(parts["limit_cp"] + novelty_cp + zeitnot_cp, 1))
+    details = {**parts,
                "form_elo": round(mood.form_elo), "tilt": round(mood.tilt_factor(), 2),
                "warmup_cp": round(mood.warmup_cp, 1), "fatigue_cp": round(mood.fatigue_cp, 1),
                "blunders_left": mood.blunders_left, "consult": consult, "consult_reason": reason,
@@ -254,15 +377,29 @@ def decide(
         details["maia_top"] = [top.uci(), round(probs[top], 4)]
     temp = temperature(cfg, elo)
 
+    # A5: the considered set, drawn before anything else uses it (I3/L1: Maia's odds x style weights).
+    k = sel["candidate_set_size"]
+
+    def weight(m: chess.Move) -> float:
+        w = (probs.get(m, 0.0) + 1e-6) * style_weight(cfg, board, m, phase)
+        return w * cfg["veto"]["best_move_weight"] if m == best.move else w
+
+    sampled = sample_distinct({m: weight(m) for m in probs}, k, streams["maia"]) if probs else []
+    if sampled:
+        ctx.labels.update(candidate_set=[m.uci() for m in sampled], candidate_set_source="maia")
+
     # 5. Blunder roll (D4: before the mate probe). If the roll fires and no move fits, there is
     # no blunder this move: the game's count is not used up and nothing is made up later.
-    # F2: every roll is logged, and why a fired roll produced nothing.
+    # F2: every roll is logged, and why a fired roll produced nothing. A3: time trouble raises the chance.
     b = cfg["blunders"]
     eligible = mood.blunders_left > 0 and board.fullmove_number >= b["first_move"]
-    fired = eligible and streams["blunder"].random() < b["chance_per_move"] * b["phase_weight"][phase]
+    chance = b["chance_per_move"] * b["phase_weight"][phase]
+    if ctx.zeitnot:
+        chance *= cfg["clock"]["zeitnot_blunder_multiplier"]
+    fired = eligible and streams["blunder"].random() < chance
     details.update(blunder_roll=eligible, blunder_fired=fired, blunder_reason=None)
     if fired:
-        search = find_blunder(board, cands, cfg, grader, think_time, depth, probs)
+        search = find_blunder(board, cands, cfg, grader, think_time, depth, probs, sampled)
         found = search.found
         if found is not None:
             mood.blunders_left -= 1
@@ -270,6 +407,12 @@ def decide(
             game.last_expected = found.capped
             details["loss_cp"] = details["own_loss_cp"] = best.capped - found.capped
             details["blunder_source"] = search.source
+            if sampled:   # D4: the blunder is in the set; a swap replaces the set's least likely move, so the size stays K
+                if found.move not in sampled:
+                    low = min(sampled, key=lambda m: (weight(m), m.uci()))
+                    sampled = [found.move if m == low else m for m in sampled]
+                    ctx.labels.update(candidate_set=[m.uci() for m in sampled],
+                                      candidate_set_source=f"{search.source}_swap")
             # What the report needs to say why it looked fine: the shallow scores vs the deep ones.
             details.update(best_cp=best.capped, played_cp=found.capped,
                            glance_cp=search.glance_cp, glance_best_cp=search.glance_best_cp)
@@ -305,8 +448,11 @@ def decide(
 
     # 8. Normal move.
     if probs:
-        chosen, kind = maia_proposes(board, cands, best, probs, cfg, grader, streams, consult, window, phase,
-                                     depth, think_time, details)
+        chosen, kind = maia_proposes(board, cands, best, probs, cfg, grader, consult, window,
+                                     depth, think_time, details, sampled, weight,
+                                     long_think=bool(ctx.think and ctx.think.long_think))
+        if memorised is not None and chosen.move != memorised:
+            st.slipped = True
         mood.advance_tilt()
         game.last_expected = chosen.capped
         details["own_loss_cp"] = best.capped - chosen.capped
@@ -318,7 +464,7 @@ def decide(
     for i, c in enumerate(cands):
         if consult and best.cp - c.cp > window:  # not consulting = not checking the engine's verdict
             continue
-        w = probs.get(c.move, 0.0) + 1e-6 if probs else math.exp(-(best.capped - c.capped) / temp)
+        w = math.exp(-(best.capped - c.capped) / temp)
         w *= style_weight(cfg, board, c.move, phase)
         if i == 0:
             w *= cfg["veto"]["best_move_weight"]
@@ -329,7 +475,9 @@ def decide(
         chosen, kind = streams["rejection"].choices(pool, weights=weights)[0], "normal"
     else:
         chosen, kind = best, "fallback"
-        details["selection_fallback"] = "stockfish_best"  # D5: until A5 candidate sets exist (3.5)
+        details["selection_fallback"] = "stockfish_best"  # D5: the stand-in has no candidate set
+    if memorised is not None and chosen.move != memorised:
+        st.slipped = True
     mood.advance_tilt()
     game.last_expected = chosen.capped
     details["own_loss_cp"] = best.capped - chosen.capped  # the engine's own estimate (H4), at its search depth
@@ -350,23 +498,17 @@ def sample_distinct(weights: dict, k: int, rng: random.Random) -> list[chess.Mov
     return out
 
 
-def maia_proposes(board, cands, best, probs, cfg, grader, streams, consult, window, phase, depth,
-                  think_time, details):
-    """L1 (until A5 at milestone 3.5): Maia proposes, and the move it intends is played.
+def maia_proposes(board, cands, best, probs, cfg, grader, consult, window, depth, think_time, details, sampled,
+                  weight, long_think=False):
+    """L1 with A5: Maia proposes, and the move it intends is played.
 
-    Draw K distinct moves from Maia at the effective rating (the seeded `maia` stream), each draw by Maia's
-    probability x style weight (x `best_move_weight` for Stockfish's top move, 1.0 = no damping). The first
-    draw is the intended move; Stockfish scores all K. If the intended move is inside the limit, play it. If not,
-    play the likelier of the other drawn moves that is inside. If none is inside, go down Maia's list for its
-    most likely move inside the limit; if there is none, play Stockfish's best move. Returns (candidate, kind)
-    and logs the set, which move was played from it and any fallback."""
-    k = cfg["selection"]["candidate_set_size"]
-
-    def weight(m: chess.Move) -> float:
-        w = (probs.get(m, 0.0) + 1e-6) * style_weight(cfg, board, m, phase)
-        return w * cfg["veto"]["best_move_weight"] if m == best.move else w
-
-    sampled = sample_distinct({m: weight(m) for m in probs}, k, streams["maia"])
+    `sampled` is the considered set: K distinct moves drawn from Maia at the effective rating (the seeded `maia`
+    stream), each draw by Maia's probability x style weight (x `best_move_weight` for Stockfish's top move). The
+    first draw is the intended move; Stockfish scores all K. If the intended move is inside the limit, play it. If
+    not, play the likelier of the other drawn moves that is inside. A long think (A4) plays the least likely move
+    of the set that is inside the limit instead (a mediocre move, never outside the set or the limit). If none is
+    inside, go down Maia's list for its most likely move inside the limit; if there is none, play Stockfish's best
+    move (I3's fallbacks, which J2 keeps). Returns (candidate, kind) and logs which move was played and any fallback."""
     scored = {c.move: c for c in cands}
     score_time = 0.3 * think_time if think_time else None
     scored.update(score_moves(board, [m for m in sampled if m not in scored], grader, depth, score_time))
@@ -375,10 +517,14 @@ def maia_proposes(board, cands, best, probs, cfg, grader, streams, consult, wind
     def inside(c: Candidate) -> bool:
         return (not consult) or best.cp - c.cp <= window  # not consulting = not checking the engine's verdict
 
-    if sampled and sampled[0] in scored and inside(scored[sampled[0]]):
+    ok = [m for m in sampled if m in scored and inside(scored[m])]
+    if long_think and ok:
+        details["selection"] = "long_think"
+        return scored[min(ok, key=lambda m: (weight(m), m.uci()))], "normal"
+    if sampled and sampled[0] in ok:
         details["selection"] = "intended"
         return scored[sampled[0]], "normal"
-    backups = [m for m in sampled[1:] if m in scored and inside(scored[m])]
+    backups = [m for m in sampled[1:] if m in ok]
     if backups:
         details["selection"] = "backup"
         return scored[max(backups, key=lambda m: (weight(m), m.uci()))], "normal"
@@ -426,8 +572,14 @@ def find_blunder(
     think_time: float | None,
     depth: int,
     probs: dict | None = None,
+    sampled: list[chess.Move] | None = None,
 ) -> BlunderSearch:
-    """H3: Maia first, glance candidates as the fallback."""
+    """D4 from 3.5: a losing move inside the considered set first; then H3: Maia's most likely losing move, then the
+    glance candidates. The caller swaps a move from outside the set in for the set's least likely move."""
+    if probs and sampled:
+        in_set = find_maia_blunder(board, cands, cfg, grader, think_time, depth, probs, only=sampled)
+        if in_set.found is not None:
+            return in_set
     maia_result = find_maia_blunder(board, cands, cfg, grader, think_time, depth, probs) if probs else None
     if maia_result is not None and maia_result.found is not None:
         return maia_result
@@ -447,12 +599,13 @@ def find_maia_blunder(
     think_time: float | None,
     depth: int,
     probs: dict,
+    only: list[chess.Move] | None = None,
 ) -> BlunderSearch:
     """The move a human at this level is most likely to play among those that lose between
-    min_loss_cp and max_loss_cp, counting only moves Maia gives at least `maia_min_prob`.
-    Never one that allows a forced mate."""
+    min_loss_cp and max_loss_cp, counting only moves Maia gives at least `maia_min_prob` (or, with `only`,
+    only those moves: the considered set). Never one that allows a forced mate."""
     b = cfg["blunders"]
-    likely = [m for m, p in probs.items() if p >= b["maia_min_prob"]]
+    likely = list(only) if only is not None else [m for m, p in probs.items() if p >= b["maia_min_prob"]]
     deep = {c.move: c for c in cands}
     score_time = 0.2 * think_time if think_time else None
     deep.update(score_moves(board, [m for m in likely if m not in deep], grader, depth, score_time))
@@ -464,7 +617,7 @@ def find_maia_blunder(
     safe = [m for m in in_range if not deep[m].allows_mate]
     if not safe:
         return BlunderSearch(reason="allows_mate")
-    chosen = max(safe, key=lambda m: (probs[m], m.uci()))
+    chosen = max(safe, key=lambda m: (probs.get(m, 0.0), m.uci()))
     return BlunderSearch(found=deep[chosen], source="maia")
 
 

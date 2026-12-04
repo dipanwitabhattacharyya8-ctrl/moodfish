@@ -29,8 +29,51 @@ DEFAULTS: dict[str, Any] = {
         "startup_timeout_s": 60,
         "move_timeout_s": 10,
     },
-    # A5/F1: how many moves a human "considers"; used by the deliberate mate miss.
-    "selection": {"candidate_set_size": 3},
+    # A5: how many moves a human considers (I3/L1), and the novelty widening of the limit (A5, A6).
+    "selection": {"candidate_set_size": 3, "novelty_penalty_cp": 40, "novelty_threshold": 0.6},
+    # A2, drawn from the blended book (J3). The player name seeds the repertoire, so it is the same in every game.
+    "repertoire": {
+        "enabled": True,
+        "player": "moodfish",
+        "white_systems": [1, 3],         # how many systems the player knows, drawn once per player
+        "black_defenses": [1, 2],
+        "consistent": True,              # true: always the first system of each colour
+        "in_book_error_rate": 0.05,
+        "depth_range": [6, 15],          # memory depth of each line, in plies from the start
+        "novelty_scale": 8,              # A6: pawn squares away from the nearest repertoire position for novelty 1
+    },
+    # A3, scaled to the game's clock (P4). The clock itself comes from `go wtime/btime`; without one there is
+    # no think time and no time trouble.
+    "clock": {
+        "zeitnot_share": 0.1,            # time trouble below this share of (starting clock + 40 increments)
+        "zeitnot_quality_penalty_cp": 60,
+        "zeitnot_blunder_multiplier": 1.8,
+        "zeitnot_cap_share": 0.15,       # A4: in time trouble, think at most this share of the clock...
+        "zeitnot_jitter": 0.3,           # ...and the jitter collapses to this fraction
+    },
+    # A4 with P2-P4. `file` is the fit from the region games' clock times (tools/fit_think_time.py); the values
+    # here are rough hand-set stand-ins used when there is no fit. Cells: mu and sigma of the log share of time left.
+    "timing": {
+        "file": "",
+        "complexity_elo": 2000,          # complexity is read from Maia at this rating, for both sides (P2)
+        "complexity_measure": "entropy",
+        "complexity_cuts": [1.2, 1.9],
+        "future_increment_moves": 20,    # time left counts this many increments still to come
+        "exit_moves": 3,                 # A4's out-of-book transition: this many own moves after leaving the book
+        "long_think_probability": 0.04,
+        "min_think_ms": 100,
+        "max_clock_share": 0.5,          # never more than this share of the clock on one move
+        "cells": {
+            "book": {"mu": -5.5, "sigma": 1.0},
+            "exit": {"mu": -3.3, "sigma": 1.2},
+            "opening-low": {"mu": -4.6, "sigma": 1.3}, "opening-mid": {"mu": -3.9, "sigma": 1.3},
+            "opening-high": {"mu": -3.4, "sigma": 1.3},
+            "middlegame-low": {"mu": -3.9, "sigma": 1.3}, "middlegame-mid": {"mu": -3.4, "sigma": 1.3},
+            "middlegame-high": {"mu": -3.0, "sigma": 1.3},
+            "endgame-low": {"mu": -4.4, "sigma": 1.3}, "endgame-mid": {"mu": -3.7, "sigma": 1.3},
+            "endgame-high": {"mu": -3.1, "sigma": 1.3},
+        },
+    },
     # F1: the chance of playing a forced mate that is on the board.
     "mate": {"find_mate_probability": 0.85},
     "book": {
@@ -223,6 +266,15 @@ def validate(cfg: dict) -> None:
         problems.append("tilt.min_moves must be between 1 and tilt.max_moves")
     if not 0.0 <= cfg["mate"]["find_mate_probability"] <= 1.0:
         problems.append("mate.find_mate_probability must be between 0 and 1")
+    r = cfg["repertoire"]
+    if not (1 <= r["white_systems"][0] <= r["white_systems"][1] and 1 <= r["black_defenses"][0] <= r["black_defenses"][1]):
+        problems.append("repertoire.white_systems and black_defenses must be [low, high] counts of at least 1")
+    if not 0 < r["depth_range"][0] <= r["depth_range"][1]:
+        problems.append("repertoire.depth_range must be [low, high] plies")
+    if not 0.0 <= r["in_book_error_rate"] <= 1.0:
+        problems.append("repertoire.in_book_error_rate must be between 0 and 1")
+    if cfg["timing"]["complexity_measure"] not in ("top", "entropy"):
+        problems.append("timing.complexity_measure must be 'top' or 'entropy'")
     if cfg["selection"]["candidate_set_size"] < 1:
         problems.append("selection.candidate_set_size must be at least 1")
     if cfg["maia"]["threads"] < 1:

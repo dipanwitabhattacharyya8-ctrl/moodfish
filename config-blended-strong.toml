@@ -1,0 +1,14 @@
+# The strong preset with the milestone 3 outputs (blended book, repertoires, style, fitted think times).
+# Same overrides as config-strong.toml.
+extends = 'config-blended.toml'
+
+[maia]
+base_elo = 2200
+
+[mate]
+find_mate_probability = 0.95
+
+[blunders]
+clean_game_chance = 0.75
+max = 1
+chance_per_move = 0.15

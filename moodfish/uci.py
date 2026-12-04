@@ -16,19 +16,20 @@ import chess.engine
 from moodfish import __version__, seeding
 from moodfish.book import Book
 from moodfish.config import ConfigError, default_config_path, load_config, resolve_path
-from moodfish.decide import ELO_MAX, ELO_MIN, Decision, Game, decide
+from moodfish.decide import ELO_MAX, ELO_MIN, Clock, Decision, Game, decide
 from moodfish.grader import Grader, find_stockfish
 from moodfish.maia import MaiaError, start_maia
 from moodfish.mood import Mood
+from moodfish.repertoire import Repertoire
 from moodfish.session import SessionInfo, SessionManager, default_state_path
 from moodfish.timeman import GoParams, parse_go, think_time
+from moodfish.timing import load_fit
 
 ENGINE_NAME = f"Moodfish {__version__}"
 
 GraderFactory = Callable[[dict], object]
 
-# Addendum A9 per-move labels whose modules arrive in milestone 3.5. They are logged as null
-# so the record shape stays the same when they start being filled in.
+# Addendum A9's per-move labels. decide() fills them in; they are listed here so every row has them.
 PENDING_LABELS = ("in_repertoire", "repertoire_system", "book_exit_reason", "novelty_score",
                   "candidate_set_size", "candidate_set", "think_ms", "clock_remaining_ms",
                   "zeitnot_active", "long_think_fired")
@@ -57,8 +58,9 @@ class UciEngine:
         self.maia_factory = maia_factory
         self.maia = None
         self._maia_key: tuple | None = None
+        # SimulateTime (P4): in a timed game Moodfish really takes its think time unless this is on (the test report).
         self.options = {"ConfigFile": "", "BaseElo": None, "Seed": 0, "Debug": False, "LogFile": "",
-                        "SessionFile": ""}
+                        "SessionFile": "", "SimulateTime": False}
         self._master: bytes | None = None           # A15: 32 bytes, fixed per process and Seed value
         self._master_for: int | None = None
         self._seed_mode = "entropy"
@@ -71,6 +73,10 @@ class UciEngine:
         self._grader_key: tuple | None = None
         self.book: Book | None = None
         self._book_key: tuple | None = None
+        self.repertoire: Repertoire | None = None
+        self._rep_key: tuple | None = None
+        self.fit: dict | None = None
+        self._fit_key: tuple | None = None
         self.board = chess.Board()
         self.game: Game | None = None
         self.game_index = 0
@@ -148,6 +154,26 @@ class UciEngine:
                 except (OSError, ValueError) as exc:
                     self.error(f"book: {exc}")
             self._book_key = bkey
+        r = cfg["repertoire"]
+        rkey = (bkey, r["enabled"], r["player"], tuple(r["white_systems"]), tuple(r["black_defenses"]),
+                r["consistent"], tuple(r["depth_range"]), r["novelty_scale"])
+        if rkey != self._rep_key:
+            self.repertoire = Repertoire(self.book, r) if (self.book is not None and r["enabled"]) else None
+            self._rep_key = rkey
+        t = cfg["timing"]
+        tpath = resolve_path(cfg, t["file"]) if t["file"] else None
+        try:
+            tmtime = tpath.stat().st_mtime if tpath is not None and tpath.exists() else None
+        except OSError:
+            tmtime = None
+        fkey = (json.dumps(t, sort_keys=True), str(tpath), tmtime)
+        if fkey != self._fit_key:
+            try:
+                self.fit = load_fit(cfg, Path(cfg["_base_dir"]))
+            except (OSError, ValueError, KeyError) as exc:
+                self.error(f"timing: {exc} (using the config's think times)")
+                self.fit = load_fit(dict(cfg, timing=dict(t, file="")), None)
+            self._fit_key = fkey
 
     def _master_seed(self) -> bytes:
         seed = int(self.options["Seed"])
@@ -280,6 +306,7 @@ class UciEngine:
         self.send("option name Debug type check default false")
         self.send("option name LogFile type string default <empty>")
         self.send("option name SessionFile type string default <empty>")
+        self.send("option name SimulateTime type check default false")
         self.send("uciok")
 
     def cmd_setoption(self, args: list[str]) -> None:
@@ -306,7 +333,7 @@ class UciEngine:
                 self.options[key] = max(0, int(value))
             except ValueError:
                 self.error(f"Seed must be a number, got {value!r}")
-        elif key == "Debug":
+        elif key in ("Debug", "SimulateTime"):
             self.options[key] = value.lower() == "true"
         else:
             self.options[key] = value
@@ -393,10 +420,16 @@ class UciEngine:
                 cfg = self.cfg
                 tt = think_time(params, board.turn, cfg["engine"]["move_overhead_ms"])
                 started = time.perf_counter()
+                clock = self._clock(params, board.turn)
                 d = decide(board, self.game, cfg, self.grader, self.book,
                            base_elo=self.options["BaseElo"], think_time=tt,
-                           go_depth=params.depth, go_nodes=params.nodes, maia=self._human_model(stop))
+                           go_depth=params.depth, go_nodes=params.nodes, maia=self._human_model(stop),
+                           repertoire=self.repertoire, clock=clock, fit=self.fit if clock else None)
                 move = d.move
+                # P4: in a real timed game the move is sent only when the think time is up (`stop` sends it at once).
+                want = d.details.get("think_ms")
+                if want and not self.options["SimulateTime"] and not (params.infinite or params.ponder):
+                    stop.wait(max(0.0, want / 1000 - (time.perf_counter() - started) - cfg["engine"]["move_overhead_ms"] / 1000))
                 self._report(board, d, time.perf_counter() - started)
         except Exception as e:  # never leave the GUI without a bestmove
             self.error(f"{type(e).__name__}: {e}")
@@ -406,6 +439,14 @@ class UciEngine:
         if params.infinite or params.ponder:
             stop.wait()
         self.send(f"bestmove {move.uci() if move else '0000'}")
+
+    @staticmethod
+    def _clock(params: GoParams, turn: chess.Color) -> Clock | None:
+        """Our clock from `go wtime/btime winc/binc` (A3), or None when the GUI gave no clock."""
+        remaining = params.wtime if turn == chess.WHITE else params.btime
+        if remaining is None or params.infinite:
+            return None
+        return Clock(float(max(0, remaining)), float(params.winc if turn == chess.WHITE else params.binc))
 
     def _report(self, board: chess.Board, d: Decision, seconds: float) -> None:
         c = d.candidate

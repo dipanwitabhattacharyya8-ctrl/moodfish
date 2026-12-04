@@ -4,8 +4,8 @@
 
 - [x] 1. Addendum P on main (d1f82d7), main merged into this branch (4143774).
 - [x] 2. The implementation notes the 4 Dec merge removed from the brief are back in `docs/IMPLEMENTATION_NOTES.md` (unchanged text).
-- [ ] 3. Clock times of dropped duplicates restored.
-- [ ] 4. Milestone 3.5 built.
+- [x] 3. Clock times of dropped duplicates restored (da6ec4c): all 31,321; 93,826 region games now carry per-move clock times. Backup of the files before: `data\backup-before-clocks-2026-12-04\`.
+- [ ] 4. Milestone 3.5 built. In progress: `moodfish/repertoire.py`, `moodfish/timing.py`, `tools/fit_think_time.py`, `moodfish/report/rt.py`, the new flow in `decide.py`, the clock in the report (`--clock 10+0`), tests in `tests/test_rt.py`.
 - [ ] 5. Unit tests, then the 10+0 reports for beginner, default and strong.
 - [ ] 6. Final report here.
 

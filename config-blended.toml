@@ -6,3 +6,7 @@ path = 'data/blend_book.json'
 
 [style]
 file = 'data/style.toml'
+
+# Milestone 3.5: think times fitted from the region games' clock times (tools/fit_think_time.py; git-ignored).
+[timing]
+file = 'data/think_time.json'

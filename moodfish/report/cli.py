@@ -60,6 +60,17 @@ def _previous_run(runs_dir: Path, current: Path) -> dict | None:
     return None
 
 
+def parse_clock(text: str) -> dict | None:
+    """'10+0' -> {initial_ms, inc_ms, label, class}; None if unreadable. Classes as Lichess: initial + 40 x increment."""
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*\+\s*(\d+(?:\.\d+)?)\s*", text or "")
+    if not m:
+        return None
+    initial, inc = float(m.group(1)) * 60, float(m.group(2))
+    est = initial + 40 * inc
+    cls = "bullet" if est < 180 else "blitz" if est < 480 else "rapid" if est < 1500 else "classical"
+    return {"initial_ms": initial * 1000, "inc_ms": inc * 1000, "label": text.strip(), "class": cls}
+
+
 def _engine_seed(base_seed: int, index: int) -> int:
     digest = hashlib.sha256(f"{base_seed}:{index}".encode()).digest()
     return int.from_bytes(digest[:8], "big") % 2_147_483_646 + 1
@@ -89,6 +100,7 @@ def build_sessions(args, out_dir: Path, config: Path, opponents: list, base_seed
                 "break_before": n > 0 and rng.random() < cfg_session["break_probability"],
                 "session_file": state_file, "engine_dir": str(engine_dir),
                 "config": str(config), "movetime": args.movetime, "opp_movetime": args.opp_movetime,
+                "clock": getattr(args, "clock_spec", None),
                 "judge_depth": args.judge_depth, "max_plies": args.max_plies, "out_dir": str(out_dir),
             })
             i += 1
@@ -121,7 +133,7 @@ def _manifest(meta: dict, sessions: list[dict], games: list[dict]) -> dict:
                          "result": g.get("result"), "engine": info or None})
         out.append({"session_index": s["session_index"], "session_length": len(s["games"]), "games": rows})
     keep = ("label", "started", "seed", "seed_mode", "config", "commit", "dirty", "levels", "maia_levels", "movetime",
-            "opp_movetime", "judge_depth")
+            "opp_movetime", "judge_depth", "clock")
     return {**{k: meta.get(k) for k in keep}, "break_gap_minutes": sessions[0]["break_gap_minutes"] if sessions else None,
             "sessions": out}
 
@@ -137,7 +149,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", default=None, help="Moodfish config file (default: config.toml)")
     ap.add_argument("--engine-dir", default=None, help="test the Moodfish code in another checkout (e.g. a git worktree of an older version)")
     ap.add_argument("--compare-to", default=None, help="run folder to compare with (default: the latest earlier run)")
-    ap.add_argument("--movetime", type=float, default=0.25, help="seconds per Moodfish move")
+    ap.add_argument("--movetime", type=float, default=0.25, help="seconds per Moodfish move (its search; think times are simulated)")
+    ap.add_argument("--clock", default="", help="a simulated clock for Moodfish, minutes+increment seconds, e.g. 10+0 (P4: think times "
+                    "are taken off it, but nothing waits); empty = no clock, as before 3.5")
     ap.add_argument("--opp-movetime", type=float, default=0.1, help="seconds per opponent move")
     ap.add_argument("--judge-depth", type=int, default=12, help="depth of the judging Stockfish")
     ap.add_argument("--max-plies", type=int, default=240, help="game length limit; longer games are judged")
@@ -148,6 +162,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--open", action="store_true", help="open the finished report in the default browser")
     args = ap.parse_args(argv)
 
+    args.clock_spec = parse_clock(args.clock) if args.clock else None
+    if args.clock and args.clock_spec is None:
+        ap.error("--clock wants minutes+seconds, for example 10+0 or 5+3")
     engine_dir = Path(args.engine_dir).resolve() if args.engine_dir else REPO
     config = Path(args.config).resolve() if args.config else engine_dir / "config.toml"
     cfg = load_config(config, required=bool(args.config))
@@ -221,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     meta = {
         "label": label, "started": started_iso, "duration_s": round(time.time() - started, 1),
         "games": args.games, "levels": levels, "maia_levels": maia_levels, "movetime": args.movetime,
-        "opp_movetime": args.opp_movetime, "mate_test": mate_test,
+        "opp_movetime": args.opp_movetime, "mate_test": mate_test, "clock": args.clock_spec,
         "judge_depth": args.judge_depth, "workers": workers, "seed": base_seed,
         "seed_mode": "fixed" if args.seed is not None else "entropy",
         "sessions": len(sessions), "config": _shown_path(config, engine_dir),

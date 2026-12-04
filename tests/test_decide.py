@@ -192,7 +192,7 @@ def test_consult_is_logged_with_a_reason_on_every_move(cfg):
     assert d.details["consult"] is True and d.details["consult_reason"] == "consult_rate 1: always"
     board = chess.Board("7k/8/8/8/8/8/6q1/7K w - - 0 40")
     only = decide(board, make_game(cfg), cfg, FakeGrader({}))
-    assert only.details == {"consult": False, "consult_reason": "only legal move"}
+    assert {k: only.details[k] for k in ("consult", "consult_reason")} == {"consult": False, "consult_reason": "only legal move"}
     book = Book({chess.Board().epd(): {"games": 5, "moves": {"b1c3": 5}}})
     in_book = decide(chess.Board(), make_game(cfg), cfg, FakeGrader({}), book)
     assert in_book.details["consult_reason"] == "in book"
@@ -292,7 +292,7 @@ MATING = {"e1g1": Mate(2), "a2a3": Mate(3), "h2h3": Cp(300), "d1e2": Cp(-250), "
 
 
 def mate_cfg(cfg, p, k=3):
-    return dict(cfg, mate={"find_mate_probability": p}, selection={"candidate_set_size": k})
+    return dict(cfg, mate={"find_mate_probability": p}, selection=dict(cfg["selection"], candidate_set_size=k))
 
 
 def test_a_found_mate_is_the_fastest_one(cfg):
@@ -363,13 +363,26 @@ def test_h3_blunder_comes_from_maia_first_and_the_source_is_logged(cfg):
 
 def test_h3_a_move_below_maia_min_prob_is_not_a_maia_blunder(cfg):
     c = blunder_cfg(cfg)
-    c = dict(c, blunders=dict(c["blunders"], maia_min_prob=0.02))
-    d = decide(MID.copy(), make_game(c, blunders=1), c, FakeGrader(DEEP, GLANCE), maia=fake_maia({"f3e5": 0.019}))
+    # One considered move (a2a3, a sound move), so the set itself holds no blunder and H3's wider search runs.
+    c = dict(c, blunders=dict(c["blunders"], maia_min_prob=0.02), selection=dict(c["selection"], candidate_set_size=1))
+    maia = fake_maia({"f3e5": 0.019, "a2a3": 0.97}, rest=0.0001)
+    d = decide(MID.copy(), make_game(c, blunders=1), c, FakeGrader(DEEP, GLANCE), maia=maia)
     # Nothing qualifies, so the glance candidates are used (Maia then picks among them).
     assert d.kind == "blunder" and d.details["blunder_source"] == "glance" and d.move.uci() == "d3h7"
+    assert d.details["candidate_set"] == ["d3h7"] and d.details["candidate_set_source"] == "glance_swap"
     lower = dict(c, blunders=dict(c["blunders"], maia_min_prob=0.01))
-    d = decide(MID.copy(), make_game(lower, blunders=1), lower, FakeGrader(DEEP, GLANCE), maia=fake_maia({"f3e5": 0.019}))
+    d = decide(MID.copy(), make_game(lower, blunders=1), lower, FakeGrader(DEEP, GLANCE), maia=maia)
     assert d.details["blunder_source"] == "maia" and d.move.uci() == "f3e5"
+    assert d.details["candidate_set"] == ["f3e5"] and d.details["candidate_set_source"] == "maia_swap"
+
+
+def test_d4_a_losing_move_inside_the_set_comes_first(cfg):
+    # f3e5 is in the set and in the blunder band; c3d5 is likelier for Maia overall but not drawn into a set of 1.
+    c = dict(blunder_cfg(cfg), selection=dict(cfg["selection"], candidate_set_size=1))
+    d = decide(MID.copy(), make_game(c, blunders=1), c, FakeGrader(dict(DEEP, c3d5=Cp(-200)), GLANCE),
+               maia=fake_maia({"f3e5": 0.9, "c3d5": 0.05}, rest=0.0001))
+    assert d.kind == "blunder" and d.move.uci() == "f3e5" and d.details["candidate_set_source"] == "maia"
+    assert d.move.uci() in d.details["candidate_set"] and len(d.details["candidate_set"]) == 1
 
 
 def test_h3_a_maia_blunder_never_allows_mate_and_falls_back_with_a_reason(cfg):

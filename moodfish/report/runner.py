@@ -38,7 +38,12 @@ LOG_FIELDS = ("blunder_roll", "blunder_fired", "blunder_reason", "blunder_note",
               "mate_miss_override", "mate_miss_source", "mate_miss_blocked", "prior", "maia_p", "maia_covered",
               "own_loss_cp", "blunder_source", "blunder_maia_reason", "selection", "selection_fallback",
               "rating_base", "rating_ramp", "rating_session_form", "rating_game_noise", "rating_tilt", "rating_clamped",
-              "rating_effective", "limit_table_cp", "limit_warmup_cp", "limit_fatigue_cp", "limit_tilt_cp", "limit_cp")
+              "rating_effective", "limit_table_cp", "limit_warmup_cp", "limit_fatigue_cp", "limit_tilt_cp", "limit_cp",
+              # milestone 3.5 (A9 and the parts behind them)
+              "in_repertoire", "repertoire_system", "book_exit_ply", "book_exit_reason", "in_book_error", "novelty_score",
+              "candidate_set_size", "candidate_set", "candidate_set_source", "complexity", "complexity_level", "think_cell",
+              "think_ms", "clock_before_ms", "clock_remaining_ms", "zeitnot_active", "long_think_fired",
+              "limit_novelty_cp", "limit_zeitnot_cp")
 
 
 class MaiaOpponent:
@@ -103,6 +108,9 @@ def book_exit(rows: list[dict], spec: dict) -> dict | None:
     first = next((r for r in rows if r.get("kind") != "book" and r.get("fen")), None)
     if first is None:
         return None
+    logged = next((r for r in rows if r.get("book_exit_reason")), None)
+    if logged is not None:   # milestone 3.5: the repertoire logs where and why it was left (A2)
+        return {"ply": logged["book_exit_ply"], "kind": logged.get("kind"), "reason": logged["book_exit_reason"]}
     key = spec["config"]
     if key not in _BOOKS:
         try:
@@ -253,6 +261,11 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
         me = _popen([sys.executable, "-m", "moodfish"], timeout=60, cwd=spec.get("engine_dir") or REPO)
         options = {"ConfigFile": spec["config"], "Seed": spec["seed"], "LogFile": str(log_path)}
         sessions_supported = "SessionFile" in me.options  # older engine versions have no sessions
+        clock = spec.get("clock")   # P4: a simulated clock; Moodfish thinks as usual but is told not to wait
+        if clock and "SimulateTime" in me.options:
+            options["SimulateTime"] = True
+        elif clock:
+            clock = None
         if sessions_supported and spec.get("session_file"):
             options["SessionFile"] = spec["session_file"]
         me.configure(options)
@@ -264,6 +277,9 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
         game_token = f"game{gid}"
         limit_me = chess.engine.Limit(time=spec["movetime"])
         limit_opp = chess.engine.Limit(time=spec["opp_movetime"])
+        my_ms = opp_ms = float(clock["initial_ms"]) if clock else None
+        inc_ms = float(clock["inc_ms"]) if clock else 0.0
+        log_pos = 0
         while not board.is_game_over(claim_draw=True) and board.ply() < spec["max_plies"]:
             if board.turn == our_color:
                 fen, number = board.fen(), board.fullmove_number
@@ -279,6 +295,10 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
                         pass
                 watchdog = threading.Timer(MOVE_TIMEOUT_S, _kill)
                 watchdog.start()
+                if clock:
+                    w, b_ = (my_ms, opp_ms) if our_color == chess.WHITE else (opp_ms, my_ms)
+                    limit_me = chess.engine.Limit(time=spec["movetime"], white_clock=w / 1000, black_clock=b_ / 1000,
+                                                  white_inc=inc_ms / 1000, black_inc=inc_ms / 1000)
                 try:
                     res = me.play(board, limit_me, game=game_token, info=chess.engine.INFO_ALL)
                 except (chess.engine.EngineError, chess.engine.EngineTerminatedError, TimeoutError) as e:
@@ -303,14 +323,26 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
                     break
                 ours.append((board.ply(), fen, move, board.san(move), number))
                 board.push(move)
+                if clock:   # take the think time Moodfish logged off its simulated clock
+                    row, log_pos = _last_row(log_path, log_pos, fen)
+                    my_ms = my_ms - float((row or {}).get("think_ms") or 0) + inc_ms
+                    if my_ms <= 0:
+                        rec["termination"] = "time forfeit"
+                        break
             elif rec["opp_kind"] == "maia":
                 their_fen, their_number, their_ply = board.fen(), board.fullmove_number, board.ply()
                 their_move = maia.move(board, spec["opp_elo"], maia_rng)
                 theirs.append((their_ply, their_fen, their_move, their_number))
                 board.push(their_move)
             else:
+                t_opp = time.perf_counter()
                 board.push(opp.play(board, limit_opp, game=game_token).move)
+                if clock:
+                    opp_ms = max(1.0, opp_ms - 1000 * (time.perf_counter() - t_opp) + inc_ms)
 
+        if clock:
+            rec["clock"] = {"initial_ms": clock["initial_ms"], "inc_ms": clock["inc_ms"], "end_ms": max(0.0, my_ms),
+                            "flagged": rec.get("termination") == "time forfeit"}
         judge = _popen(str(sf))
         judge.configure({"Threads": 1, "Hash": 64})
         _finish_result(rec, board, our_color, spec, judge)
@@ -354,9 +386,32 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
     return rec
 
 
+def _last_row(path: Path, pos: int, fen: str) -> tuple[dict | None, int]:
+    """The decision-log row for the move just played (read from where the last read stopped)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            f.seek(pos)
+            text = f.read()
+            pos = f.tell()
+    except OSError:
+        return None, pos
+    found = None
+    for line in text.splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if r.get("fen") == fen:
+            found = r
+    return found, pos
+
+
 def _finish_result(rec, board, our_color, spec, judge) -> None:
     if rec.get("termination") in ("engine error", "illegal move"):
         rec["result"] = "error"
+        return
+    if rec.get("termination") == "time forfeit":   # a flag loses unless the opponent cannot mate (FIDE rule; not checked here)
+        rec["result"], rec["adjudicated"] = "loss", False
         return
     outcome = board.outcome(claim_draw=True)
     if outcome is not None:

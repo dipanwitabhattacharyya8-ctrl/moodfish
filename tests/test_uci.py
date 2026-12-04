@@ -269,9 +269,10 @@ def test_move_log_carries_session_and_pending_labels(tmp_path):
     for key in ("session_index", "game_in_session", "session_form_elo", "fatigue_cp", "warmup_active",
                 "after_break", "game_seed", "budget"):
         assert key in event, key
-    for key in ("in_repertoire", "novelty_score", "candidate_set", "think_ms", "clock_remaining_ms",
-                "zeitnot_active", "long_think_fired"):
-        assert key in row and row[key] is None, key                    # filled in at milestone 3.5
+    for key in ("in_repertoire", "repertoire_system", "book_exit_reason", "novelty_score", "candidate_set_size",
+                "candidate_set", "think_ms", "clock_remaining_ms", "zeitnot_active", "long_think_fired"):
+        assert key in row, key                                         # A9's labels, on every move
+    assert row["think_ms"] is None and row["zeitnot_active"] is None   # no clock in `go`: no think time
     assert row["session_index"] == 1 and "consult_reason" in row
 
 

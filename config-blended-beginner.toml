@@ -1,0 +1,14 @@
+# The beginner preset with the milestone 3 outputs (blended book, repertoires, style, fitted think times).
+# Same overrides as config-beginner.toml.
+extends = 'config-blended.toml'
+
+[maia]
+base_elo = 1000
+
+[mate]
+find_mate_probability = 0.70
+
+[blunders]
+clean_game_chance = 0.2
+max = 4
+chance_per_move = 0.42
