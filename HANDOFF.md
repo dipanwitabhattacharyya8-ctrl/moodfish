@@ -1,3 +1,21 @@
+## Milestone 3.5 (4 Dec 2026): IN PROGRESS
+
+**State:** being built by a Claude Code session. If this section still says IN PROGRESS and nothing is running, the session stopped: carry on from the first unticked part.
+
+- [x] 1. Addendum P on main (d1f82d7), main merged into this branch (4143774).
+- [x] 2. The implementation notes the 4 Dec merge removed from the brief are back in `docs/IMPLEMENTATION_NOTES.md` (unchanged text).
+- [ ] 3. Clock times of dropped duplicates restored.
+- [ ] 4. Milestone 3.5 built.
+- [ ] 5. Unit tests, then the 10+0 reports for beginner, default and strong.
+- [ ] 6. Final report here.
+
+Choices made so far (the user reviews them afterwards):
+- The notes file keeps the old text as it was, with its headings moved up one level, under a short note that the brief wins where they differ.
+
+Implementation notes for milestones 1 to 3 and Addenda D, E1, I and L: `docs/IMPLEMENTATION_NOTES.md`.
+
+---
+
 ## Overnight 3-4 Dec 2026: brief fixes, merge, duplicate games removed, corpus rebuilt
 
 **State:** done, committed and pushed. Nothing is left running. Milestone 3.5 is still not started.
