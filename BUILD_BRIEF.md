@@ -1110,3 +1110,23 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 ### P5. The private site
 
 - N1 stands: Full power starts only from the PC. Nothing on the site changes.
+
+---
+
+## Addendum Q: fixes after milestone 3.5 (4 Dec 2026)
+
+> From the user, 4 Dec 2026, after the milestone 3.5 report. These supersede earlier text where they differ.
+
+### Q1. Time trouble gets its own slips
+
+- In time trouble, each move has a slip chance outside the per-game blunder count. It is set so that time-trouble moves blunder about 1.8 times as often as an average move (A3's multiplier).
+- The report counts these slips apart from the per-game blunders, so F3 is unchanged.
+- Why: since L1 the move limits are so loose that A3's widening barely changes anything, and Maia's rating knob is weak. That is also why N3 works through slips.
+
+### Q2. Safer mate misses
+
+- A missed mate (F1) may never be a move that Moodfish's own search rates at -10 pawns or worse. As before, it may never let the opponent mate.
+
+### Q3. Order
+
+- O5 left out milestone 3.6 (game review, Addendum K) by mistake; it stays in the plan. The order is 3.6, 4, 5.
