@@ -14,7 +14,8 @@ max = 1
 chance_per_move = 0.15
 
 # Q1: time-trouble slips, outside the per-game count, so time-trouble moves blunder about 1.8 times as often as an
-# average move (0.40% of judged moves in the first Q run: about 11 slips over 1,519 time-trouble moves). A roll that finds no move carries over to the
-# next time-trouble move; the chance comes from replaying the first Q run's time-trouble moves with that carry-over.
+# average move (0.40% of judged moves in the revised Q run: about 12 slips over 1,475 time-trouble moves). A roll that finds no move
+# carries over to the next time-trouble move, but only about 5% of carried attempts find one, so the chance comes from
+# replaying the revised Q run's time-trouble moves with that measured rate.
 [clock]
-zeitnot_slip_chance = 0.007
+zeitnot_slip_chance = 0.011

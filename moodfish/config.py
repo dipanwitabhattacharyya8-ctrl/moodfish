@@ -48,9 +48,10 @@ DEFAULTS: dict[str, Any] = {
         "zeitnot_share": 0.1,            # time trouble below this share of (starting clock + 40 increments)
         "zeitnot_quality_penalty_cp": 60,
         "zeitnot_blunder_multiplier": 1.8,   # Q1: the target, time-trouble moves blunder about this many times an average move...
-        "zeitnot_slip_chance": 0.04,         # ...reached by this slip chance per time-trouble move, outside the per-game count.
+        "zeitnot_slip_chance": 0.08,         # ...reached by this slip chance per time-trouble move, outside the per-game count.
                                              # A roll that finds no move carries over to the next time-trouble move. Set by
-                                             # replaying the first Q run's time-trouble moves (about 20% of attempts find a move).
+                                             # replaying the Q runs' time-trouble moves: about 20% of fresh rolls find a move,
+                                             # but only about 5% of carried-over attempts do (the position rarely changes enough).
         "zeitnot_cap_share": 0.15,       # A4: in time trouble, think at most this share of the clock...
         "zeitnot_jitter": 0.3,           # ...and the jitter collapses to this fraction
     },
