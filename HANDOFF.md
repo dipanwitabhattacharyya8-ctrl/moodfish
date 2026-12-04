@@ -1,3 +1,77 @@
+## Fixes after milestone 3.5 (Addendum Q, 4 Dec 2026)
+
+**State:** done, committed and pushed. Nothing is left running. The app, the site and the next-move page were not switched.
+
+**In short:**
+- Both fixes are in, and all 208 unit tests pass.
+- With 12 games at a time the reports run about 40% faster, and at least 6.6 GB of memory stayed free, so 12 is now the default.
+- `X:\moodfish-frozen-35` is made.
+- Time-trouble slips now happen, but for default and beginner they don't yet reach Q1's "about 1.8 times an average move": they reach 1.4 and 1.2 times. Strong is above it (3.6 times, on few moves).
+
+### What was done
+1. **Addendum Q on main** (e6c27f3): Q1 slips, Q2 safer mate misses, Q3 milestone 3.6 stays in the plan (the order is 3.6, 4, 5). Q is in CLAUDE.md's list. Main is merged into this branch.
+2. **Engine** (50bc4ac, f8b8106, 82c339d), with 8 new tests (208 in all):
+   - **Q1:** in time trouble, a second roll can make a "slip". It is found the same way as a blunder and starts tilt, but it doesn't use up the game's blunder count. The report counts slips apart, so the F3 checks are unchanged. A3's ×1.8 on the per-game dice is gone; 1.8 is now Q1's target.
+   - **Q2:** a deliberate mate miss is never a move Moodfish's own search rates at -10 pawns or worse.
+   - Found while testing the frozen copy, and fixed:
+     - The repertoire's novelty lists are now built in the background, so the first move out of the book doesn't wait for them.
+     - A unit test could read a fitted think-time file from whatever folder it ran in. It no longer can.
+3. **Reports** (10+0, seed 20261204, 200 games each, against today's 3.5 runs; `reports/addendum-q-comparison.md`; runs `reports\runs\*-q2-*`):
+
+| | Default (aim 1700) | Beginner (aim 1100) | Strong (aim 2300) |
+|---|---|---|---|
+| Strength, Maia's scale (3.5 → Q) | 1654 → 1660 | 1079 → 1079 | 2377 → 2377 |
+| Time-trouble moves that blunder or slip, vs an average move (Q1 aims at 1.8×) | 1.4× (2.2% vs 1.6%) | 1.2× (4.9% vs 4.2%) | 3.6× (1.4% vs 0.4%) |
+| Slips played (slip rolls) | 22 (108) | 57 (276) | 22 (47) |
+| Games with a per-game blunder (F3, unchanged) | 45% | 74% | 18.5% |
+| Run time (8 → 12 games at a time) | 17.1 → 10.8 min | 18.8 → 10.5 min | 15.4 → 9.5 min |
+
+**What passed:**
+- No errors.
+- Strength is unchanged and inside the aims.
+- F3 is unchanged, as Q1 wants.
+- Q2: no deliberate miss was rated at -10 pawns or worse. In beginner and strong no miss let the opponent mate.
+- Every other A11 check is as in the 3.5 runs.
+
+**What didn't pass, and what I'd fix:**
+- **Q1 falls short for default and beginner.**
+  - In time trouble (mostly endgames) only 20-30% of slip rolls find a losing move in the 1.5-5 pawn range that doesn't allow mate.
+  - My first chances assumed the middlegame blunder rolls' 40-60% and fell well short (0.7-0.8×). I re-measured and raised them once: default 0.10, beginner 0.25, strong 0.035.
+  - The rate is still noisy (22-57 slips per run).
+  - *Fix (your call):* raise the chances again (about 0.13 for default and 0.37 for beginner), or let a slip roll that finds no move carry over to the next time-trouble move. The carry-over is steadier.
+- **Default: 1 deliberate mate miss still let the opponent mate** (F1 fail).
+  - Moodfish's own search rated that move at about -6.7 pawns, so Q2's -10 floor allowed it; the judge's deeper search found a forced mate.
+  - *Fix (your call):* a higher floor (for example -5 pawns), or a deeper check of mate misses.
+- **Clock conservation** is a warn for default: 20% left, just under the target band's edge (20.2-24.7%).
+- **Unchanged:**
+  - "games within a session go together" (N3's job; strong moved from fail to warn by chance);
+  - beginner's mate test (fail, as before).
+
+**CPU (P1, C9):**
+- 12 games at a time raised average CPU use from about 25% to 32% and cut run time by about 40%.
+- Free memory never went below 6.6 GB (the bar was about 4 GB), so 12 is the default now: 3 per 8 CPU threads.
+
+4. **Frozen copy `X:\moodfish-frozen-35`** from 82c339d, made like frozen-l5:
+   - git archive, its own `.venv` (chess from the local wheels, pytest from PyPI, about 2 MB), and its own copies of `blend_book.json`, `style.toml` and `think_time.json`;
+   - Maia read from the main project; only `config.toml` differs.
+   - See `FROZEN.txt` there. Engine: `X:\moodfish-frozen-35\.venv\Scripts\moodfish.exe`.
+   - Its tests: 204 of 208 pass.
+     - Two failures assume the small sample book, as in frozen-l5.
+     - Two integration tests fail because a cold start that sends `go` without `isready` takes about 2.7 s before `stop` is answered (frozen-l5: 1.9 s, just under the test's 2 s): Maia's start-up and the book load come first.
+     - After `isready`, which the app and GUIs send, `stop` is answered at once (measured).
+     - *Fix (your call):* do the start-up work in the search thread, so `stop` can cut it short.
+
+### Choices I made
+- **Slip chance per preset:** 1.8 × the average judged move's per-game blunder rate, divided by the share of slip rolls that find a move in time trouble.
+- **Slips in the report:** kind `slip`, counted with blunders for accuracy and the time-trouble check, but not in F3, the blunder-phase check or the session checks.
+- **Time-trouble check (A11):** it now compares with an average move, as Q1 does, not with moves outside time trouble.
+- **Slip randomness:** slips draw from a new seeded stream (`slip`), which leaves every other stream as it was.
+- **Q3's wording:** I added "the order is 3.6, 4, 5" to Q3.
+- **The rerun script:** my first rerun script switched only default to 12 workers. Beginner and strong then ran at 8 workers with the first slip chances. Those runs are kept and labelled `*-first-slip-chances*`; the `*-q2-*` runs are the final ones.
+- **An aborted run:** one rerun was stopped partway and its folders are labelled `ABORTED`. Ending it needed a kill of my own process tree by its ID; a broad kill was refused, rightly.
+
+---
+
 ## Milestone 3.5 (4 Dec 2026): repertoire, clock, think times, novelty, candidate set
 
 **State:** done, committed and pushed on milestone-1-core-engine. Nothing is left running. The app, the site, the next-move page and the frozen copies were not touched. Waiting for the user's review.
