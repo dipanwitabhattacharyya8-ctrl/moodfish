@@ -133,8 +133,36 @@ def _popen(stockfish: str, retries: int = 2) -> chess.engine.SimpleEngine:
             time.sleep(1.0 + attempt)
 
 
+ENGINE_COMMIT_MB = 250   # about what one Stockfish (network, tables, 32 MB hash) asks Windows to reserve
+
+
+def free_commit_mb() -> float | None:
+    """Memory Windows can still promise to programs (commit), in MB; None elsewhere."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+    st = MEMORYSTATUSEX()
+    st.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+        return None
+    return st.ullAvailPageFile / 2**20
+
+
 def default_workers() -> int:
-    return max(1, (os.cpu_count() or 2))
+    """K2: one engine per CPU core, but no more than half the free commit allows, so a review never runs Windows
+    out of memory (with a local narrator model loaded, commit can be short)."""
+    n = max(1, os.cpu_count() or 2)
+    commit = free_commit_mb()
+    if commit is not None:
+        n = min(n, max(2, int(commit * 0.5 / ENGINE_COMMIT_MB)))
+    return n
 
 
 def analyse_positions(stockfish: str, boards: list[chess.Board], depth: int = DEPTH, workers: int | None = None,

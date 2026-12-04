@@ -14,7 +14,8 @@ import chess.pgn
 
 from moodfish.book import Book
 from moodfish.review import patterns as pat
-from moodfish.review.judge import (DEPTH, Eval, analyse_moves, analyse_positions, game_accuracy, win_percent)
+from moodfish.review.judge import (DEPTH, Eval, analyse_moves, analyse_positions, default_workers, game_accuracy,
+                                   win_percent)
 
 INACCURACY, MISTAKE, BLUNDER = 5.0, 10.0, 15.0     # R1: win% points (Lichess's 0.1 / 0.2 / 0.3 on -1..+1)
 CLASS_ORDER = ["blunder", "mistake", "inaccuracy"]
@@ -343,7 +344,7 @@ def build_review(pgn_text: str, stockfish: str, *, maia=None, book: Book | None 
                 total += p
             jobs.append((m, board, probs, cand, total))
         scored = analyse_moves(stockfish, [(board, cand) for _, board, _, cand, _ in jobs], depth=depth,
-                               workers=min(len(jobs), workers or 4))
+                               workers=min(len(jobs), workers or 4, default_workers()))
         found_scores = {job[0]["ply"]: sc for job, sc in zip(jobs, scored)}
         for m, board, probs, cand, total in jobs:
             scores = found_scores.get(m["ply"], {})
