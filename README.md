@@ -85,6 +85,12 @@ with a plain-English summary:
 - Useful options: `--levels 1600,2000,2400` (Stockfish opponents), `--movetime 1` (seconds per Moodfish move),
   `--config config-strong.toml`, `--seed N`, `--no-tests`, `--compare-to <run folder>`, and
   `--engine-dir <folder>` to measure another checkout of Moodfish (for example an older git worktree).
+- `--clock 10+0` (milestone 3.5) gives Moodfish a simulated clock: its think times are taken off the clock and logged, but
+  nothing waits, so a run takes as long as before. In a real timed game (a GUI sending `go wtime ...`) Moodfish does take
+  its think time; the UCI option `SimulateTime` turns that off.
+- Milestone 3.5's think times come from the region games' clock times:
+  `.\.venv\Scripts\python.exe tools\fit_think_time.py` writes `data\think_time.json` (about 15 minutes; git-ignored),
+  which `config-blended.toml` uses. Blended versions of the presets: `config-blended-beginner.toml`, `config-blended-strong.toml`.
 
 ## Tuning blunders offline
 

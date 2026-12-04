@@ -9,8 +9,9 @@
 - [ ] 5. Unit tests, then the 10+0 reports for beginner, default and strong.
 - [ ] 6. Final report here.
 
-Choices made so far (the user reviews them afterwards):
+Choices made so far (the user reviews them afterwards): see the "Milestone 3.5" section at the end of `docs/IMPLEMENTATION_NOTES.md`, plus:
 - The notes file keeps the old text as it was, with its headings moved up one level, under a short note that the brief wins where they differ.
+- The first think-time fit (all clocks together, mostly classical games with 30 s increments) made Moodfish spend a 10+0 clock too fast in a 12-game check (8% left at the end against the region players' 18% in rapid games). The fit is now per time-control class (blitz, rapid, classical) and play uses the class of the game's clock.
 
 Implementation notes for milestones 1 to 3 and Addenda D, E1, I and L: `docs/IMPLEMENTATION_NOTES.md`.
 

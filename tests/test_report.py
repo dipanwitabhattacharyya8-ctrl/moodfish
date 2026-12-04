@@ -422,7 +422,7 @@ def test_not_built_list_is_reported_and_fix_text_follows_d4():
     res = metrics.analyse([game(i, [move()] * 12, budget=1) for i in range(1, 9)], CFG, dict(META, games=8))
     names = " ".join(x["name"] for x in res["not_built"])
     assert "Seed sweep" in names and "Config consistency" in names and "strict session independence" in names
-    assert sum("milestone 3.5 or later" in x["status"] for x in res["not_built"]) >= 10
+    assert len(res["not_built"]) >= 8 and all(x["status"] in ("parked (Addenda J2 and P1)", "not built yet") for x in res["not_built"])
     fix = by_id(res)["clean"]["fix"]
     assert "chance_per_move" in fix and "when the game starts" not in fix
     res["meta"], res["verdict"] = dict(META, games=8), metrics.verdict(res["checks"])

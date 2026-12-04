@@ -4,7 +4,8 @@ Think times are shares of the time left, fitted from the region games' clock tim
 data/think_time.json) and scaled to the game's clock. "Time left" counts the increments still to come
 (`future_increment_moves` of them), so clocks with and without an increment compare.
 
-Each kind of move has its own log-normal share (P1, C6: log-normal jitter):
+Each kind of move has its own log-normal share (P1, C6: log-normal jitter), fitted per time-control class (blitz,
+rapid, classical) where there are enough moves, since the classes spend their time differently:
     book                 a move played from memory (in the repertoire)
     exit                 the first `exit_moves` own moves after leaving the repertoire
     <phase>-<level>      any other move, by phase and complexity level (low / mid / high, P2)
@@ -24,6 +25,13 @@ from pathlib import Path
 from statistics import NormalDist
 
 LEVELS = ("low", "mid", "high")
+MIN_CLASS_CELL = 200   # a time-control class's own cell is used only with at least this many moves behind it
+
+
+def clock_class(start_ms: float, inc_ms: float) -> str:
+    """Lichess's classes by estimated game time (initial + 40 x increment): 10+0 is rapid."""
+    est = (start_ms + 40 * inc_ms) / 1000
+    return "bullet" if est < 180 else "blitz" if est < 480 else "rapid" if est < 1500 else "classical"
 _NORMAL = NormalDist()
 
 
@@ -61,6 +69,8 @@ def load_fit(cfg: dict, base_dir: Path | None) -> dict:
             fit.update(measure=data["measure"], cuts=list(data["cuts"]), source=str(p.name))
             fit["cells"] = {**fit["cells"], **{k: {"mu": v["mu"], "sigma": v["sigma"]} for k, v in data["cells"].items()}}
             fit["end_fraction"] = data.get("end_fraction")
+            fit["cells_by_class"] = {c: {k: v for k, v in cells.items() if v.get("n", 0) >= MIN_CLASS_CELL}
+                                     for c, cells in (data.get("cells_by_class") or {}).items()}
             fit["future_increment_moves"] = data.get("future_increment_moves", t["future_increment_moves"])
     return fit
 
@@ -82,12 +92,13 @@ def zeitnot_threshold_ms(k: dict, start_ms: float, inc_ms: float) -> float:
 
 
 def think_ms_for(cfg: dict, fit: dict, cell: str, clock_ms: float, inc_ms: float, zeitnot: bool,
-                 rng: random.Random, allow_long: bool) -> Think:
+                 rng: random.Random, allow_long: bool, tc_class: str | None = None) -> Think:
     """A4: think_ms = share x time left (incl. increments to come), the share drawn from the cell's log-normal.
     Long think (A4): with `long_think_probability`, the share comes from the top decile instead.
     Time trouble (A3): at most `zeitnot_cap_share` of the clock, and the jitter shrinks by `zeitnot_jitter`."""
     t, k = cfg["timing"], cfg["clock"]
-    c = fit["cells"].get(cell) or fit["cells"]["middlegame-mid"]
+    own = (fit.get("cells_by_class") or {}).get(tc_class or "", {})
+    c = own.get(cell) or fit["cells"].get(cell) or fit["cells"]["middlegame-mid"]
     mu, sigma = c["mu"], c["sigma"]
     effective = clock_ms + fit.get("future_increment_moves", t["future_increment_moves"]) * inc_ms
     long_think = allow_long and not zeitnot and rng.random() < t["long_think_probability"]

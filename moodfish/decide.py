@@ -33,7 +33,7 @@ from moodfish.book import Book
 from moodfish.mood import Mood
 from moodfish.phase import detect_phase
 from moodfish.repertoire import Repertoire, RepertoireState
-from moodfish.timing import Think, complexity_level, complexity_value, think_ms_for, zeitnot_threshold_ms
+from moodfish.timing import Think, clock_class, complexity_level, complexity_value, think_ms_for, zeitnot_threshold_ms
 
 MATE_SCORE = 100_000
 BLUNDER_CAP = 1000
@@ -235,7 +235,8 @@ class _Ctx:
         if not self.timing or self.think is not None:
             return
         self.think = think_ms_for(self.cfg, self.fit, cell, self.clock.remaining_ms, self.clock.inc_ms, self.zeitnot,
-                                  self.game.streams["timing"], allow_long)
+                                  self.game.streams["timing"], allow_long,
+                                  clock_class(self.game.clock_start_ms, self.clock.inc_ms))
 
     def finish(self, d: Decision) -> None:
         if self.timing:

@@ -187,3 +187,41 @@
   `session_form_sd_elo` is 100. Over 600 games form reached the logged rating (r +0.66) and limit (r -0.57), but not play: within-session r +0.06 at spread 100 and +0.02 at 150 (target above 0.2). **To settle with the user:** let form show by a tighter limit table around the playing range (stronger play, so lower base ratings or ramp), or give form another channel.
 - **L4:** exception rows for Japan and South Korea were added from web lookups (FIDE's transfer list was not reachable); remaining flagged players are listed in `data/players_exceptions.csv`. Upper-bound error: Japan 1.6%, South Korea 3.7%.
 - **L5:** blunder roll rates: default 0.30, beginner 0.42, strong 0.15. The default run is `reports/baseline-before-3.5`. To settle with the user: strong measures 2423 against an aim of 2300 (lever: lower base or the endgame ramp, milestone 5).
+
+
+## Milestone 3.5 (4 Dec 2026): how it was built
+
+Built as Addendum J3 keeps it, with Addendum P's decisions. Choices made while building (the user reviews them):
+
+- **Repertoire (A2), `moodfish/repertoire.py`.** A system is a line tree inside the blended book: at the player's own
+  moves one memorised move (picked once per player and position, weighted by the region players' counts), at the
+  opponent's moves every book reply. White's systems start with different first moves. The player seed comes from
+  `repertoire.player` (default "moodfish"), not from the game seed, so the same player keeps its repertoire in every
+  game and every app start. `consistent = true` (the default) always uses the first system of each colour. Each line's
+  memory depth (6-15 plies from the start) is fixed per player and named by the game's first four plies.
+  - In-book errors (`in_book_error_rate` 5%) start from each side's second move: nobody forgets their first move, and
+    A11's "the first move as White is identical" would fail otherwise.
+  - Leaving the repertoire is logged as `deviation` (the opponent's move is not in the book), `memory_end` (the line's
+    depth is reached) or `memory_slip` (the player's own in-book error left the line). The third reason is new.
+- **Novelty (A6, J3).** Only the distance from the repertoire lines: the fewest pawn squares (white and black pawns)
+  that differ from any position on the player's lines for this game's system, divided by 8 (`novelty_scale`), at most 1.
+- **Complexity (P2).** Read from Maia at a fixed reference rating (2000, both sides), so it is a property of the position and
+  the three levels hold a third of the region games' positions in play too. Costs one extra Maia call per move out of book.
+- **Think times (A4, P4).** A share of "time left", which counts the increments still to come (20 moves' worth) and any
+  time-control bonus still to come, so classical clocks with increments transfer to 10+0. One log-normal per cell:
+  `book`, `exit` (the first 3 own moves after leaving the repertoire), and phase x complexity level. A4's eval-swing term
+  is not used (the fit does not include it). A long think (4%) draws from the top decile and then plays the least likely
+  move of the considered set that is inside the limit.
+- **Clock (A3).** Time trouble below 10% of (the starting clock + 40 increments), scaled to the clock rather than A8's fixed
+  60 s; then the think is capped at 15% of the clock, the jitter shrinks to 30%, the limit widens by 60 cp and the
+  blunder chance is multiplied by 1.8. A8's `long_think_threshold_ms` is not used: the top decile scales with the clock.
+  A7's post-exit blunder spike is not built (J3 does not list it).
+- **Candidate set (A5, D4, I3, L1).** Drawn before the blunder roll. A blunder is a losing move inside the set first;
+  otherwise Maia's most likely losing move (H3), then a glance candidate, swapped in for the set's least likely move
+  (`candidate_set_source`: `maia`, `maia_swap` or `glance_swap`; D4 named only `maia` and `glance_swap`). A11's
+  "chosen move in the set" covers normal moves and blunders; book moves, forced moves, forced mates, F1's mate misses
+  (still Maia's top non-mating moves, H2) and I3's fallbacks are counted apart.
+- **Search time.** Stockfish's budget is never longer than 80% of the think time, so a quick move gets a quick search.
+- **Real time (P4).** With `go wtime/btime`, the engine waits until the think time is up (`stop` sends the move at once);
+  the UCI option `SimulateTime` turns that off. The test report sets it and keeps the clock itself (`--clock 10+0`);
+  a flag (clock at 0) loses the game.

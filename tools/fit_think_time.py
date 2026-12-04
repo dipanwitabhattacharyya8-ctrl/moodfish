@@ -16,7 +16,9 @@ data/think_time.json (git-ignored: it is built from the games, Addendum G):
 - How much of the whole time budget players have left when the game ends, per time-control class (A11's clock
   conservation check).
 
-Regions are weighted equally: the same number of games is sampled from each region (fewer where a region has fewer).
+Regions are weighted equally: the same number of games is sampled from each region and time-control class (blitz,
+rapid, classical; fewer where a region has fewer). Cells are fitted over all games and per class; play uses the class
+of the game's clock (10+0 is rapid), as the classes spend their time differently.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ import re
 import sys
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -149,6 +151,22 @@ def side_moves(rec: dict, book: Book):
     return out
 
 
+CLASSES = ("blitz", "rapid", "classical")
+
+
+def game_class(rec: dict) -> str:
+    """The game's time-control class, from its TimeControl tag, or from its clock times when the tag is missing."""
+    initial, inc, _ = parse_tc(rec.get("tc", ""))
+    own = [c for c in rec["clocks"][0::2] if c is not None]
+    if not own:
+        return "unknown"
+    if inc is None:
+        inc = infer_increment(own)
+    if initial is None or own[0] > initial + inc + 60:
+        initial = math.ceil(own[0] / 60) * 60
+    return tc_class(initial, inc)
+
+
 def ranks(xs: list[float]) -> list[float]:
     order = sorted(range(len(xs)), key=xs.__getitem__)
     r = [0.0] * len(xs)
@@ -183,7 +201,9 @@ def quantile(sorted_xs: list[float], q: float) -> float:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--games-per-region", type=int, default=600)
+    ap.add_argument("--games-per-class", type=int, default=300,
+                    help="games sampled per region and per time-control class (blitz, rapid, classical)")
+    ap.add_argument("--row-share", type=float, default=0.5, help="share of each game's moves read by Maia (the slow part)")
     ap.add_argument("--workers", type=int, default=12)
     ap.add_argument("--seed", type=int, default=20261204)
     ap.add_argument("--out", default=str(REPO / "data" / "think_time.json"))
@@ -205,23 +225,25 @@ def main() -> int:
     for reg in REGIONS:
         games = sorted(by_region[reg], key=lambda r: r["id"])
         rng.shuffle(games)
-        n = 0
+        n = Counter()
         for g in games:
-            if n >= args.games_per_region:
-                break
-            if g["id"] in seen:
+            cls = game_class(g)
+            if cls not in CLASSES or n[cls] >= args.games_per_class or g["id"] in seen:
                 continue
             seen.add(g["id"])
             picked.append(g)
-            n += 1
+            n[cls] += 1
+        print(f"  {reg}: {dict(n)}", flush=True)
     print(f"{len(picked)} games sampled ({time.time() - started:.0f} s)", flush=True)
 
     rows, ends = [], []
     for g in picked:
         for side_rows, end in side_moves(g, book):
-            rows += side_rows
+            for r in side_rows:
+                r["cls"] = end["cls"]
+            rows += [r for r in side_rows if rng.random() < args.row_share]
             ends.append(end)
-    print(f"{len(rows):,} region-player moves, {sum(r['share'] is not None for r in rows):,} with a think time", flush=True)
+    print(f"{len(rows):,} region-player moves read, {sum(r['share'] is not None for r in rows):,} with a think time", flush=True)
 
     # Maia's chances at the reference rating for every move's position (complexity), in parallel sidecars.
     local = threading.local()
@@ -272,20 +294,23 @@ def main() -> int:
     def level(v):
         return "low" if v < cuts[0] else "mid" if v < cuts[1] else "high"
 
-    cells = defaultdict(list)
-    for r in timed:
-        cell = r["kind"] if r["kind"] in ("book", "exit") else f"{r['phase']}-{level(r[measure])}"
-        cells[cell].append(math.log(r["share"]))
-    fitted = {}
-    for cell, logs in sorted(cells.items()):
-        mu = sum(logs) / len(logs)
-        sd = math.sqrt(sum((x - mu) ** 2 for x in logs) / max(1, len(logs) - 1))
-        fitted[cell] = {"mu": round(mu, 4), "sigma": round(sd, 4), "n": len(logs),
-                        "median_share": round(math.exp(mu), 5),
-                        "median_s_at_10_0_full_clock": round(600 * math.exp(mu), 2)}
-    for phase in ("opening", "middlegame", "endgame"):
-        for lv in LEVELS:
-            fitted.setdefault(f"{phase}-{lv}", None)
+    def fit_cells(subset):
+        cells = defaultdict(list)
+        for r in subset:
+            cell = r["kind"] if r["kind"] in ("book", "exit") else f"{r['phase']}-{level(r[measure])}"
+            cells[cell].append(math.log(r["share"]))
+        fitted = {}
+        for cell, logs in sorted(cells.items()):
+            mu = sum(logs) / len(logs)
+            sd = math.sqrt(sum((x - mu) ** 2 for x in logs) / max(1, len(logs) - 1))
+            fitted[cell] = {"mu": round(mu, 4), "sigma": round(sd, 4), "n": len(logs),
+                            "median_share": round(math.exp(mu), 5),
+                            "median_s_at_10_0_full_clock": round(600 * math.exp(mu), 2),
+                            "mean_share": round(sum(math.exp(x) for x in logs) / len(logs), 5)}
+        return fitted
+
+    fitted = fit_cells(timed)
+    by_class = {c: fit_cells([r for r in timed if r["cls"] == c]) for c in CLASSES}
 
     by_cls = defaultdict(list)
     for e in ends:
@@ -298,17 +323,20 @@ def main() -> int:
     level_share = {lv: round(sum(1 for v in values if level(v) == lv) / len(values), 4) for lv in LEVELS}
     out = {
         "built": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(time.time() - started),
-        "games": len(picked), "games_per_region": args.games_per_region, "seed": args.seed,
+        "games": len(picked), "games_per_class": args.games_per_class, "row_share": args.row_share, "seed": args.seed,
         "moves": len(rows), "moves_with_think_time": len(timed),
         "reference_elo": REFERENCE_ELO, "future_increment_moves": FUTURE_INC_MOVES, "exit_moves": EXIT_MOVES,
         "measure": measure, "rho": rho, "cuts": [round(c, 5) for c in cuts], "level_share": level_share,
-        "cells": {k: v for k, v in fitted.items() if v is not None},
+        "cells": fitted,
+        "cells_by_class": by_class,
         "end_fraction": end_fraction,
         "tc_classes": {c: sum(1 for e in ends if e["cls"] == c) for c in ("bullet", "blitz", "rapid", "classical")},
         "tc_from_tag": sum(1 for e in ends if e["tc_from_tag"]), "sides": len(ends),
     }
     Path(args.out).write_text(json.dumps(out, indent=1), encoding="utf-8")
-    print(json.dumps({k: v for k, v in out.items() if k not in ("rho",)}, indent=1))
+    print(json.dumps({k: v for k, v in out.items() if k not in ("rho", "cells_by_class")}, indent=1))
+    for c, cells in by_class.items():
+        print(c, {k: (v["median_s_at_10_0_full_clock"], v["mean_share"], v["n"]) for k, v in cells.items()})
     print("rho:", json.dumps(rho))
     return 0
 
