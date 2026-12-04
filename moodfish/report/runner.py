@@ -45,7 +45,10 @@ LOG_FIELDS = ("blunder_roll", "blunder_fired", "blunder_reason", "blunder_note",
               "think_ms", "clock_before_ms", "clock_remaining_ms", "zeitnot_active", "long_think_fired",
               "limit_novelty_cp", "limit_zeitnot_cp", "slip_roll", "slip_fired", "slip_reason",
               # Addendum Q, revised: a carried-over slip roll (Q1) and misses the deeper check turned down (Q2)
-              "slip_carried", "mate_miss_deep_rejected")
+              "slip_carried", "mate_miss_deep_rejected",
+              # Addendum S: resign and draw-seeking (S1), blind spots (S2), misclicks (S3)
+              "own_win_pct", "low_streak", "resign_roll", "resign", "draw_seek", "blind_spot", "blunder_fit", "blunder_themes",
+              "misclick_roll", "misclick", "misclick_intended", "misclick_intended_kind", "misclick_loss_cp", "misclick_reason")
 
 
 class MaiaOpponent:
@@ -318,6 +321,10 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
                     rec["errors"].append(note)  # Moodfish's own "info string error: ..."
                 if dt > spec["movetime"] * 3 + 1.0:
                     rec["slow_moves"] += 1
+                if note.strip() == "resign":   # S1: Moodfish resigns instead of playing the move it sent
+                    rec["termination"] = "resignation"
+                    rec["resign_ply"], rec["resign_fen"] = board.ply(), board.fen()
+                    break
                 move = res.move
                 if move is None or move not in board.legal_moves:
                     rec["errors"].append(f"ply {board.ply()}: illegal or missing move {move}")
@@ -373,6 +380,9 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
             rec["moves"] = _grade_moves(rec, ours, our_color, judge, spec, move_rows)
             rec["book_exit"] = book_exit(move_rows, spec)
             rec["opp_moves"] = _grade_opponent(theirs, not our_color, judge, spec)
+            if rec.get("resign_fen"):   # S1: how lost was the position Moodfish resigned, by the judge?
+                info = judge.analyse(chess.Board(rec["resign_fen"]), chess.engine.Limit(depth=spec["judge_depth"]))
+                rec["resign_eval_cp"] = _cp(info["score"], our_color)
     except Exception as e:
         rec["errors"].append(f"grading: {type(e).__name__}: {e}")
     finally:
@@ -411,6 +421,9 @@ def _last_row(path: Path, pos: int, fen: str) -> tuple[dict | None, int]:
 def _finish_result(rec, board, our_color, spec, judge) -> None:
     if rec.get("termination") in ("engine error", "illegal move"):
         rec["result"] = "error"
+        return
+    if rec.get("termination") == "resignation":
+        rec["result"], rec["adjudicated"] = "loss", False
         return
     if rec.get("termination") == "time forfeit":   # a flag loses unless the opponent cannot mate (FIDE rule; not checked here)
         rec["result"], rec["adjudicated"] = "loss", False
@@ -475,10 +488,12 @@ def _grade_moves(rec, ours, our_color, judge, spec, rows) -> list[dict]:
 
         mate_info = {"mate_pos": False, "saw_mate": False, "mate_kept": None, "allows_mate": None}
         loss12, rejudged = 0, False
+        judge_best = None
         if board.legal_moves.count() == 1:
             best_cp = played_cp = 0
         else:
             best_cp, played_cp, best, loss12, rejudged = judge_move(judge, board, move, our_color, depth)
+            judge_best = best["pv"][0].uci() if best.get("pv") else None
             mate_info = _mate_check(judge, board, move, our_color, best, row, depth)
         # I5: every moment Moodfish saw a forced mate is labelled by the depth-20 verdict on the move it played.
         mate_label = (("mate_kept" if mate_info["mate_kept"] else "mate_lost")
@@ -487,6 +502,7 @@ def _grade_moves(rec, ours, our_color, judge, spec, rows) -> list[dict]:
             **mate_info, "mate_label": mate_label, "loss12": loss12, "rejudged": rejudged,
             "ply": ply, "number": number, "san": san, "uci": move.uci(), "fen": fen,
             "best_cp": best_cp, "played_cp": played_cp, "loss": max(0, best_cp - played_cp),
+            "judge_best": judge_best,
             "kind": row.get("kind") if row else None,
             "phase": row.get("phase") if row else None,
             "tilt": row.get("tilt", 0.0) if row else 0.0,

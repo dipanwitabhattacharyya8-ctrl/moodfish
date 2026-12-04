@@ -17,6 +17,8 @@ Stockfish judges moves; Maia says how likely a human at the current level is to 
 - Think times (A4, P2-P4): a share of the time left, drawn from a log-normal per kind of move (book, the moves just
   after leaving the book, and phase x complexity), with A4's long think, which then plays the least likely move of
   the set that is inside the limit.
+- Addendum S: resigning a hopeless game and leaning towards level moves in a balanced one (S1), a per-game blind
+  spot that a fired blunder prefers to fit (S2), and the rare misclick: a neighbouring move by the same piece (S3).
 
 Without Maia, a stand-in prior is used: a softmax over Stockfish's candidates whose temperature depends on the
 current Elo.
@@ -34,6 +36,7 @@ import chess
 import chess.engine
 
 from moodfish.book import Book
+from moodfish.config import THEMES
 from moodfish.mood import Mood
 from moodfish.phase import detect_phase
 from moodfish.repertoire import Repertoire, RepertoireState
@@ -95,6 +98,11 @@ class Game:
     rep: RepertoireState = field(default_factory=RepertoireState)   # A2: in the repertoire, or out since when and why
     clock_start_ms: float | None = None   # the most our clock has shown this game: the starting clock, near enough
     slip_pending: bool = False   # Q1: a fired slip roll that found no move, carried over to the next time-trouble move
+    blind_spot: str | None = None   # S2: this game's theme, or None for a game without one
+    low_streak: int = 0             # S1: Moodfish's own moves in a row at or below the resign win%
+    resign_roll: bool | None = None # S1: the game's one resign roll (None until the condition first holds)
+    resigned: bool = False          # S1: `info string resign` was sent (once a game)
+    misclicks: int = 0              # S3: misclicks played this game
 
 
 @dataclass
@@ -113,6 +121,91 @@ class Decision:
     window: float | None = None
     candidate: Candidate | None = None
     details: dict = field(default_factory=dict)
+
+
+def win_pct(cp: float) -> float:
+    """Lichess's win% (0-100) for a centipawn score from the mover's point of view, capped at +-1000 as Lichess does."""
+    cp = max(-BLUNDER_CAP, min(BLUNDER_CAP, cp))
+    return 50 + 50 * (2 / (1 + math.exp(-0.00368208 * cp)) - 1)
+
+
+def roll_blind_spot(cfg: dict, rng: random.Random) -> str | None:
+    """S2: one theme for this game, with chance `blind_spot.game_chance`; None otherwise. Two draws, always, so the
+    stream's later use is the same whatever the outcome."""
+    bs = cfg["blind_spot"]
+    themed = rng.random() < bs["game_chance"]
+    theme = bs["themes"][int(rng.random() * len(bs["themes"])) % len(bs["themes"])]
+    return theme if themed else None
+
+
+def blunder_themes(board: chess.Board, cand: "Candidate") -> list[str]:
+    """S2: which blind-spot themes a losing move fits, judged mostly from the opponent's main reply (the search line).
+
+    king_safety: the reply gives check, or the move is a shelter pawn (on the king's file or next to it, one or two ranks
+                 in front of the king).
+    loose_pieces: the reply captures a piece (not a pawn) that nothing of ours defends.
+    forks: after the reply, the piece that moved attacks two or more of our pieces other than pawns (the king counts).
+    pawn_greed: the move takes a pawn."""
+    color, move = board.turn, cand.move
+    fits = []
+    after = board.copy(stack=False)
+    after.push(move)
+    reply = cand.pv[1] if len(cand.pv) > 1 and cand.pv[1] in after.legal_moves else None
+    king = board.king(color)
+    shelter = False
+    if king is not None and board.piece_type_at(move.from_square) == chess.PAWN:
+        ahead = (chess.square_rank(move.from_square) - chess.square_rank(king)) * (1 if color == chess.WHITE else -1)
+        shelter = abs(chess.square_file(move.from_square) - chess.square_file(king)) <= 1 and 1 <= ahead <= 2
+    if shelter or (reply is not None and after.gives_check(reply)):
+        fits.append("king_safety")
+    if reply is not None and after.is_capture(reply) and not after.is_en_passant(reply):
+        victim = after.piece_at(reply.to_square)
+        if (victim is not None and victim.color == color and victim.piece_type not in (chess.PAWN, chess.KING)
+                and not after.attackers(color, reply.to_square)):
+            fits.append("loose_pieces")
+    if reply is not None:
+        later = after.copy(stack=False)
+        later.push(reply)
+        hit = [s for s in later.attacks(reply.to_square)
+               if (pc := later.piece_at(s)) is not None and pc.color == color and pc.piece_type != chess.PAWN]
+        if len(hit) >= 2:
+            fits.append("forks")
+    if board.is_capture(move) and (board.is_en_passant(move) or board.piece_type_at(move.to_square) == chess.PAWN):
+        fits.append("pawn_greed")
+    return fits
+
+
+def misclick_moves(board: chess.Board, move: chess.Move) -> list[chess.Move]:
+    """S3: the legal neighbouring moves by the same piece: the other knight jumps (nearest to the intended square
+    first), the squares next to the intended one on a slider's line, one pawn step instead of two. Kings, castling and
+    other pawn moves have none."""
+    piece = board.piece_at(move.from_square)
+    if piece is None or board.is_castling(move):
+        return []
+    same = [m for m in board.legal_moves if m.from_square == move.from_square and m != move
+            and m.promotion == move.promotion and not board.is_castling(m)]
+    if piece.piece_type == chess.PAWN:
+        if abs(chess.square_rank(move.to_square) - chess.square_rank(move.from_square)) != 2:
+            return []
+        step = move.from_square + (8 if piece.color == chess.WHITE else -8)
+        return [m for m in same if m.to_square == step]
+    if piece.piece_type == chess.KNIGHT:
+        if not same:
+            return []
+        near = min(chess.square_distance(m.to_square, move.to_square) for m in same)
+        return [m for m in same if chess.square_distance(m.to_square, move.to_square) == near]
+    if piece.piece_type in (chess.BISHOP, chess.ROOK, chess.QUEEN):
+        df = chess.square_file(move.to_square) - chess.square_file(move.from_square)
+        dr = chess.square_rank(move.to_square) - chess.square_rank(move.from_square)
+        n = max(abs(df), abs(dr))
+        sf, sr = (df > 0) - (df < 0), (dr > 0) - (dr < 0)
+        out = []
+        for k in (n - 1, n + 1):
+            f, r = chess.square_file(move.from_square) + sf * k, chess.square_rank(move.from_square) + sr * k
+            if k >= 1 and 0 <= f < 8 and 0 <= r < 8:
+                out += [m for m in same if m.to_square == chess.square(f, r)]
+        return out
+    return []
 
 
 def candidates_from(infos: list[dict], turn: chess.Color) -> list[Candidate]:
@@ -217,7 +310,50 @@ def decide(
     ctx = _Ctx(board, game, cfg, clock, fit)
     d = _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_nodes, maia, repertoire, ctx)
     ctx.finish(d)
+    d.details.setdefault("blind_spot", game.blind_spot)
+    _misclick(board, game, cfg, grader, d, think_time, go_depth)
     return d
+
+
+def _misclick(board, game, cfg, grader, d: Decision, think_time, go_depth) -> None:
+    """S3: with a small chance per move (x3 on a quick move), the hand slips to a legal neighbouring move by the same
+    piece. Not before `min_ply`, at most `max_per_game` a game, only on book, normal and fallback moves (never on a
+    forced move, a mate, a mate miss, a blunder or a slip), and never onto a move that lets the opponent mate.
+    A fired roll with no such neighbour is logged and doesn't count."""
+    mc = cfg["misclick"]
+    eligible = (d.kind in ("book", "normal", "fallback") and board.ply() >= mc["min_ply"]
+                and game.misclicks < mc["max_per_game"] and mc["chance_per_move"] > 0)
+    if not eligible:
+        d.details["misclick_roll"] = None
+        return
+    think = d.details.get("think_ms")
+    chance = mc["chance_per_move"] * (mc["fast_multiplier"] if think is not None and think < mc["fast_think_ms"] else 1.0)
+    rng = game.streams["misclick"]
+    fired = rng.random() < chance
+    d.details["misclick_roll"] = fired
+    if not fired:
+        return
+    options = sorted(misclick_moves(board, d.move), key=lambda m: m.uci())
+    rng.shuffle(options)
+    if not options:
+        d.details["misclick_reason"] = "no_neighbour"
+        return
+    phase_depth = cfg["phases"]["depth"][d.phase]
+    depth = min(go_depth, phase_depth) if go_depth else phase_depth
+    limit = min(0.2, 0.2 * think_time) if think_time else None
+    scored = score_moves(board, options, grader, depth, limit)
+    safe = [m for m in options if m in scored and not scored[m].allows_mate]
+    if not safe:
+        d.details["misclick_reason"] = "unsafe" if scored else "not_scored"
+        return
+    chosen = scored[safe[0]]
+    intended, intended_kind = d.move, d.kind
+    game.misclicks += 1
+    game.last_expected = chosen.capped
+    d.details.update(misclick=True, misclick_intended=intended.uci(), misclick_intended_kind=intended_kind)
+    if d.candidate is not None:
+        d.details["misclick_loss_cp"] = d.candidate.capped - chosen.capped
+    d.move, d.kind, d.candidate = chosen.move, "misclick", chosen
 
 
 class _Ctx:
@@ -354,6 +490,19 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
             and game.last_expected - best.capped >= t["eval_drop_cp"]):
         mood.start_tilt(cfg, streams["tilt"])
 
+    # S1: resigning. Moodfish's own win% at or below the line for `resign_moves` of its moves in a row (a forced mate
+    # against counts as 0%), from `resign_min_ply`, with no forced mate for either side on the board: one roll a game.
+    oc = cfg["outcome"]
+    own_wp = win_pct(best.capped) if not best.keeps_mate else 100.0
+    game.low_streak = game.low_streak + 1 if own_wp <= oc["resign_win_pct"] else 0
+    resign = False
+    if (oc["resign_enabled"] and not game.resigned and game.low_streak >= oc["resign_moves"]
+            and board.ply() >= oc["resign_min_ply"] and not best.score.is_mate()):
+        if game.resign_roll is None:
+            game.resign_roll = streams["resign"].random() < oc["resign_chance"]
+        resign = game.resign_roll
+        game.resigned = resign
+
     # 4. Current level (after the possible tilt above), the limit, and the consult decision (D5).
     elo = current_elo(cfg, base_elo, phase, mood)
     sel = cfg["selection"]
@@ -371,7 +520,10 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
                "form_elo": round(mood.form_elo), "tilt": round(mood.tilt_factor(), 2),
                "warmup_cp": round(mood.warmup_cp, 1), "fatigue_cp": round(mood.fatigue_cp, 1),
                "blunders_left": mood.blunders_left, "consult": consult, "consult_reason": reason,
-               "candidates": [(c.move.uci(), c.cp) for c in cands]}
+               "candidates": [(c.move.uci(), c.cp) for c in cands],
+               "own_win_pct": round(own_wp, 1), "low_streak": game.low_streak, "resign_roll": game.resign_roll}
+    if resign:
+        details["resign"] = True
 
     # How a human at this level would choose.
     probs = None
@@ -386,9 +538,18 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
 
     # A5: the considered set, drawn before anything else uses it (I3/L1: Maia's odds x style weights).
     k = sel["candidate_set_size"]
+    # S1's draw-seeking: in a balanced position with no forced win, the moves Stockfish's search rates within
+    # `draw_level_cp` of level weigh `draw_weight` times more (only moves the main search scored are known).
+    level: set[chess.Move] = set()
+    lo, hi = oc["draw_win_pct"]
+    if oc["draw_weight"] != 1.0 and lo <= own_wp <= hi and not best.keeps_mate:
+        level = {c.move for c in cands if not c.score.is_mate() and abs(c.cp) <= oc["draw_level_cp"]}
+        details["draw_seek"] = len(level)
 
     def weight(m: chess.Move) -> float:
         w = (probs.get(m, 0.0) + 1e-6) * style_weight(cfg, board, m, phase)
+        if m in level:
+            w *= oc["draw_weight"]
         return w * cfg["veto"]["best_move_weight"] if m == best.move else w
 
     sampled = sample_distinct({m: weight(m) for m in probs}, k, streams["maia"]) if probs else []
@@ -412,7 +573,7 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
     for kind, rolled in (("blunder", fired), ("slip", slip_fired)):
         if not rolled:
             continue
-        search = find_blunder(board, cands, cfg, grader, think_time, depth, probs, sampled)
+        search = find_blunder(board, cands, cfg, grader, think_time, depth, probs, sampled, theme=game.blind_spot)
         found = search.found
         if found is not None:
             if kind == "blunder":
@@ -423,6 +584,8 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
             game.last_expected = found.capped
             details["loss_cp"] = details["own_loss_cp"] = best.capped - found.capped
             details["blunder_source"] = search.source
+            details["blunder_themes"] = blunder_themes(board, found)   # S2: every theme it fits, for the report's chance rate
+            details["blunder_fit"] = (game.blind_spot in details["blunder_themes"]) if game.blind_spot else None
             if sampled:   # D4: the blunder is in the set; a swap replaces the set's least likely move, so the size stays K
                 if found.move not in sampled:
                     low = min(sampled, key=lambda m: (weight(m), m.uci()))
@@ -487,6 +650,8 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
             continue
         w = math.exp(-(best.capped - c.capped) / temp)
         w *= style_weight(cfg, board, c.move, phase)
+        if c.move in level:
+            w *= oc["draw_weight"]
         if i == 0:
             w *= cfg["veto"]["best_move_weight"]
         if w > 0:
@@ -572,6 +737,7 @@ class BlunderSearch:
     maia_reason: str | None = None  # why Maia gave nothing, when the glance search was tried next
     glance_cp: int | None = None
     glance_best_cp: int | None = None
+    fit: bool | None = None         # S2: the move fits the game's blind spot (None: no blind spot)
 
 
 def score_moves(board: chess.Board, moves: list[chess.Move], grader: GraderLike, depth: int,
@@ -594,17 +760,27 @@ def find_blunder(
     depth: int,
     probs: dict | None = None,
     sampled: list[chess.Move] | None = None,
+    theme: str | None = None,
 ) -> BlunderSearch:
     """D4 from 3.5: a losing move inside the considered set first; then H3: Maia's most likely losing move, then the
-    glance candidates. The caller swaps a move from outside the set in for the set's least likely move."""
+    glance candidates. The caller swaps a move from outside the set in for the set's least likely move.
+
+    S2: with a blind spot, a losing move that fits the theme is preferred: one in the considered set, then one of
+    Maia's likely moves, before the usual pick; the glance stage (used only when Maia has nothing) prefers one too.
+    Whether a move is found at all doesn't change, so neither does the number of blunders."""
+    in_set = None
     if probs and sampled:
-        in_set = find_maia_blunder(board, cands, cfg, grader, think_time, depth, probs, only=sampled)
-        if in_set.found is not None:
+        in_set = find_maia_blunder(board, cands, cfg, grader, think_time, depth, probs, only=sampled, theme=theme)
+        if in_set.found is not None and (theme is None or in_set.fit):
             return in_set
-    maia_result = find_maia_blunder(board, cands, cfg, grader, think_time, depth, probs) if probs else None
+    maia_result = find_maia_blunder(board, cands, cfg, grader, think_time, depth, probs, theme=theme) if probs else None
+    if theme and maia_result is not None and maia_result.found is not None and maia_result.fit:
+        return maia_result
+    if in_set is not None and in_set.found is not None:
+        return in_set
     if maia_result is not None and maia_result.found is not None:
         return maia_result
-    result = find_glance_blunder(board, cands, cfg, grader, think_time, depth, probs)
+    result = find_glance_blunder(board, cands, cfg, grader, think_time, depth, probs, theme=theme)
     if maia_result is not None:
         result.maia_reason = maia_result.reason
         if result.found is None and result.reason == "no_move_in_range" and maia_result.reason == "allows_mate":
@@ -621,6 +797,7 @@ def find_maia_blunder(
     depth: int,
     probs: dict,
     only: list[chess.Move] | None = None,
+    theme: str | None = None,
 ) -> BlunderSearch:
     """The move a human at this level is most likely to play among those that lose between
     min_loss_cp and max_loss_cp, counting only moves Maia gives at least `maia_min_prob` (or, with `only`,
@@ -638,8 +815,9 @@ def find_maia_blunder(
     safe = [m for m in in_range if not deep[m].allows_mate]
     if not safe:
         return BlunderSearch(reason="allows_mate")
-    chosen = max(safe, key=lambda m: (probs.get(m, 0.0), m.uci()))
-    return BlunderSearch(found=deep[chosen], source="maia")
+    fitting = [m for m in safe if theme in blunder_themes(board, deep[m])] if theme else []
+    chosen = max(fitting or safe, key=lambda m: (probs.get(m, 0.0), m.uci()))
+    return BlunderSearch(found=deep[chosen], source="maia", fit=bool(fitting) if theme else None)
 
 
 def find_glance_blunder(
@@ -650,6 +828,7 @@ def find_glance_blunder(
     think_time: float | None,
     depth: int,
     probs: dict | None = None,
+    theme: str | None = None,
 ) -> BlunderSearch:
     """A move a shallow search rates highly but the full search refutes, losing between
     min_loss_cp and max_loss_cp, and never one that allows a forced mate. Among those, the
@@ -675,9 +854,12 @@ def find_glance_blunder(
     safe = [(g, d) for g, d in in_range if not d.allows_mate]
     if not safe:
         return BlunderSearch(reason="allows_mate")
-    # safe[] is ordered best-looking first; max() keeps that order for ties.
-    g, d = max(safe, key=lambda pair: probs.get(pair[0].move, 0.0)) if probs else safe[0]
-    return BlunderSearch(found=d, glance_cp=g.capped, glance_best_cp=glance_best, source="glance")
+    fitting = [(g, d) for g, d in safe if theme in blunder_themes(board, d)] if theme else []
+    pool = fitting or safe
+    # pool[] is ordered best-looking first; max() keeps that order for ties.
+    g, d = max(pool, key=lambda pair: probs.get(pair[0].move, 0.0)) if probs else pool[0]
+    return BlunderSearch(found=d, glance_cp=g.capped, glance_best_cp=glance_best, source="glance",
+                         fit=bool(fitting) if theme else None)
 
 
 def deliberate_miss(

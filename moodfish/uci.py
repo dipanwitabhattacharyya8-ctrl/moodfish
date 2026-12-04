@@ -16,7 +16,7 @@ import chess.engine
 from moodfish import __version__, seeding
 from moodfish.book import Book
 from moodfish.config import ConfigError, default_config_path, load_config, resolve_path
-from moodfish.decide import ELO_MAX, ELO_MIN, Clock, Decision, Game, decide
+from moodfish.decide import ELO_MAX, ELO_MIN, Clock, Decision, Game, decide, roll_blind_spot
 from moodfish.grader import Grader, find_stockfish
 from moodfish.maia import MaiaError, start_maia
 from moodfish.mood import Mood
@@ -203,6 +203,7 @@ class UciEngine:
         self.session = SessionManager(self._session_path(), self.cfg["session"])
         self.session_info = self.session.start_game(master)
         self.game = Game(Mood.roll(self.cfg, streams, self.session_info), streams)
+        self.game.blind_spot = roll_blind_spot(self.cfg, streams["blind_spot"])   # S2
         self._write_manifest(master)
         if self.grader is not None and hasattr(self.grader, "new_game"):
             self.grader.new_game()
@@ -218,6 +219,7 @@ class UciEngine:
             "maia": self.cfg["maia"]["model"] if self.maia is not None else None,
             "player": self.player_name() if self.repertoire is not None else None,
             "budget": mood.blunders_total, "form_elo": round(mood.form_elo, 1),
+            "blind_spot": self.game.blind_spot,
             **info.labels(),
         }
         self._write_log(record)
@@ -418,6 +420,7 @@ class UciEngine:
 
     def _search(self, board: chess.Board, params: GoParams, stop: threading.Event) -> None:
         move = None
+        resign = False
         try:
             if board.is_game_over(claim_draw=False) or not any(board.legal_moves):
                 self.send("bestmove 0000")
@@ -435,6 +438,7 @@ class UciEngine:
                            go_depth=params.depth, go_nodes=params.nodes, maia=self._human_model(stop),
                            repertoire=self.repertoire, clock=clock, fit=self.fit if clock else None)
                 move = d.move
+                resign = bool(d.details.get("resign"))
                 # P4: in a real timed game the move is sent only when the think time is up (`stop` sends it at once).
                 want = d.details.get("think_ms")
                 if want and not self.options["SimulateTime"] and not (params.infinite or params.ponder):
@@ -447,6 +451,8 @@ class UciEngine:
                 move = legal[0] if legal else None
         if params.infinite or params.ponder:
             stop.wait()
+        if resign:   # S1: UCI has no resign command; a GUI that doesn't know this line just plays on
+            self.send("info string resign")
         self.send(f"bestmove {move.uci() if move else '0000'}")
 
     @staticmethod

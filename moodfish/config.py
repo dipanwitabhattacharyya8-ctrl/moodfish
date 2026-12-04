@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 PHASES = ("opening", "middlegame", "endgame")
+THEMES = ("king_safety", "loose_pieces", "forks", "pawn_greed")   # Addendum S2's blind-spot themes
 
 DEFAULTS: dict[str, Any] = {
     "engine": {
@@ -140,6 +141,31 @@ DEFAULTS: dict[str, Any] = {
         "glance_depth": 2,
         "glance_candidates": 10,
         "glance_max_loss_cp": 80,
+    },
+    # Addendum S1: resigning hopeless games and leaning towards level moves in balanced ones.
+    "outcome": {
+        "resign_enabled": True,
+        "resign_win_pct": 3.0,           # Moodfish's own win% (Lichess's formula on its own search) at or below this...
+        "resign_moves": 2,               # ...for this many of its moves in a row...
+        "resign_chance": 0.85,           # ...resigns with this chance (one roll per game; a failed roll plays the game out)
+        "resign_min_ply": 12,            # never before this ply, and never while either side has a forced mate
+        "draw_win_pct": [40.0, 60.0],    # draw-seeking: at a win% in this range with no forced win...
+        "draw_level_cp": 30,             # ...moves that keep the eval within this many cp of level...
+        "draw_weight": 1.3,              # ...get this weight multiplier when the considered set is drawn
+    },
+    # Addendum S2: some games have a blind spot. A fired blunder (or slip) prefers a losing move that fits the theme,
+    # judged from the opponent's main reply; otherwise the usual pick. The blunder count is unchanged.
+    "blind_spot": {
+        "game_chance": 0.6,
+        "themes": ["king_safety", "loose_pieces", "forks", "pawn_greed"],
+    },
+    # Addendum S3: a misclick plays a legal neighbouring move by the same piece instead of the intended one.
+    "misclick": {
+        "chance_per_move": 0.0015,
+        "fast_multiplier": 3.0,          # x this when the think time is under fast_think_ms
+        "fast_think_ms": 2000,
+        "min_ply": 4,
+        "max_per_game": 1,
     },
     "tilt": {
         "min_moves": 3,
@@ -303,6 +329,21 @@ def validate(cfg: dict) -> None:
         problems.append("repertoire.in_book_error_rate must be between 0 and 1")
     if not 0.0 <= cfg["clock"]["zeitnot_slip_chance"] <= 1.0:
         problems.append("clock.zeitnot_slip_chance must be between 0 and 1")
+    o = cfg["outcome"]
+    if not 0.0 <= o["resign_chance"] <= 1.0:
+        problems.append("outcome.resign_chance must be between 0 and 1")
+    if not 0.0 <= o["resign_win_pct"] <= 50.0 or o["resign_moves"] < 1:
+        problems.append("outcome.resign_win_pct must be between 0 and 50 and outcome.resign_moves at least 1")
+    if not (len(o["draw_win_pct"]) == 2 and 0 <= o["draw_win_pct"][0] <= o["draw_win_pct"][1] <= 100) or o["draw_weight"] <= 0:
+        problems.append("outcome.draw_win_pct must be [low, high] win% and outcome.draw_weight above 0")
+    bs = cfg["blind_spot"]
+    if not 0.0 <= bs["game_chance"] <= 1.0:
+        problems.append("blind_spot.game_chance must be between 0 and 1")
+    if not bs["themes"] or any(x not in THEMES for x in bs["themes"]):
+        problems.append(f"blind_spot.themes must be a list drawn from {', '.join(THEMES)}")
+    mc = cfg["misclick"]
+    if not 0.0 <= mc["chance_per_move"] <= 1.0 or mc["fast_multiplier"] < 0 or mc["max_per_game"] < 0:
+        problems.append("misclick.chance_per_move must be between 0 and 1, fast_multiplier and max_per_game not negative")
     if cfg["timing"]["complexity_measure"] not in ("top", "entropy"):
         problems.append("timing.complexity_measure must be 'top' or 'entropy'")
     if cfg["selection"]["candidate_set_size"] < 1:

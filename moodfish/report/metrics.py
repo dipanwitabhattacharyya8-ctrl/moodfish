@@ -14,12 +14,13 @@ import chess
 
 from moodfish.book import Book
 from moodfish.config import resolve_path
+from moodfish.report import tells
 from moodfish.report.rt import rt_checks
 
 PHASES = ("opening", "middlegame", "endgame")
 # Moves where the engine really had a choice. Book moves, forced moves and
 # forced-mate conversions are lossless by construction, so they would flatter every average.
-JUDGED = {"normal", "fallback", "blunder", "slip"}
+JUDGED = {"normal", "fallback", "blunder", "slip", "misclick"}   # S3: a misclick is judged like any chosen move
 DICE = ("blunder", "slip")   # Q1: a slip is a time-trouble blunder outside the per-game count; F3 counts only "blunder"
 
 TARGETS = {
@@ -56,7 +57,8 @@ NOT_BUILT = [
     ("Seed sweep (C18, C7)", "parked by J2", PARKED),
     ("Config consistency (C18, C8)", "parked by P1", PARKED),
     ("Rating trajectory (C18)", "account labels (C2) are parked by J2", PARKED),
-    ("Outcome realism: resigns, draws, forfeits (C18, C3)", "outcome labels (C3) are parked by J2; the engine does not resign or offer draws", PARKED),
+    ("Outcome realism: resigns, draws, forfeits (C18, C3)", "outcome labels (C3) are parked by J2; S1's resigning and draw-seeking "
+     "are measured in the S checks and reports/human-tells.md", PARKED),
     ("Profile contamination filter (C18, C4)", "parked by J2", PARKED),
     ("Rating blend on unfamiliar positions (C18, C5, A6)", "the rating blend (C5) is parked by J2", PARKED),
     ("Reference-detector agreement (C18, C1, C11)", "parked by J2 and P1", PARKED),
@@ -917,10 +919,63 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
     rt_cards, metrics["rt"] = rt_checks(ok_games, all_moves, cfg, meta, fit_end)
     checks += rt_cards
     metrics["blunder_rolls"] = blunder_rolls(ok_games, all_moves, blunder_moves)
+    s_cards, metrics["tells"] = s_checks(ok_games, cfg)
+    checks += s_cards
 
     return {"metrics": metrics, "checks": checks, "blunders": blunder_moves,
             "not_built": [{"name": n, "why": w, "status": st_} for n, w, st_ in NOT_BUILT],
             "games": [{k: v for k, v in g.items() if k not in ("moves", "pgn")} for g in games]}
+
+
+def s_checks(ok_games: list[dict], cfg: dict) -> tuple[list[dict], dict]:
+    """Addendum S: resigning (S1), blind spots (S2) and misclicks (S3), with the S5 figures behind them."""
+    by_game = {g["index"]: [dict(m, game=g["index"]) for m in g["moves"]] for g in ok_games}
+    f = tells.compute(ok_games, by_game, tuple(cfg["blind_spot"]["themes"]))
+    cards = []
+    logged = any("own_win_pct" in m for ms in by_game.values() for m in ms)
+    if not logged:
+        cards.append(chk("s1_resign", "Resigning (S1)", "na", "This engine version does not log S1 (no resigning)."))
+    elif not f["resigned"]:
+        cards.append(chk("s1_resign", "Resigning (S1)", "na",
+                         f"No resignations in {f['losses']} lost games (games lost by mate played on for "
+                         f"{(f['hopeless_moves_mated_mean'] or 0):.1f} hopeless moves on average)."))
+    else:
+        worst_wp = f["resign_judge_win_pct_max"]
+        st = "pass" if worst_wp is not None and worst_wp <= 10 else "fail"
+        cards.append(chk(
+            "s1_resign", "Resigning (S1)", st,
+            f"Moodfish resigned {f['resigned']} of {f['losses']} lost games ({f['resign_share']:.0%}). In the positions it resigned, "
+            f"the judge gave it at most {worst_wp:.1f}% to win. Lost games had {f['hopeless_moves_mean']:.1f} hopeless moves "
+            f"(win% 2 or less) at the end on average; resigned games {f['hopeless_moves_resigned_mean']:.1f}.",
+            [f"Draws {f['draw_share']:.0%} of finished games; by repetition {f['repetition_share']:.0%}."],
+            "S1: resign only when the game is lost. Fail if the judge gave Moodfish more than 10% to win in any resigned position."))
+    themed, unthemed = f["themed_fit_share"], f["unthemed_chance_fit_share"]
+    if not f["themed_games"] and not f["unthemed_games"]:
+        cards.append(chk("s2_blind_spot", "Blind spots (S2)", "na", "This engine version does not log S2."))
+    elif f["themed_blunders"] < 20 or themed is None or unthemed is None:
+        cards.append(chk("s2_blind_spot", "Blind spots (S2)", "na",
+                         f"Only {f['themed_blunders']} blunders and slips in themed games (needs 20)."))
+    else:
+        st = "pass" if themed > unthemed else "warn"
+        cards.append(chk(
+            "s2_blind_spot", "Blind spots (S2)", st,
+            f"{f['themed_games']} games had a blind spot, {f['unthemed_games']} had none. In themed games {themed:.0%} of "
+            f"{f['themed_blunders']} blunders and slips fitted the game's theme; in the others {unthemed:.0%} of "
+            f"{f['unthemed_blunders']} fitted a theme by chance.",
+            ["Blunders and slips by theme fitted: " + ", ".join(f"{k} {v}" for k, v in sorted(f["theme_counts"].items()))],
+            "S2: a themed game's blunders fit its theme more often than chance."))
+    if not any("misclick_roll" in m for ms in by_game.values() for m in ms):
+        cards.append(chk("s3_misclick", "Misclicks (S3)", "na", "This engine version does not log S3."))
+    else:
+        mc = cfg["misclick"]
+        st = "fail" if f["misclicks_max_per_game"] > mc["max_per_game"] else "pass" if f["misclicks"] else "warn"
+        cards.append(chk(
+            "s3_misclick", "Misclicks (S3)", st,
+            f"{f['misclicks']} misclicks in {f['own_moves']} moves ({f['misclicks_per_1000']:.1f} per 1000; the setting is "
+            f"{1000 * mc['chance_per_move']:.1f} per 1000, x{mc['fast_multiplier']:g} on quick moves). At most "
+            f"{f['misclicks_max_per_game']} in a game.",
+            [], f"S3: at most {mc['max_per_game']} a game. Warn if none happened."))
+    return cards, f
 
 
 def verdict(checks: list[dict]) -> dict:

@@ -11,7 +11,7 @@ import math
 import statistics
 from collections import Counter, defaultdict
 
-JUDGED = {"normal", "fallback", "blunder", "slip"}
+JUDGED = {"normal", "fallback", "blunder", "slip", "misclick"}
 SELECTED = {"normal", "blunder", "slip"}   # moves chosen from the considered set (A5); fallbacks, mates and book moves are not
 
 
