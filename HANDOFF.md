@@ -1,3 +1,109 @@
+## Second round of fixes after milestone 3.5 (revised Addendum Q, 4 Dec 2026, evening)
+
+**State:** done, committed and pushed. Nothing is left running. The app, the site and the next-move page were not switched or changed.
+
+**In short:**
+- All three changes are in, and all 212 unit tests pass.
+  - **Slips:** a slip that finds no move now carries over to the next time-trouble move.
+  - **Mate misses:** they now have a -5 pawn floor and a deeper check.
+  - **New `Player` option:** it sets the repertoire's player.
+- **Mate misses (F1) are now safe:** no deliberate mate miss let the opponent mate in any preset. Default's F1 went from fail to pass.
+- **Time trouble now raises the blunder rate (Q1)** in default and beginner. Default is 2.2× (aim about 1.8×); beginner overshoots at 3.1×; strong is still short at 1.3× (only 7 slips: a warn).
+- It took two tries to set the slip chances (details below).
+- **`X:\moodfish-frozen-35`** now runs the final code. Its own config was kept, and its tests give 208 of 212 (the same 4 known failures).
+- **One problem I caused:** while the reports ran you got "Moodfish did not answer" in the Next Move app. See "The Next Move app" below.
+
+### What was done
+1. **Addendum Q on main** (b9c7e92), changed in a temporary checkout, then main merged into this branch (0f4c9be):
+   - Q1: a slip roll that finds no move carries over; each preset's chance aims at about 1.8×.
+   - Q2: the floor is -5 pawns, plus a deeper check, so a mate miss can never let the opponent mate.
+   - New Q4: the `Player` option.
+2. **Engine** (93f2e79, 7dbda1e, 4d898ee), with 4 new tests and 3 updated ones (212 in all):
+   - **Q1:** a fired slip roll that finds nothing stays pending until the next time-trouble move, with no new roll meanwhile. The report counts a roll once and lists every attempt that found nothing.
+   - **Q2:** a miss is never a move rated at -5 pawns or worse. The chosen miss is then searched again at depth 20, the report judge's deep depth. If that shows the opponent mating, or -5 pawns or worse, another miss is drawn; with none left, the mate is played. A slower mate that only the deeper search sees is still allowed (the report's "mate kept").
+   - **Q4:** UCI option `Player` (a name). Empty means the config's player. It changes only the openings: each game's own randomness stays fresh, and the game log records the player.
+   - Also: `tools/compare_runs.py`, which makes the comparison page, and notes in `docs/IMPLEMENTATION_NOTES.md`.
+3. **Reports** (10+0, seed 20261204, 200 games each, against the first Q runs; `reports/addendum-q-revised-comparison.md`; runs `reports\runs\*-qrev2-*`):
+
+| | Default (aim 1700) | Beginner (aim 1100) | Strong (aim 2300) |
+|---|---|---|---|
+| Strength, Maia's scale (first Q → now) | 1660 → 1754 | 1079 → 1163 | 2377 → 2347 |
+| Time-trouble blunders and slips vs an average move (aim about 1.8×) | 1.4× → **2.2×** | 1.2× → **3.1×** | 3.6× → 1.3× |
+| Slips played | 22 → 39 | 57 → 137 | 22 → 7 |
+| Mate misses that let the opponent mate | 1 → **0** | 0 → 0 | 0 → 0 |
+| Games with a per-game blunder (F3, unchanged) | 45% → 45.5% | 74% → 75% | 18.5% → 19% |
+| Marks (pass / warn / fail / n.a.) | 21/3/2/2 → **24/1/1/2** | 22/2/2/2 → **23/3/0/2** | 22/3/0/3 → 20/4/1/3 |
+
+**What passed:**
+- No crashes or illegal moves.
+- Strength is within about 100 points of every aim.
+- F3 is unchanged, as Q1 wants.
+- No mate miss let the opponent mate.
+- Default's and beginner's time-trouble checks now pass.
+- Default's clock check is back in its band (22%).
+- Beginner's mate test passes now (it failed before).
+
+**What didn't pass, and what I'd fix:**
+- **The slip chances took two tries.**
+  - My first chances (default 0.04, beginner 0.11, strong 0.007) assumed a carried-over slip finds a move as often as a fresh one. It doesn't: a fresh roll finds one about 20% of the time, a carried one only about 5%, because a quiet endgame with no losing move in range usually stays that way.
+  - Those runs undershot (default 1.1×, beginner 0.7×, strong 0.5×). They are kept as `*-qrev-*-first-chances`.
+  - I re-fitted from them: default 0.08, beginner 0.5, strong 0.011.
+- **Beginner now overshoots (3.1×, aim 1.8×).** The check passes, as it only asks for more than 1.5×.
+  - The fit said even a chance of 1 couldn't reach 1.8× for beginner, so I chose 0.5. This run's time trouble then found far more slips than the fit expected. The fit is rough at this size.
+  - *Fix (your call):* about 0.2 for beginner, then one more beginner run.
+  - Beginner's endgame loss per move rose (27 → 37 cp) because of the slips, but the endgame is still its most accurate phase.
+- **The deeper mate check can take seconds.**
+  - Beginner had 2 moves of 6 s and 3 s (time given 0.25 s). The report rates that "Errors, crashes and timeouts" as a warn. Both were mate misses whose first choice the depth-20 check turned down, so a second search followed.
+  - The check has no time limit, so it can't be skipped. In a real game that time comes off the clock, which matters in time trouble.
+  - *Fix (your call):* give the check a time limit and treat an unfinished check as "not confirmed". Then the mate is played: still never a miss into mate, only a few fewer misses.
+- **Default: "games within a session go together" still fails** (r = +0.02, target above 0.2). This is N3's job and not part of Q. Beginner's moved from fail to warn by chance.
+- **Strong's time-trouble check moved from pass to warn (1.3×).**
+  - Only 7 slips over 1,305 time-trouble moves, and only 10 rolls fired, so it is noisy. Q1's aim is about 12 slips.
+  - *Fix (your call):* about 0.02 for strong.
+- **Strong: two marks changed by chance.**
+  - **"Games within a session go together":** warn → fail (r = -0.01). This is N3's job.
+  - **Tilt:** pass → warn (+9 cp while tilted). Strong blunders rarely, so few moves are tilted.
+- **Unchanged:** strong's clock is still a warn (17% left; players 22%).
+
+### The Next Move app ("Moodfish did not answer")
+- That message is the app's own 90-second limit: its engine helper didn't reply in time. It is not a crash, and Windows logged nothing for it.
+- It happened while my report runs were going: 12 games at a time, plus Maia.
+- The app's human levels have no time limit, so a busy machine makes them slow. The strong report also left only 3.5 GB of memory free.
+- I can't prove the cause: the app wipes `helper.log` every time it opens, so the record of the first window was lost when you reopened it (23:03).
+- My mistake: I checked that the machine was free before the first runs, but not again before each later one.
+- I stopped the strong run (kept as `*-qrev2-strong-*-ABORTED-app-in-use`). You then asked me to carry on, and I ran it again.
+- I didn't touch the app.
+- *Fix (your call):* let the app keep the previous `helper.log` when it starts, so a problem like this can be traced.
+
+4. **Frozen copy `X:\moodfish-frozen-35`** refreshed to this branch's final head (the commit that adds this report; `FROZEN.txt` names it). Nothing was using it.
+   - Only the files that changed since 82c339d were copied, so its own `config.toml`, data copies, session file and `.venv` are as they were.
+   - The new code default `miss_check_depth = 20` applies there, since its config doesn't set it.
+   - Its tests: 208 of 212 pass. The same 4 fail as before: two assume the small sample book, and two are the cold-start `stop` timing tests. `FROZEN.txt` is updated.
+
+### Choices I made
+- **Slip carry-over:**
+  - While a slip is pending there is no new roll, and the slip stream isn't drawn. So at most one slip waits at a time.
+  - A move out of time trouble, or one where the per-game blunder roll fired, leaves it pending.
+  - It ends with the game.
+- **The deeper check:**
+  - **Depth:** 20, set by `mate.miss_check_depth`; 0 turns it off.
+  - **No time limit,** so a short think can't skip it.
+  - **Slower mates:** a "miss" that the deeper search shows still mates more slowly is kept. Dropping those would change F1's miss rate, which the brief doesn't ask for.
+  - **Score:** the move keeps its first score, so logged losses are measured as before.
+- **Player option:**
+  - **Name:** `Player`, a string, empty by default.
+  - **Scope:** it changes only the repertoire's seed, so `Seed` (entropy by default) still makes each game fresh.
+  - **Session file:** it is not split per player.
+- **Slip chances:**
+  - **Method:** fitted by replaying the earlier runs' time-trouble moves with the carry-over.
+  - **Beginner:** set to 0.5 rather than 1, since 1.8× looked out of reach and 1.5× is the check's pass mark.
+- **Run labels:**
+  - `*-qrev-*-first-chances` are the first slip chances.
+  - `*-qrev2-*` are the final runs.
+  - The stopped strong run is labelled `ABORTED-app-in-use`.
+
+---
+
 ## Fixes after milestone 3.5 (Addendum Q, 4 Dec 2026)
 
 **State:** done, committed and pushed. Nothing is left running. The app, the site and the next-move page were not switched.
