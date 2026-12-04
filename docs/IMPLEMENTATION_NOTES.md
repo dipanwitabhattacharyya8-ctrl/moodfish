@@ -250,3 +250,25 @@ Built as Addendum J3 keeps it, with Addendum P's decisions. Choices made while b
   (1.8 x 1.56% / 0.27), beginner 0.25 (4.27% / 0.30), strong 0.035 (0.41% / 0.21). A11's time-trouble check now compares with the average move's blunder rate, as Q1 does.
 - **Q2.** A deliberate mate miss is never a move Moodfish's own search scores at -1000 cp or worse (`MISS_FLOOR_CP`).
   If no considered move is safe, the mate is played and the block is logged as `all_unsafe`.
+
+
+## Addendum Q revised (4 Dec 2026, second round): how it was built
+
+- **Q1, carry-over.** A fired slip roll that finds no move sets `Game.slip_pending`; the next time-trouble move then tries
+  again without a new roll (no draw from the `slip` stream while one is pending), until a slip is found or the game ends.
+  A move out of time trouble, or one where the per-game blunder roll fired, leaves it pending. The log has `slip_carried`;
+  the report counts a roll once, where it fired, and lists every attempt that found nothing.
+- **Q1, the chances.** Q1's target is (per-game blunders in time trouble + slips) / time-trouble moves = 1.8 x the
+  per-game blunders per judged move. The first Q runs (`*-q2-*`) give each preset's time-trouble moves, game by game,
+  and the share of slip attempts that found a move (default 0.20, beginner 0.21, strong 0.47). Replaying those games'
+  time-trouble moves with the carry-over gives the chance that reaches the target: default 0.04 (about 30 slips over
+  1,042 moves), beginner 0.11 (about 88 over 1,174), strong 0.007 (about 11 over 1,519).
+- **Q2.** The floor is -500 cp (`MISS_FLOOR_CP`). The chosen miss is then searched again, on its own, at
+  `mate.miss_check_depth` (20, the report judge's deep depth), with no time limit so a short think can't skip it. If that
+  search shows the opponent mating, or -5 pawns or worse, the move is dropped and another is drawn from the rest; with
+  none left the mate is played (`mate_miss_blocked = deep_check_unsafe`). A slower mate that only the deeper search
+  sees is still a fine miss (the report's `mate_kept`). The move keeps its first score, so the logged loss is measured
+  as before. Turned-down moves are logged in `mate_miss_deep_rejected`. A depth of 0 turns the check off.
+- **Q4, the `Player` option.** A UCI string option; empty means the config's `repertoire.player`. It only changes the
+  repertoire (its seed is the player name), so each game's own seed and dice stay as they were (entropy unless `Seed`
+  is set). The game record in the log carries `player`.
