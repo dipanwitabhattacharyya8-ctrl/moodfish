@@ -1136,3 +1136,66 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 ### Q4. A UCI option for the player
 
 - A UCI option `Player` (a name) sets the repertoire's player. A GUI can then give each level its own player and openings, while each game's other randomness stays fresh.
+
+---
+
+## Addendum R: game review decisions (4 Dec 2026)
+
+> From the user, 4 Dec 2026. Reviewed with the user's outside reviewer and accepted for the milestone 3.6 job; the user will review them after it. They settle K2's open points (class thresholds, accuracy score, patterns) and supersede earlier text where they differ.
+
+### R1. Classes
+
+- A move's class comes from the drop in the mover's win% on a 0-100 scale, by Lichess's published formula: inaccuracy at a drop of 5 points, mistake at 10, blunder at 15 (Lichess's 0.1, 0.2 and 0.3 on its -1 to +1 scale).
+- Moves still in known opening lines (the blended book or the app's opening-name list) are marked "book" and not classed.
+
+### R2. Accuracy
+
+- 0-100 per player, by Lichess's published accuracy formula.
+
+### R3. Patterns
+
+- A piece left hanging, a free piece missed, a fork, a pin or skewer, a missed mate, walking into mate.
+- Name one only when Stockfish's line confirms it (the material really changes hands, the mate is real). Otherwise use the code's plain sentence.
+
+### R4. Ratings
+
+- Per player, on Maia's scale. Moodfish's side uses its level. The other side uses a setting that defaults to the level of the Moodfish it played, else 1500.
+- Ratings from other sources (for example a Chess.com rating in the PGN) aren't converted.
+- The review shows each player's rating and where it came from.
+
+### R5. The judge
+
+- Stockfish searches every position at depth 20. One search per position gives each move's best move and the line after the move played.
+
+### R6. Findability
+
+- Maia's total chance, at the player's rating, of playing a move that isn't an inaccuracy.
+- Bands: 50% or more, "most players at this level find a good move here"; 20-50%, "some do"; under 20%, "few do".
+- Report how the key moments spread across the bands.
+
+### R7. Key moments
+
+- Up to 5 per player, largest drops first, at least 3 moves apart, never book moves.
+
+### R8. Only finished games
+
+- A PGN whose result is `*` is refused.
+
+### R9. Narrator by slot-filling (replaces K3's free-text narration)
+
+- The model writes the wording with placeholders; code fills in every move, square, number, class and pattern.
+- A narration with any chess fact outside the placeholders fails the fact check.
+- If more than 5% fail (advisory below about 100 narrations), switch the narrator off and use the code's plain sentences. No LoRA in this job.
+
+### R10. Clock
+
+- If the PGN has clock times, key moments show the time left, and "played in under a second" where true.
+
+### R11. JSON
+
+- Each review also writes a JSON file with everything it shows.
+
+### R12. Safety and header
+
+- All PGN text is HTML-escaped.
+- The header shows the opening's name.
