@@ -27,7 +27,7 @@ suggests human-like moves. Our code decides which move is actually played.
 | Human-like moves | Maia-3 proposes; Stockfish vetoes moves too far below the best one |
 | Strength | ~~Dynamic: a per-game "form" roll, plus a ramp through the game; endgame is the strongest phase~~ Dynamic: a session model (A16, settled in D1–D2), plus a ramp through the game; endgame is the strongest phase |
 | Blunder timing | Per-game dice: some games are clean, others get 1–N blunders |
-| Blunder kind | The losing move a human at the current level is most likely to play (from Maia's probabilities); fallback: a move that "looks fine at a glance" |
+| Blunder kind | The losing move a human at the current level is most likely to play (from Maia's probabilities); fallback: a move that "looks fine at a glance". Changed by Addendum S2: in a game with a blind spot, a losing move from the candidate set that fits the game's theme is preferred |
 | Extras | Tilt after a blunder; a simulated clock and think-time model were added later (Addendum A3–A4) |
 | Style source | One blended style from the 7 regions, each region weighted equally. Openings: a per-player repertoire (A2), replacing the single book |
 | Bengal | West Bengal (India) + Bangladesh |
@@ -1201,3 +1201,39 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 
 - All PGN text is HTML-escaped.
 - The header shows the opening's name.
+
+---
+
+## Addendum S: human realism (5 Dec 2026)
+
+> From the user, 5 Dec 2026; the user accepted these items. They supersede earlier text where they differ, including section 2's "Blunder kind" row (S2). The rules on where Moodfish may be used (section 2's "Use" row, J1 and N1) don't change. All settings below are starting defaults in the config.
+
+### S1. Resign and draw
+
+- **Resign** when Moodfish's own win% (Lichess's formula on its own search) is 3 or less for 2 of its moves in a row, with chance 0.85; never before ply 12, and never while either side has a forced mate (mates are played out).
+- UCI has no resign command, so Moodfish sends `info string resign` just before a normal `bestmove`. A GUI that doesn't know it just plays on.
+- **Draw-seeking:** at win% 40-60 with no forced win, candidates that keep the eval within 30 cp of level get weight x1.3.
+- Config `[outcome]`.
+
+### S2. Blind spots
+
+- 60% of games get one seeded theme: `king_safety`, `loose_pieces`, `forks` or `pawn_greed`.
+- When a blunder fires, a losing move from the candidate set that fits the theme is preferred, judged from the opponent's main reply; otherwise the usual pick is made. The number of blunders doesn't change.
+- Config `[blind_spot]`; the log records `blind_spot` and `blunder_fit`.
+
+### S3. Misclicks
+
+- A legal neighbouring move by the same piece: the other knight jump, another square on the slider's line, one pawn step instead of two.
+- Chance 0.0015 a move, x3 when the think time is under 2 s; not before ply 4; at most one a game.
+- Config `[misclick]`; the log records `misclick_roll`.
+
+### S4. Clock texture (parked)
+
+- Instant forced moves, long pauses and added lag. Parked for now at the user's request (as J2 parks items).
+
+### S5. Human-tells report
+
+- This unparks that part of the residual report (A14, parked in J2), at the user's request. The rest of A14 stays parked.
+- `reports/human-tells.md`, for each preset: resign share and moves played after win% 2 or less; draw and repetition share; misclicks per 1000 moves; blind-spot fit in themed and unthemed games; Stockfish top-1 agreement; eval-curve smoothness.
+- Each figure sits next to a human baseline: Maia against Maia at each preset's aim for the move figures (Stockfish agreement, eval curve, draws), and the region players' own games for resigning, since Maia never resigns.
+
