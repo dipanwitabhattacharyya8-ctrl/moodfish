@@ -68,7 +68,8 @@
 - **The narrator (15.7% failures).** It keeps writing "This was a mistake" instead of `{class_phrase}`, or uses `{clock}` or `{pattern_sentence}` when they weren't offered.
   - *Fix:* offer every placeholder in every prompt, empty when there's nothing to say, and repeat "never name the class" in the instructions. Then reset its counts and measure again.
   - Or keep it off: the code's plain sentences are already complete.
-  - Until its counts are reset, it stays off in the reviews you make.
+  - It is off by default in the config (`[review.narrator] enabled = false`). The 15.7% counts belong to this run's folder only: your own reviews keep theirs in `%APPDATA%\moodfish
+arrator_stats.json`.
 - **Many more small classes around mates (T1).** Moving into a mate from an already-lost position now reads "inaccuracy", and so does dropping a mate while still +10 pawns up.
   - That is Lichess's behaviour. In lost games it adds several inaccuracies near the end. Accuracy is unchanged.
   - Say if you'd rather not show those.
@@ -108,7 +109,7 @@
 - **T4:**
   - The budget is the move's think time on the clock (above).
   - An unfinished or skipped check is logged as `deep_check_timeout`, as before.
-- **The narrator run** used the same games as the 3.6 run, so the two can be compared. Its counts were kept in that run's own folder, so your normal reviews start from them. Delete `narrator_stats.json` to start fresh.
+- **The narrator run** used the same games as the 3.6 run, so the two can be compared. Its counts were kept in that run's own folder, not in the file your own reviews use.
 - **Every report run** first checked that no Full power game or other engine job was running and that enough memory was free (21-24 GB free, 12 games at a time).
 
 ---
