@@ -26,5 +26,5 @@ Both runs review the same 30 games: 10 of Moodfish's own test games from the rev
   - 8: it wrote a class word itself ("This was a mistake").
   - 7: it used a placeholder it wasn't given (`{clock}`, `{pattern_sentence}`).
   - 1: it wrote "one".
-  - Per R9 it switched itself off, so the reviews show the code's plain sentences after the point where the running failure rate passed 5%. The first narrations are kept.
+  - Per R9, the narrator switches itself off once 100 narrations have been checked and more than 5% failed. That point came at the very end of this run. So almost every key moment shows the model's wording, except the 16 that failed, which keep the code's plain sentence. In your next reviews the narrator stays off until its counts (this folder's `narrator_stats.json`) are reset. *Fix (your call):* tell the model again that it must use `{class_phrase}` and only the listed placeholders, then re-measure. Otherwise keep it off and use the plain sentences.
 - **R4.** The app's PGNs carry Moodfish's level only in its name, "Moodfish (Beginner, about 1000 Lichess)". The site's names it as "Moodfish (Beginner: about 1000)". The review reads both. Neither writes WhiteElo or BlackElo. The only app game saved so far is unfinished, so it was refused (R8).
