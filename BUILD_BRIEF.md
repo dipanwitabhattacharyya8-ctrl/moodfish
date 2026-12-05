@@ -1237,3 +1237,38 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 - `reports/human-tells.md`, for each preset: resign share and moves played after win% 2 or less; draw and repetition share; misclicks per 1000 moves; blind-spot fit in themed and unthemed games; Stockfish top-1 agreement; eval-curve smoothness.
 - Each figure sits next to a human baseline: Maia against Maia at each preset's aim for the move figures (Stockfish agreement, eval curve, draws), and the region players' own games for resigning, since Maia never resigns.
 
+---
+
+## Addendum T: fixes after milestone 3.6 (5 Dec 2026)
+
+> From the user, 5 Dec 2026. These are technical calls accepted for this job; the user will review them after it. They supersede earlier text where they differ (R1, R9 and Q2).
+
+### T1. Classes follow Lichess exactly
+
+- Classes follow Lichess's grader (lila, `modules/tree/src/main/Advice.scala`). The class uses uncapped scores, plus Lichess's mate rules when either score is a forced mate.
+- **Throwing a forced mate away:** an inaccuracy if the score stays above +999 cp, a mistake above +700, otherwise a blunder.
+- **Walking into a forced mate:** an inaccuracy if the score was already below -999 cp, a mistake below -700, otherwise a blunder.
+- **A slower mate** isn't classed.
+- Capped scores stay for accuracy (R2), as in Lichess.
+- Each move is shown and ranked by the win% its class uses, with a forced mate counted as 100% or 0%.
+
+### T2. Trap and mate lines aren't book
+
+- Lines in the opening-name list whose name contains "Trap" or "Mate" (16 of about 3,870) still name the opening, but their moves aren't counted as book (R1).
+
+### T3. A wider fact check
+
+- The narrator's fact check (R9) also fails chess claims outside the placeholders. These use words such as threat, attack, defend, kingside, queenside, centre, material, diagonal, file, rank, square, development, tempo, initiative, trade, endgame and opening.
+- "No one" is allowed.
+- The model's instructions list these words too.
+
+### T4. Q2's check fits the think time
+
+- Q2's deeper check fits in what's left of the move's think time. Each check gets about 1 s or the time left, whichever is less, counting the time already spent on the move and on any earlier check.
+- With under 0.1 s left, Moodfish plays the mate.
+
+### T5. The opening-name file
+
+- A committed tool makes `data/openings.json`, from the app's opening-name list or from Lichess's chess-openings files (CC0).
+- Refreshing a frozen copy includes this file.
+
