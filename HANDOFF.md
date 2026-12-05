@@ -1,3 +1,119 @@
+## Follow-ups after the app update (Addendum U, 5 Dec 2026)
+
+**State:** done, committed and pushed. Nothing is left running: LM Studio's model is unloaded and its server stopped, and the keep-awake helper is stopped.
+- `X:\moodfish-frozen-35` is refreshed, so **the Moodfish app now has U1's think-time cap and U2's faster review.**
+- `X:\moodfish-play`, the site and the next-move page were not changed.
+
+**In short:**
+- **The 98 s move was planned that long; it didn't overrun.** But **U1's cap would not have stopped it** (details below).
+- **U1-U3 are in,** with 12 new tests. All 336 unit tests pass.
+- **U1 cap:** the longest think in 200 games fell from 291 s to 187 s (default) and from 291 s to 186 s (beginner).
+- **U2 reviews:** about 10 s for an ordinary game. The app's 10+0 test game took 55 s, now 29 s.
+  - The slow part was one findability search, not Maia (0.2 s).
+  - So findability now searches to depth 18, U2's fallback. No band changed.
+- **U3 narrator:** 6 of 212 narrations failed twice (2.8%, under R9's 5%), so it no longer switches itself off.
+  - 56 failed on the first try (26%); 50 of those passed on the retry.
+  - It is still off by default.
+- **Watch:** beginner's F1 card failed for the second run in a row (details below).
+
+### The app's 98 s move
+- **Which move:** 10...Bc6 in the app's 10+0 test game against "Beginner". The clock tags show 97.3 s, with 476.5 s on Moodfish's clock before it. Its other long move was 15...Bd3, 71.6 s.
+- **No log:** the app runs the engine without its decision log, so I replayed the game through the engine (same positions and clocks, three seeds, without waiting).
+  - At every move, the engine's own work took 0.1-4.5 s.
+  - It then waits until its planned think time is up, so a 97 s reply means it planned about 97 s.
+- **How likely such a plan was:** at that move (opening, complicated position, 10+0), a plan of 97 s or more came up 2.8% of the time before U1 and 3.2% with it.
+- **Why U1 didn't stop it:** the region players' own 99th-percentile think at 10+0 is 31.5% of the time left. At 476 s left that is 150 s, so the cap only cuts thinks above that.
+- **Why the chance rose a little:** the fit's calibration keeps the clock left at the end of the game at the human figure. With the longest thinks cut, it moved typical thinks up by about 7%.
+- *If 98 s still feels too long at 10+0:* a lower percentile (for example the 95th) or a fixed cap in seconds would do it. That is a new decision, so it's yours.
+
+### What was done
+1. **Addendum U on main** (62454ff), made in a temporary checkout.
+   - CLAUDE.md now says to read section 2 and the named addenda, and gives the quiet test command and "Compact instructions".
+   - U is added to its addenda list. Main is merged into this branch.
+2. **Code** (1c117f6, 23f41d5):
+   - **U1:** `tools/fit_think_time.py` stores `think_cap` (each class's 99th-percentile think as a share of the clock before the move). `timing.py` caps every think, long thinks included, at the smaller of that and `max_clock_share`.
+     - 10+0 (rapid, sudden death): 31.5%. Rapid with an increment: 49.1%. Blitz with an increment: 50% (the 0.5 limit binds).
+   - **U2:** the review's `timing` has `init_s`, `search_s`, `maia_s` and `findability_search_s`. The command line prints the split.
+     - Findability's searches use as many engines as the main search, with 64 MB hash each.
+     - New settings `[review] findability_depth` (18) and `findability_hash_mb` (64).
+   - **U3:** a failed narration is retried once. The model is told exactly what failed (the word, or the placeholder it wasn't given) and which placeholders it may use. Only a second failure counts. "One" is allowed.
+3. **U4:** HANDOFF.md keeps this report and the three before it. Older ones are in `docs/HANDOFF-archive.md`, where the `datalend_book.json` typo is fixed (it was a stray control character where `\b` had been).
+4. **10+0 runs** (seed 20261204, 200 games each, against the T runs; `reports/addendum-u-comparison.md`):
+
+| | Default (aim 1700) | Beginner (aim 1100) |
+|---|---|---|
+| Strength, Maia's scale (T -> U) | 1720 -> 1621 | 1116 -> 1074 |
+| Longest think | 291 s -> 187 s | 291 s -> 186 s |
+| 99th-percentile think | 124 s -> 112 s | 126 s -> 118 s |
+| Thinks over 90 s | 156 -> 135 | 152 -> 136 |
+| Clock left at the end (target 20-25%) | 26.5% -> 26.1% | 34.0% -> 35.1% |
+| Games with a per-game blunder (F3) | 45.0% -> 44.5% | 74.5% -> 72.5% |
+| Mate misses that let the opponent mate | 0 -> 0 | 0 -> 0 |
+| Marks (pass / warn / fail / n.a.) | 27/3/0/1 -> 26/4/0/1 | 25/3/2/1 -> 25/3/2/1 |
+
+5. **Reviews in a fresh process** (`reports/addendum-u-review-timing.md`):
+
+| Game | Before (depth 20) | Now (depth 18) | Of which findability searches |
+|---|---|---|---|
+| The app's 10+0 game | 55 s | 29 s | 47 s -> 22 s |
+| A site game | 10 s | 8.5 s | 4.3 s -> 2.4 s |
+| A default report game | 13 s | 10 s | 6.1 s -> 3.1 s |
+
+   - Loading takes about 2.3 s and the main search 3-4 s.
+   - Extra engines didn't help: one lopsided position (a forced mate, or 13-16 pawns up, with 10 candidate moves) takes about 35 s at depth 20 on its own.
+6. **Narrator** (the same 30 games as the T run; `reports/addendum-u-narrator-and-findability.md`, reviews in `reports\reviews\20261205-samples-u-narrator`):
+   - First try: 56 of 212 failed (26.4%). The model named the class itself 22 times, used `{pattern_sentence}` or `{clock}` without being given them 33 times, and wrote "develop" once.
+   - After the retry: 6 failed (2.8%), all a class word ("mistake" or "blunder").
+   - The T run had stopped after 102 narrations at 15.7%, so these 212 cover every key moment.
+7. **R6 bands** (key moments in the 30 games):
+
+| | Most players find a good move | Some do | Few do |
+|---|---|---|---|
+| T run (depth 20) | 111 (52%) | 47 (22%) | 54 (26%) |
+| U run (depth 18) | 113 (53%) | 50 (24%) | 49 (23%) |
+
+8. **`X:\moodfish-frozen-35`** refreshed to c24be82 (20 changed files), with the refitted `data\think_time.json`. `data\openings.json` was already the same.
+   - Its own `config.toml`, data, session file and `.venv` were kept.
+   - Its tests: 332 of 336 pass, with the same 4 known failures (two assume the sample book; two are cold-start `stop` timing tests).
+   - The app's level configs read the new fit, so its Moodfish now uses the 31.5% cap and depth-18 findability. The app was closed.
+
+**What passed:**
+- No crashes, illegal moves or timeouts in 400 games.
+- No think went over the cap.
+- No mate miss let the opponent mate.
+- Every review is now under 30 s.
+- The narrator is under R9's 5%.
+
+**What didn't, and what I'd fix (your call):**
+- **The cap is loose at 10+0** (above). One move in about 30 can still take 90 s or more.
+- **Beginner's F1 card failed again:** the find roll failed on 24.3% of mate positions, against 30.2% expected. T's run read 24.4% against 30.4%.
+  - Two runs in a row makes bad luck with the dice less likely.
+  - The repeated-trials mate test still passes.
+  - *Fix:* look at how the beginner's expected miss rate is worked out against the rolls (my guess is a mismatch in the expected figure, not in play). This is engine work for the next job.
+- **Default strength 1621** (T: 1720). The ranges overlap (1529-1716 and 1627-1817), and blunder counts and loss per move hardly moved. Changing think times changes which moves fall into time trouble, so the games differ. I read it as chance; the next run will tell.
+- **Resigning (S1) reads warn for default:** one resigned position still had 14.9% by the judge (the check warns between 10% and 25%), as in the S runs.
+- **Unchanged open items:** the session checks (N3's work), the clock left at the end above 20-25% for default and beginner, and the narrator's habit of naming the class itself (now caught by the retry).
+
+### Choices I made
+- **U1:**
+  - "Time left" is the clock before the move, with no increments to come. This is the same base as `max_clock_share`.
+  - The 99th percentile is taken over the same moves the cells are fitted on (out of time trouble).
+  - A class needs 1,000 moves for its own figure; otherwise all classes count together. Sudden death comes first, as for the cells.
+  - The fit's calibration replay uses the cap, so the clock left at the end still matches the region players.
+- **U2:**
+  - `init_s` is the one-off loading in that process: on the first review it holds the loading time, and on later reviews in the same process it is 0.
+  - Findability's engines are as many as the main search, but no more than the jobs, and fewer if free memory is short (64 MB hash counts 32 MB more per engine).
+  - The depth-18 fallback is now the default, since the app's game took 55 s at depth 20.
+- **U3:**
+  - A placeholder used without being given it, or a word written outside the placeholders, is named exactly in the retry.
+  - Narrator counts kept under the old rule start again. The old counts are kept in the file under `before_U3`.
+- **Runs:**
+  - The first default run at 12 games at a time hit a memory error two minutes in (free commit memory went down to about 1 GB; this PC has 32 GB RAM and an 8 GB page file). I stopped it (kept as `*-ABORTED-memory`) and ran both presets at 9 at a time.
+  - Each run first checked that no Full power game or engine job was running. Moodfish Next Move was open once; I waited until you closed it.
+- **Review timing games:** the app's 10+0 test game, the longest site game, and a 90-ply default report game. The copies are in `reports\reviews\20261205-u-timing` (git-ignored).
+
+---
+
 ## Fixes after milestone 3.6 (Addendum T, 5 Dec 2026)
 
 **State:** done, committed and pushed. Nothing is left running: LM Studio's model is unloaded and its server stopped.
