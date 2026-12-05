@@ -616,7 +616,8 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
         details.update(mate_in=best.score.mate(), mate_find_roll=found_it)
         if not found_it:
             miss, source, blocked, rejected = deliberate_miss(board, cands, cfg, grader, probs, think_time, depth,
-                                                              streams["mate"], temp, started=ctx.started)
+                                                              streams["mate"], temp, started=ctx.started,
+                                                              move_s=ctx.think.ms / 1000 if ctx.think else None)
             details["mate_miss_deep_rejected"] = rejected
             if miss is not None:
                 mood.advance_tilt()
@@ -875,6 +876,7 @@ def deliberate_miss(
     rng: random.Random,
     temp: float,
     started: float | None = None,
+    move_s: float | None = None,
 ) -> tuple[Candidate | None, str, str | None, list[str]]:
     """F1: miss a forced mate the way a human would. Returns (move, source, blocked reason, the moves the deeper check
     turned down).
@@ -934,10 +936,12 @@ def deliberate_miss(
         # check gets about a second or the time left, whichever is less, counting the time already spent on the move
         # (searches and any earlier check). With under MIN_CHECK_S left, the mate is played. A check that doesn't
         # finish in time is not confirmed, and the mate is played: a miss is never unchecked.
+        # The move's think time is the one its clock pays (A4's, `move_s`); without a clock, the search time from `go`.
         limit = cfg["mate"]["miss_check_time_s"]
-        if think_time:
+        budget = move_s or think_time
+        if budget:
             spent = time.perf_counter() - started if started is not None else 0.0
-            limit = min(limit, think_time - spent)
+            limit = min(limit, budget - spent)
             if limit < MIN_CHECK_S:
                 return None, source, "deep_check_timeout", rejected
         check_started = time.perf_counter()

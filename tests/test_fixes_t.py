@@ -153,3 +153,15 @@ def test_the_openings_tool_builds_from_lichess_tsv_files(tmp_path):
     out2 = tmp_path / "copy.json"
     assert make_openings.main(["--app", str(app), "--out", str(out2)]) == 0
     assert json.loads(out2.read_text(encoding="utf-8")) == data
+
+
+def test_the_check_budget_is_the_moves_think_time_on_the_clock(cfg):
+    # A short search cap (0.25 s, as in the test report) but a 3 s think on the clock: the check still gets its time.
+    c = mate_cfg(cfg, 0.0, k=2)
+    g = TimedGrader(dict(MATING, d1e2=Cp(-200), h2h3=Cp(100)))
+    cands = candidates_from(g.analyse(MID, chess.engine.Limit(depth=14), multipv=6), MID.turn)
+    probs = fake_maia({"e1g1": 0.5, "d1e2": 0.3, "h2h3": 0.1})(MID, 1600, 1600)
+    miss, _, blocked, _ = deliberate_miss(MID, cands, c, g, probs, 0.25, 14, random.Random(1), 50.0,
+                                          started=time.perf_counter() - 0.24, move_s=3.0)
+    assert blocked is None and miss is not None
+    assert 0.9 < [t for d, t in g.limits if d == 20][0] <= 1.0
