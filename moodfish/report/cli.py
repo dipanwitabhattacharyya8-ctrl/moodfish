@@ -54,9 +54,11 @@ def _previous_run(runs_dir: Path, current: Path) -> dict | None:
         f = d / "results.json"
         if f.exists():
             try:
-                return json.loads(f.read_text(encoding="utf-8"))
+                data = json.loads(f.read_text(encoding="utf-8"))
             except ValueError:
                 continue
+            if "checks" in data:   # a test-report run, not another tool's folder (e.g. a Maia baseline)
+                return data
     return None
 
 
