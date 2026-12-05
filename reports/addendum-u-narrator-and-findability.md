@@ -15,7 +15,7 @@ The same 30 games as the T narrator run (10 of Moodfish's report games checked a
 
 First-try failures in the U run: the model named the class itself ("mistake" 21 times, "blunder" once), used `{pattern_sentence}` (17) or `{clock}` (16) when it wasn't given them, or wrote "develop" (once). The 6 double failures are all a class word ("mistake" 5 times, "blunder" once) on the retry.
 
-The first-try rate is higher than T's: the T run narrated only the first 102 moments before switching off, so the two first-try figures cover different moments. The word "one" (now allowed) caused no failure in either run's first tries here.
+The first-try rate is higher than T's: the T run narrated only the first 102 moments before switching off, so the two first-try figures cover different moments. Some of the T run's failures were the word "one", which U3 now allows; no first-try failure in the U run was a number word.
 
 ## Findability bands (R6)
 
