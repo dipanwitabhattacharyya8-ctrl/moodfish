@@ -73,6 +73,7 @@ def load_fit(cfg: dict, base_dir: Path | None) -> dict:
             fit["cells_by_class"] = {c: {k: v for k, v in cells.items() if v.get("n", 0) >= MIN_CLASS_CELL}
                                      for c, cells in (data.get("cells_by_class") or {}).items()}
             fit["future_increment_moves"] = data.get("future_increment_moves", t["future_increment_moves"])
+            fit["think_cap"] = {c: v["p99_clock_share"] for c, v in (data.get("think_cap") or {}).items()}
     return fit
 
 
@@ -92,10 +93,21 @@ def zeitnot_threshold_ms(k: dict, start_ms: float, inc_ms: float) -> float:
     return k["zeitnot_share"] * (start_ms + 40 * inc_ms)
 
 
+def think_cap_share(t: dict, fit: dict, tc_class: str | None, inc_ms: float) -> float:
+    """U1: one move's think is at most this share of the clock: the region players' 99th-percentile think for the
+    game's class (sudden death first, as for the cells; else all classes), and never above `max_clock_share`."""
+    caps = fit.get("think_cap") or {}
+    for cls in ([f"{tc_class}-sd"] if inc_ms == 0 else []) + [tc_class or "", "all"]:
+        if cls in caps:
+            return min(t["max_clock_share"], caps[cls])
+    return t["max_clock_share"]
+
+
 def think_ms_for(cfg: dict, fit: dict, cell: str, clock_ms: float, inc_ms: float, zeitnot: bool,
                  rng: random.Random, allow_long: bool, tc_class: str | None = None) -> Think:
     """A4: think_ms = share x time left (incl. increments to come), the share drawn from the cell's log-normal.
     Long think (A4): with `long_think_probability`, the share comes from the top decile instead.
+    Cap (U1): at most `think_cap_share` of the clock, long thinks included.
     Time trouble (A3): at most `zeitnot_cap_share` of the clock, and the jitter shrinks by `zeitnot_jitter`."""
     t, k = cfg["timing"], cfg["clock"]
     by_class = fit.get("cells_by_class") or {}
@@ -116,7 +128,7 @@ def think_ms_for(cfg: dict, fit: dict, cell: str, clock_ms: float, inc_ms: float
             z *= k["zeitnot_jitter"]
     share = math.exp(mu + sigma * z)
     ms = share * effective
-    ms = min(ms, t["max_clock_share"] * clock_ms)
+    ms = min(ms, think_cap_share(t, fit, tc_class, inc_ms) * clock_ms)
     if zeitnot:
         ms = min(ms, k["zeitnot_cap_share"] * clock_ms)
     ms = max(ms, t["min_think_ms"])

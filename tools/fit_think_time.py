@@ -15,6 +15,8 @@ data/think_time.json (git-ignored: it is built from the games, Addendum G):
   book), and phase x complexity level.
 - How much of the whole time budget players have left when the game ends, per time-control class (A11's clock
   conservation check).
+- The think-time cap (Addendum U1): per class, the 99th percentile of one move's think as a share of the clock
+  before it (`think_cap`).
 
 Regions are weighted equally: the same number of games is sampled from each region and time-control class (blitz,
 rapid, classical; fewer where a region has fewer). Cells are fitted over all games and per class; play uses the class
@@ -52,6 +54,7 @@ EXIT_MOVES = 3
 ZEITNOT_SHARE = 0.1          # as config [clock] zeitnot_share
 MIN_THINK_S = 0.5            # the clocks have whole seconds: a 0 s move counts as half a second
 REFERENCE_ELO = 2000         # complexity is read at this rating for both sides (the same in play)
+MIN_CAP_MOVES = 1000         # a class's think-time cap (U1) needs at least this many moves behind it
 STANDARD_INC = (0, 1, 2, 3, 5, 10, 15, 20, 30, 60)
 
 
@@ -145,8 +148,10 @@ def side_moves(rec: dict, book: Book):
                     share = max(think, MIN_THINK_S) / effective
                 # Time trouble (A3's rule, as in play): Moodfish handles it apart, so these moves are not in the cells.
                 trouble = bool(g_initial) and prev + pending < ZEITNOT_SHARE * (g_initial + 40 * g_inc)
+            # U1: the think as a share of the clock before the move (no increments to come), for the think-time cap.
+            clock_share = max(think, MIN_THINK_S) / prev if share is not None and prev > 0 else None
             rows.append({"ply": i, "kind": kind, "phase": phase_at[i], "share": share, "region": region,
-                         "moves": moves, "key": f"{rec['id']}:{i}", "trouble": trouble})
+                         "moves": moves, "key": f"{rec['id']}:{i}", "trouble": trouble, "clock_share": clock_share})
         last = next((c for c in reversed(own) if c is not None), None)
         budget = (g_initial or 0) + g_inc * len(own) + sum(bv for _, bv in bonuses)
         end = {"cls": tc_class(g_initial or 0, g_inc) + ("-sd" if g_inc == 0 else ""), "fraction": last / budget if (last is not None and budget > 0) else None,
@@ -335,6 +340,15 @@ def main() -> int:
     fitted = fit_cells(calm)
     by_class = {c: fit_cells([r for r in calm if r["cls"] == c]) for c in CLASSES}
 
+    # U1: the think-time cap. Per class, the region players' 99th-percentile think as a share of the time left
+    # (the clock before the move), over the same moves as the cells (out of time trouble).
+    think_cap = {}
+    for c in CLASSES + ("all",):
+        xs = sorted(r["clock_share"] for r in calm if r["clock_share"] is not None and (c == "all" or r["cls"] == c))
+        if len(xs) >= MIN_CAP_MOVES:
+            think_cap[c] = {"p99_clock_share": round(quantile(xs, 0.99), 5), "n": len(xs),
+                            "p99_s_at_10_0_full_clock": round(600 * quantile(xs, 0.99), 1)}
+
     # Calibration: drawing each move's share on its own ignores that players pace themselves to the clock, so the
     # draws spend more than the players did. For each class, one shift of every cell's log share is chosen so that
     # replaying the class's own games (their moves' cells, their clock) leaves the same share of time at the end.
@@ -362,14 +376,16 @@ def main() -> int:
             """The end-of-game clock share when these games are played with play's own think-time function
             (long thinks and time trouble included) and every log share moved by d."""
             fit_d = {"cells": {k: {"mu": v["mu"] + d, "sigma": v["sigma"]} for k, v in {**fitted, **table}.items()},
-                     "future_increment_moves": FUTURE_INC_MOVES}
+                     "future_increment_moves": FUTURE_INC_MOVES,
+                     "think_cap": {k: v["p99_clock_share"] for k, v in think_cap.items()}}
             out_ = []
             rr = random.Random(1)
             for cells_, ini, inc in seqs:
                 clock, budget = ini * 1000.0, ini * 1000.0
                 for cell in cells_:
                     zeit = clock < zeitnot_threshold_ms(play_cfg["clock"], ini * 1000.0, inc * 1000.0)
-                    t = think_ms_for(play_cfg, fit_d, cell, clock, inc * 1000.0, zeit, rr, cell != "book")
+                    t = think_ms_for(play_cfg, fit_d, cell, clock, inc * 1000.0, zeit, rr, cell != "book",
+                                     c.removesuffix("-sd"))   # with play's U1 cap for this class
                     clock = clock - t.ms + inc * 1000.0
                     budget += inc * 1000.0
                 out_.append(max(0.0, clock) / budget)
@@ -406,6 +422,7 @@ def main() -> int:
         "cells_by_class": by_class,
         "class_shift": shift,
         "end_fraction": end_fraction,
+        "think_cap": think_cap,
         "tc_classes": dict(Counter(e["cls"] for e in ends)),
         "tc_from_tag": sum(1 for e in ends if e["tc_from_tag"]), "sides": len(ends),
     }

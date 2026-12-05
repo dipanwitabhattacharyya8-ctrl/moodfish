@@ -3,11 +3,12 @@
 The model (Qwen3.5-9B in LM Studio by default, any OpenAI-compatible local server) writes the wording only, with
 placeholders such as {move} and {better}. Code fills in every move, square, number, class and pattern. The fact
 check runs on the model's text before filling: a placeholder it wasn't given, or any chess fact written outside
-the placeholders (a move, a square, a digit or number word, a piece, a colour, a class or pattern word), fails it,
-and the moment keeps the code's plain sentence.
+the placeholders (a move, a square, a digit or number word, a piece, a colour, a class or pattern word), fails it.
+U3: a failed narration is retried once, telling the model exactly what failed and which placeholders it may use;
+if the retry fails too, the moment keeps the code's plain sentence.
 
-R9: if more than 5% of narrations fail, the narrator switches itself off (the rate is only advisory below about
-100 narrations). The counts are kept in a small JSON file so the rule holds across runs.
+R9: if more than 5% of narrations fail (U3: fail twice), the narrator switches itself off (the rate is only advisory
+below about 100 narrations). The counts are kept in a small JSON file so the rule holds across runs.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from moodfish.review import patterns as pat
 
 FAIL_LIMIT = 0.05
 ADVISORY_BELOW = 100
+COUNT_RULE = "U3"   # failures count only when the retry fails too; counts kept under an older rule start again
 
 SYSTEM = """You write short, friendly explanations for a chess game review, for someone who is not a chess expert.
 You never write chess facts yourself. Every move, square, piece, number, percentage, colour, move class or pattern
@@ -54,7 +56,7 @@ FORBIDDEN = [
     ("move", re.compile(r"\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x[a-h][1-8]|[a-h][1-8]=?[QRBN]?|O-O(?:-O)?)\b")),
     ("square", re.compile(r"\b[a-h][1-8]\b", re.I)),
     ("number", re.compile(r"\d")),
-    ("number word", re.compile(r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|"
+    ("number word", re.compile(r"\b(?:zero|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|"
                                r"forty|fifty|sixty|seventy|eighty|ninety|hundred|half|quarter|percent)\b", re.I)),
     ("piece", re.compile(r"\b(?:pawns?|knights?|bishops?|rooks?|queens?|kings?|pieces?|exchange)\b", re.I)),
     ("colour", re.compile(r"\b(?:white|black)(?:'s)?\b", re.I)),
@@ -84,7 +86,7 @@ def fact_check(template: str, allowed: set[str]) -> str | None:
     bare = PLACEHOLDER.sub(" ", text)
     if "{" in bare or "}" in bare:
         return "broken placeholder"
-    bare = re.sub(r"\bno[ -]one\b", " ", bare, flags=re.I)   # T3: "no one" isn't a number
+    # T3: "no one" isn't a number; U3: nor is the plain word "one" ("this one", "one of the ..."), so it isn't listed
     for kind, rx in FORBIDDEN:
         m = rx.search(bare)
         if m:
@@ -164,6 +166,25 @@ def _describe(m: dict, s: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
+def retry_prompt(reason: str, s: dict[str, str]) -> str:
+    """U3: what failed, in the model's terms, and the placeholders it may use."""
+    allowed = ", ".join("{" + k + "}" for k in s)
+    if reason.startswith("placeholder not given: "):
+        name = reason.split(": ", 1)[1]
+        what = f"you used the placeholder {{{name}}}, which you were not given for this moment"
+    elif " outside the placeholders: " in reason:
+        kind, word = reason.split(" outside the placeholders: ", 1)
+        what = (f"you wrote {word} yourself (a {kind} word). Chess facts and claims may only come from the "
+                f"placeholders, so leave it out or use a placeholder instead")
+    else:
+        what = {"empty": "your answer was empty", "too long": "your answer was too long (keep it to three sentences)",
+                "no placeholders": "you used no placeholders",
+                "broken placeholder": "a placeholder was broken (each one is a name in curly braces, copied exactly)",
+                }.get(reason, reason)
+    return (f"That failed the fact check: {what}. Write it again. Use only these placeholders: {allowed}. "
+            "Reply with the explanation only.")
+
+
 class Narrator:
     def __init__(self, cfg: dict, stats_path: Path | None = None):
         self.url = cfg["url"]
@@ -171,10 +192,15 @@ class Narrator:
         self.timeout = cfg.get("timeout_s", 120)
         self.temperature = cfg.get("temperature", 0.4)
         self.stats_path = stats_path
-        self.stats = {"attempts": 0, "failures": 0, "errors": 0}
+        self.stats = {"rule": COUNT_RULE, "attempts": 0, "failures": 0, "first_try_failures": 0, "retries_passed": 0,
+                      "errors": 0}
         if stats_path and stats_path.exists():
             try:
-                self.stats.update(json.loads(stats_path.read_text(encoding="utf-8")))
+                old = json.loads(stats_path.read_text(encoding="utf-8"))
+                if old.get("rule") == COUNT_RULE:
+                    self.stats.update(old)
+                else:   # counted under the old rule (every first-try failure): start again, keep them for the record
+                    self.stats["before_" + COUNT_RULE] = {k: v for k, v in old.items() if not k.startswith("before_")}
             except (OSError, ValueError):
                 pass
         self.failures_log: list[dict] = []
@@ -221,19 +247,35 @@ class Narrator:
         return msgs
 
     def narrate_moment(self, m: dict) -> tuple[str | None, str | None, str | None]:
-        """(filled narration or None, the model's template, the failure reason or None)."""
+        """(filled narration or None, the model's template, the failure reason or None). U3: a failed first try is
+        retried once with the exact failure; `m["narrator_first_fail"]` keeps the first try's reason."""
         s = slots_for(m)
+        msgs = self.messages_for(m, s)
+        m["narrator_first_fail"] = m["narrator_first_template"] = None
         try:
-            template = self._chat(self.messages_for(m, s))
+            template = self._chat(msgs)
         except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
             self.stats["errors"] += 1
             return None, None, f"no answer from the narrator ({type(e).__name__})"
         self.stats["attempts"] += 1
         reason = fact_check(template, set(s))
         if reason:
+            self.stats["first_try_failures"] += 1
+            m["narrator_first_fail"], m["narrator_first_template"] = reason, template
+            retry = msgs + [{"role": "assistant", "content": template},
+                            {"role": "user", "content": retry_prompt(reason, s)}]
+            try:
+                template = self._chat(retry)
+            except (urllib.error.URLError, OSError, ValueError, KeyError):
+                template = None
+            reason = fact_check(template, set(s)) if template is not None else "no answer to the retry"
+            if not reason:
+                self.stats["retries_passed"] += 1
+        if reason:
             self.stats["failures"] += 1
-            self.failures_log.append({"move": m["facts"]["move_label"], "template": template, "reason": reason})
-            return None, template, reason
+            self.failures_log.append({"move": m["facts"]["move_label"], "template": template, "reason": reason,
+                                      "first_reason": m["narrator_first_fail"]})
+            return None, template or m["narrator_first_template"], reason
         return fill(template, s), template, None
 
     def narrate_review(self, rv: dict) -> None:

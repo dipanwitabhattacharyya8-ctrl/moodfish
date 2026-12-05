@@ -87,7 +87,7 @@ def test_the_wider_fact_check():
            "{move} loses a tempo.", "{move} opens the file.", "{move} leaves the diagonal open.", "{move} ignores the threat.",
            "{move} fails to defend.", "{move} gives up the centre.", "{move} slows development.", "{move} hands over the initiative.",
            "{move} invites a trade.", "{move} matters in the endgame.", "{move} left the opening.", "{move} weakens a square.",
-           "{move} on the queenside.", "{move} loses one move."]
+           "{move} on the queenside.", "{move} loses two moves."]
     for t in good:
         assert nar.fact_check(t, allowed) is None, t
     for t in bad:

@@ -112,6 +112,7 @@ def main(argv=None) -> int:
     key_pattern_counts: Counter = Counter()
     times: list[float] = []
     narr_failures: list[dict] = []
+    narr_first_failures: list[dict] = []
 
     def do_review(pgn: str, stem: str, folder: Path, source: str) -> dict | None:
         t = time.perf_counter()
@@ -134,7 +135,13 @@ def main(argv=None) -> int:
                     key_pattern_counts[m["pattern"]["name"]] += 1
                 if m.get("narrator_fail") and m.get("narrator_template"):
                     narr_failures.append({"review": stem, "move": m["facts"]["move_label"],
-                                          "reason": m["narrator_fail"], "template": m["narrator_template"]})
+                                          "reason": m["narrator_fail"], "template": m["narrator_template"],
+                                          "first_reason": m.get("narrator_first_fail")})
+                if m.get("narrator_first_fail"):   # U3: every first-try failure, retried or not
+                    narr_first_failures.append({"review": stem, "move": m["facts"]["move_label"],
+                                                "reason": m["narrator_first_fail"],
+                                                "template": m.get("narrator_first_template"),
+                                                "retry_passed": not m.get("narrator_fail")})
         print(f"{stem}: {rv['timing']['with_narrator_s']} s", file=sys.stderr)
         return rv
 
@@ -219,7 +226,10 @@ def main(argv=None) -> int:
     if n is not None:
         summary["narrator_stats"] = {**n.stats, "fail_rate": n.fail_rate(), "switched_off": n.switched_off(),
                                      "mean_call_s": round(sum(n.call_s) / len(n.call_s), 2) if n.call_s else None}
+        a = n.stats["attempts"]
+        summary["narrator_stats"]["first_try_fail_rate"] = round(n.stats["first_try_failures"] / a, 4) if a else None
         summary["narrator_failures"] = narr_failures
+        summary["narrator_first_try_failures"] = narr_first_failures
     summary["finished"] = dt.datetime.now().isoformat(timespec="seconds")
     (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     print(json.dumps({k: summary[k] for k in ("catch", "times", "patterns_all_classed_moves", "patterns_key_moments")}

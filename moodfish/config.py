@@ -192,6 +192,8 @@ DEFAULTS: dict[str, Any] = {
         "opponent_rating": 0,            # R4: the non-Moodfish side; 0 = the level of the Moodfish it played, else 1500
         "findability_mass": 0.95,        # R6: Maia's moves are judged until they cover this much of its probability...
         "findability_max_moves": 10,     # ...or this many moves
+        "findability_depth": 20,         # U2: depth of findability's candidate searches (18 if a review is too slow)
+        "findability_hash_mb": 64,       # U2: hash per findability engine (as many engines as the main search)
         # K3/R9: the narrator, an OpenAI-compatible local server (LM Studio). Off = the code's plain sentences.
         "narrator": {
             "enabled": False,

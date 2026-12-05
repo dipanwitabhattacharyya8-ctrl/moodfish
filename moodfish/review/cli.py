@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from moodfish.book import Book
@@ -21,6 +22,7 @@ class Reviewer:
     """Holds what reviews share (book, opening list, Maia, narrator), so a batch loads them once."""
 
     def __init__(self, cfg: dict, use_maia: bool = True, narrator: bool | None = None, log=print):
+        t0 = time.perf_counter()
         self.cfg = cfg
         r = cfg["review"]
         sf = find_stockfish(resolve_path(cfg, cfg["engine"]["stockfish_path"]) if cfg["engine"]["stockfish_path"] else None)
@@ -52,13 +54,20 @@ class Reviewer:
             stats = r["narrator"].get("stats_file") or ""
             stats_path = Path(stats) if stats else Path(os.environ.get("APPDATA", Path.home())) / "moodfish" / "narrator_stats.json"
             self.narrator = Narrator(r["narrator"], stats_path=stats_path)
+        self.init_s = time.perf_counter() - t0   # U2: loading the book, opening list, Maia and narrator
+        self._first = True
 
     def review(self, pgn_text: str, source: str = "", opponent_rating: int | None = None) -> dict:
         r = self.cfg["review"]
         rv = build_review(pgn_text, self.stockfish, maia=self.maia, book=self.book, openings=self.openings,
                           depth=r["depth"], workers=r["workers"] or None,
                           opponent_rating=r["opponent_rating"] if opponent_rating is None else opponent_rating,
-                          find_mass=r["findability_mass"], find_max=r["findability_max_moves"], source=source)
+                          find_mass=r["findability_mass"], find_max=r["findability_max_moves"],
+                          find_depth=r.get("findability_depth", r["depth"]), find_hash_mb=r.get("findability_hash_mb", 64),
+                          source=source)
+        # U2: the one-off loading time goes with the first review of this process (0 after it).
+        rv["timing"]["init_s"] = round(self.init_s, 1) if self._first else 0.0
+        self._first = False
         if self.narrator is not None:
             self.narrator.narrate_review(rv)
         else:
@@ -103,7 +112,9 @@ def main(argv=None) -> int:
         print(f"moodfish-review: {e}", file=sys.stderr)
         return 2
     html_path, json_path = write_review(rv, args.out or args.pgn.parent, args.pgn.stem + "-review")
-    print(f"{html_path}\n{json_path}\n({rv['timing']['total_s']:.0f} s)")
+    t = rv["timing"]
+    print(f"{html_path}\n{json_path}\n({t['init_s'] + t['total_s']:.0f} s: loading {t['init_s']:.1f}, main search "
+          f"{t['search_s']:.1f}, Maia {t['maia_s']:.1f}, findability searches {t['findability_search_s']:.1f})")
     return 0
 
 

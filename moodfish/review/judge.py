@@ -155,13 +155,14 @@ def free_commit_mb() -> float | None:
     return st.ullAvailPageFile / 2**20
 
 
-def default_workers() -> int:
+def default_workers(hash_mb: int = 32) -> int:
     """K2: one engine per CPU core, but no more than half the free commit allows, so a review never runs Windows
-    out of memory (with a local narrator model loaded, commit can be short)."""
+    out of memory (with a local narrator model loaded, commit can be short). A bigger hash than 32 MB costs that
+    much more per engine (U2's findability engines use 64 MB)."""
     n = max(1, os.cpu_count() or 2)
     commit = free_commit_mb()
     if commit is not None:
-        n = min(n, max(2, int(commit * 0.5 / ENGINE_COMMIT_MB)))
+        n = min(n, max(2, int(commit * 0.5 / (ENGINE_COMMIT_MB + max(0, hash_mb - 32)))))
     return n
 
 
@@ -221,7 +222,7 @@ def analyse_positions(stockfish: str, boards: list[chess.Board], depth: int = DE
 def analyse_moves(stockfish: str, jobs: list[tuple[chess.Board, list[chess.Move]]], depth: int = DEPTH,
                   workers: int = 4, hash_mb: int = 16) -> list[dict[chess.Move, Eval]]:
     """For each (board, moves) job, each listed move's score (from the side to move's view) by one MultiPV search
-    restricted to them. Used only for findability (R6) at key moments; a few engines share the jobs."""
+    restricted to them. Used only for findability (R6) at key moments; U2: as many engines as the main search."""
     results: list[dict[chess.Move, Eval]] = [{} for _ in jobs]
     todo: queue.Queue = queue.Queue()
     for i, (_, moves) in enumerate(jobs):

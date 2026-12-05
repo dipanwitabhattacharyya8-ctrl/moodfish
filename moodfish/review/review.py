@@ -288,7 +288,8 @@ def plain_sentence(m: dict, player: dict) -> str:
 
 def build_review(pgn_text: str, stockfish: str, *, maia=None, book: Book | None = None, openings: dict | None = None,
                  depth: int = DEPTH, workers: int | None = None, opponent_rating: int = 0,
-                 find_mass: float = 0.95, find_max: int = 10, progress=None, source: str = "") -> dict:
+                 find_mass: float = 0.95, find_max: int = 10, find_depth: int | None = None, find_hash_mb: int = 64,
+                 progress=None, source: str = "") -> dict:
     t0 = time.perf_counter()
     game = read_game(pgn_text)
     openings = openings or {}
@@ -373,13 +374,18 @@ def build_review(pgn_text: str, stockfish: str, *, maia=None, book: Book | None 
 
     # R6: findability at key moments. Maia at the player's rating; its moves covering `find_mass` of its
     # probability are judged in one restricted search; moves left out count as not good.
+    # U2: the restricted searches use as many engines as the main search, with a bigger hash each.
+    t_maia = t_find = 0.0
+    find_depth = depth if find_depth is None else find_depth
     if maia is not None and key_rows:
         jobs = []
         for m in key_rows:
             pl = players[m["colour"]]
             opp = players["black" if m["colour"] == "white" else "white"]
             board = boards[m["ply"]]
+            t1 = time.perf_counter()
             probs = maia.probabilities(board, pl["maia_rating"], opp["maia_rating"])
+            t_maia += time.perf_counter() - t1
             ranked = sorted(probs.items(), key=lambda kv: -kv[1])
             cand, total = [], 0.0
             for mv, p in ranked:
@@ -388,8 +394,10 @@ def build_review(pgn_text: str, stockfish: str, *, maia=None, book: Book | None 
                 cand.append(mv)
                 total += p
             jobs.append((m, board, probs, cand, total))
-        scored = analyse_moves(stockfish, [(board, cand) for _, board, _, cand, _ in jobs], depth=depth,
-                               workers=min(len(jobs), workers or 4, default_workers()))
+        t1 = time.perf_counter()
+        scored = analyse_moves(stockfish, [(board, cand) for _, board, _, cand, _ in jobs], depth=find_depth,
+                               workers=min(len(jobs), workers or default_workers(find_hash_mb)), hash_mb=find_hash_mb)
+        t_find = time.perf_counter() - t1
         found_scores = {job[0]["ply"]: sc for job, sc in zip(jobs, scored)}
         for m, board, probs, cand, total in jobs:
             scores = found_scores.get(m["ply"], {})
@@ -447,6 +455,7 @@ def build_review(pgn_text: str, stockfish: str, *, maia=None, book: Book | None 
         "opening": {"eco": eco, "name": opening},
         "book_plies": book_plies,
         "depth": depth,
+        "findability_depth": find_depth,
         "summary": summary,
         "moves": moves,
         "key_moments": key,
@@ -454,7 +463,8 @@ def build_review(pgn_text: str, stockfish: str, *, maia=None, book: Book | None 
         "patterns_fired": fired,
         "white_wins": [round(w, 1) for w in white_wins],
         "has_clock": any(c["left_s"] is not None for c in clocks),
-        "timing": {"search_s": round(t_search, 1), "total_s": round(time.perf_counter() - t0, 1)},
+        "timing": {"search_s": round(t_search, 1), "maia_s": round(t_maia, 2), "findability_search_s": round(t_find, 1),
+                   "total_s": round(time.perf_counter() - t0, 1)},
         "narrator": None,
     }
 
