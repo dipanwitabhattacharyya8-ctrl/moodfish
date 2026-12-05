@@ -6,5 +6,5 @@
 - Ask before downloading anything large, such as game databases, model weights or engine binaries. Say what it is, where it comes from and how big it is.
 - Never commit downloaded game data, engines or model weights (see `.gitignore`). Commit only scripts and small generated files.
 - Keep the tests passing. Update `BUILD_BRIEF.md` whenever a decision changes.
-- `BUILD_BRIEF.md` ends with Addenda A, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R and S (MOODFISH-RT). Where an addendum conflicts with earlier sections, the addendum wins, and a later addendum wins over an earlier one. Their notes list what to confirm with the user.
+- `BUILD_BRIEF.md` ends with Addenda A, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S and T (MOODFISH-RT). Where an addendum conflicts with earlier sections, the addendum wins, and a later addendum wins over an earlier one. Their notes list what to confirm with the user.
 - MOODFISH-RT is for fun (Addendum J). It's played locally, can generate simulated games, and may be played on the user's private site by invited friends who know what they're playing (Addendum N1); its cheat-detector parts are parked. Never use it on other sites or against people who don't know it's an engine.
