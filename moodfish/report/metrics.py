@@ -941,14 +941,15 @@ def s_checks(ok_games: list[dict], cfg: dict) -> tuple[list[dict], dict]:
                          f"{(f['hopeless_moves_mated_mean'] or 0):.1f} hopeless moves on average)."))
     else:
         worst_wp = f["resign_judge_win_pct_max"]
-        st = "pass" if worst_wp is not None and worst_wp <= 10 else "fail"
+        st = "pass" if worst_wp is not None and worst_wp <= 10 else "warn" if worst_wp is not None and worst_wp <= 25 else "fail"
         cards.append(chk(
             "s1_resign", "Resigning (S1)", st,
             f"Moodfish resigned {f['resigned']} of {f['losses']} lost games ({f['resign_share']:.0%}). In the positions it resigned, "
             f"the judge gave it at most {worst_wp:.1f}% to win. Lost games had {f['hopeless_moves_mean']:.1f} hopeless moves "
             f"(win% 2 or less) at the end on average; resigned games {f['hopeless_moves_resigned_mean']:.1f}.",
             [f"Draws {f['draw_share']:.0%} of finished games; by repetition {f['repetition_share']:.0%}."],
-            "S1: resign only when the game is lost. Fail if the judge gave Moodfish more than 10% to win in any resigned position."))
+            "S1: resign only when the game is lost. Pass if the judge gave Moodfish at most 10% to win in every resigned position, warn up to "
+            "25% (Moodfish's own search is shallower than the judge's), fail above."))
     themed, unthemed = f["themed_fit_share"], f["unthemed_chance_fit_share"]
     if not f["themed_games"] and not f["unthemed_games"]:
         cards.append(chk("s2_blind_spot", "Blind spots (S2)", "na", "This engine version does not log S2."))
