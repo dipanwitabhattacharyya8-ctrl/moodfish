@@ -308,3 +308,23 @@ Built as Addendum J3 keeps it, with Addendum P's decisions. Choices made while b
   from it and logs the judge's first choice per move (`judge_best`). `tools/maia_baseline.py` plays Maia at a preset's
   aim against Maia at that preset's report opponents and judges it the same way; `tools/region_resign_baseline.py`
   takes resigning from the region games; `tools/human_tells.py` writes `reports/human-tells.md`.
+
+
+## Addendum T (5 Dec 2026): how it was built
+
+- **T1.** `review.classify_move` follows lila's `Advice.scala`: with both scores in centipawns, the drop in uncapped
+  win% (5 / 10 / 15 points, `win_uncapped`); otherwise its mate rules (MateCreated: walking into a mate, by the score
+  before; MateLost: throwing one away, by the score after, a mate against counting as 0 cp; a slower mate or a
+  position already being mated: no class). The engine's own first choice is still never classed (unchanged). A move's
+  `win_before`, `win_after` and `drop` are the class's win% (`class_win`: a forced mate is 100% or 0%), which also
+  ranks key moments. Accuracy (R2) keeps the capped win%. Findability (R6) is unchanged (capped win%).
+- **T2.** `_book_set` still takes the opening's name from a trap or mate line (`Trap|Mate` in the name, 16 positions
+  under 15 names in the current list), but such a position doesn't count as book.
+- **T3.** A `claim` entry in the narrator's forbidden words (threat, attack, defend, kingside, queenside, centre or
+  center, central, material, diagonal, file, rank, square, development, tempo, initiative, trade, endgame, opening and
+  their forms); "no one" and "no-one" are removed before the checks. The system prompt lists the words.
+- **T4.** `_Ctx.started` marks when the move's thinking began; `deliberate_miss` gives each deeper check
+  min(`miss_check_time_s`, think time - time spent so far) and returns `deep_check_timeout` without a search when that
+  is under `MIN_CHECK_S` (0.1 s). Without a think time (no clock and no `go` time) it is as before.
+- **T5.** `tools/make_openings.py` copies the app's list (the default) or builds from Lichess's chess-openings TSV
+  files; it checks every position and ECO code. Run on 5 Dec it reproduced `data/openings.json` exactly.

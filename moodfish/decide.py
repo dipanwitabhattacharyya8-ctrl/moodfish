@@ -45,6 +45,7 @@ from moodfish.timing import Think, clock_class, complexity_level, complexity_val
 MATE_SCORE = 100_000
 BLUNDER_CAP = 1000
 MISS_FLOOR_CP = 500    # Q2: a deliberate mate miss is never a move rated at -5 pawns or worse
+MIN_CHECK_S = 0.1      # T4: with less of the move's think time left than this, the deeper check isn't tried
 ELO_MIN, ELO_MAX = 600, 2600
 
 # (board, self_elo, opponent_elo) -> probability of every legal move, or None if unavailable
@@ -360,6 +361,7 @@ class _Ctx:
     """Per-move timing and repertoire facts, and the A9 labels that go with them."""
 
     def __init__(self, board, game, cfg, clock, fit):
+        self.started = time.perf_counter()   # T4: when the move's thinking began
         self.cfg, self.game, self.clock, self.fit = cfg, game, clock, fit
         self.timing = clock is not None and fit is not None
         self.zeitnot = False
@@ -614,7 +616,7 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
         details.update(mate_in=best.score.mate(), mate_find_roll=found_it)
         if not found_it:
             miss, source, blocked, rejected = deliberate_miss(board, cands, cfg, grader, probs, think_time, depth,
-                                                              streams["mate"], temp)
+                                                              streams["mate"], temp, started=ctx.started)
             details["mate_miss_deep_rejected"] = rejected
             if miss is not None:
                 mood.advance_tilt()
@@ -872,6 +874,7 @@ def deliberate_miss(
     depth: int,
     rng: random.Random,
     temp: float,
+    started: float | None = None,
 ) -> tuple[Candidate | None, str, str | None, list[str]]:
     """F1: miss a forced mate the way a human would. Returns (move, source, blocked reason, the moves the deeper check
     turned down).
@@ -927,15 +930,19 @@ def deliberate_miss(
         chosen = rng.choices([c for c, _ in safe], weights=[w for _, w in safe])[0]
         if not check_depth or depth >= check_depth:
             return chosen, source, None, rejected
-        # The deeper check (Q2), like the report's judge, with a time limit of about a second, and never more than the
-        # move's think time, which already includes it: so the clock never pays for the check. A check that doesn't
+        # The deeper check (Q2), like the report's judge. T4: it fits in what's left of the move's think time: each
+        # check gets about a second or the time left, whichever is less, counting the time already spent on the move
+        # (searches and any earlier check). With under MIN_CHECK_S left, the mate is played. A check that doesn't
         # finish in time is not confirmed, and the mate is played: a miss is never unchecked.
         limit = cfg["mate"]["miss_check_time_s"]
         if think_time:
-            limit = min(limit, think_time)
-        started = time.perf_counter()
+            spent = time.perf_counter() - started if started is not None else 0.0
+            limit = min(limit, think_time - spent)
+            if limit < MIN_CHECK_S:
+                return None, source, "deep_check_timeout", rejected
+        check_started = time.perf_counter()
         deep = score_moves(board, [chosen.move], grader, check_depth, limit).get(chosen.move)
-        if deep is None or deep.depth < check_depth or time.perf_counter() - started >= 0.98 * limit:
+        if deep is None or deep.depth < check_depth or time.perf_counter() - check_started >= 0.98 * limit:
             return None, source, "deep_check_timeout", rejected
         # Kept only if the deeper search confirms it: no mate for the opponent and above the floor. A slower mate that
         # only the deeper search sees is fine (the report's mate_kept).

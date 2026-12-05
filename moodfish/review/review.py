@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import re
 import threading
 import time
@@ -19,6 +20,7 @@ from moodfish.review.judge import (DEPTH, Eval, analyse_moves, analyse_positions
 
 INACCURACY, MISTAKE, BLUNDER = 5.0, 10.0, 15.0     # R1: win% points (Lichess's 0.1 / 0.2 / 0.3 on -1..+1)
 CLASS_ORDER = ["blunder", "mistake", "inaccuracy"]
+TRAP_RE = re.compile(r"Trap|Mate")                 # T2: opening-list lines with these in their name aren't book
 KEY_MOMENTS = 5                                    # R7
 KEY_GAP = 3                                        # R7: at least this many of the player's moves apart
 DEFAULT_RATING = 1500                              # R4
@@ -41,6 +43,39 @@ def classify(drop: float) -> str | None:
         return "mistake"
     if drop >= INACCURACY:
         return "inaccuracy"
+    return None
+
+
+def win_uncapped(cp: float) -> float:
+    """T1: Lichess's win% on an uncapped score (the class uses it; accuracy keeps the capped one)."""
+    cp = max(-20000.0, min(20000.0, cp))
+    return 50 + 50 * (2 / (1 + math.exp(-0.00368208 * cp)) - 1)
+
+
+def class_win(cp: float | None, mate: int | None) -> float:
+    """T1: the win% a move is shown and ranked by: a forced mate counts as 100% (the mover mates) or 0%."""
+    if mate is not None:
+        return 100.0 if mate > 0 else 0.0
+    return win_uncapped(cp or 0.0)
+
+
+def classify_move(b_cp: float | None, b_mate: int | None, a_cp: float | None, a_mate: int | None) -> str | None:
+    """T1: Lichess's grader (lila, modules/tree/src/main/Advice.scala), from the mover's view before (b) and after (a)
+    the move; mates are positive when the mover mates.
+
+    Both scores in centipawns: the drop in uncapped win% (5 / 10 / 15 points). Otherwise its mate rules:
+    walking into a forced mate (none before, one against after) is an inaccuracy if the score was already below
+    -999 cp, a mistake below -700, otherwise a blunder; throwing a forced mate away (one before, none after, or one
+    against) is an inaccuracy if the score stays above +999 cp, a mistake above +700, otherwise a blunder (a mate
+    against counts as 0 cp). A slower mate, and anything while already being mated, isn't classed."""
+    if b_mate is None and a_mate is None:
+        return classify(max(0.0, win_uncapped(b_cp or 0.0) - win_uncapped(a_cp or 0.0)))
+    if b_mate is None and a_mate is not None and a_mate < 0:        # Lichess's MateCreated
+        prev = b_cp or 0.0
+        return "inaccuracy" if prev < -999 else "mistake" if prev < -700 else "blunder"
+    if b_mate is not None and b_mate > 0 and (a_mate is None or a_mate < 0):   # MateLost
+        nxt = a_cp if a_mate is None and a_cp is not None else 0.0
+        return "inaccuracy" if nxt > 999 else "mistake" if nxt > 700 else "blunder"
     return None
 
 
@@ -118,7 +153,8 @@ def _book_set(game: chess.pgn.Game, book: Book | None, openings: dict) -> tuple[
         named = openings.get(board.epd())
         if named:
             eco, name = named[0], named[1]
-        if still and (in_book or named):
+        book_named = bool(named) and not TRAP_RE.search(named[1])   # T2: trap and mate lines name, but aren't book
+        if still and (in_book or book_named):
             book_plies += 1
         else:
             still = False
@@ -285,15 +321,24 @@ def build_review(pgn_text: str, stockfish: str, *, maia=None, book: Book | None 
         board = boards[i]
         mover = board.turn
         colour = "white" if mover == chess.WHITE else "black"
-        before = mover_win(i)
-        after = 100 - mover_win(i + 1)
+        capped_after = 100 - mover_win(i + 1)          # R2: accuracy keeps Lichess's capped win%
+        # T1: the class, and the win% shown and ranked, use uncapped scores and a forced mate as 100% or 0%.
+        eb, ea = evals[i], evals[i + 1]
+        b_cp, b_mate = eb.cp, eb.mate
+        if ea.terminal == "checkmate":                  # the move gave mate
+            a_cp, a_mate = None, 1
+        else:
+            a_cp = -ea.cp if ea.cp is not None else None
+            a_mate = -ea.mate if ea.mate is not None else None
+        before = class_win(b_cp, b_mate)
+        after = class_win(a_cp, a_mate)
         drop = max(0.0, before - after)
         best = evals[i].pv[0] if evals[i].pv else None
         is_book = i < book_plies
-        cls = None if is_book else classify(drop)
+        cls = None if is_book else classify_move(b_cp, b_mate, a_cp, a_mate)
         if best is not None and best == node.move:
             cls = None  # the engine's own first choice is never a mistake, whatever the depth noise says
-        white_wins.append(after if mover == chess.WHITE else 100 - after)
+        white_wins.append(capped_after if mover == chess.WHITE else 100 - capped_after)
         san = board.san(node.move)
         number = board.fullmove_number
         best_san = board.san(best) if best is not None and board.is_legal(best) else None

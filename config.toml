@@ -30,6 +30,8 @@ move_timeout_s = 10
 # one that really throws the mate away mate_lost. Q2: the chosen miss is searched again at miss_check_depth (the report
 # judge's deep depth), so it never lets the opponent mate. The check has a time limit (about a second, never more than the move's
 # think time); one that doesn't finish in time doesn't confirm the miss, and the mate is played (deep_check_timeout).
+# T4: the check fits in what's left of the move's think time (time already spent on the move and on earlier checks counts);
+# with under 0.1 s left it isn't tried and the mate is played.
 [mate]
 find_mate_probability = 0.85
 miss_check_depth = 20

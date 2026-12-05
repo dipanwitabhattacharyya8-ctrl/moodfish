@@ -29,7 +29,9 @@ You never write chess facts yourself. Every move, square, piece, number, percent
 must come from a placeholder in curly braces, copied exactly, for example {move} or {better}. Use only the
 placeholders listed for the moment. Never write a move (like Nf3), a square (like e4), a digit, a number word, a
 piece name (pawn, knight, bishop, rook, queen, king), White or Black, or the words inaccuracy, mistake, blunder,
-fork, pin, skewer, hanging, check or mate: use the placeholders instead. Write one to three sentences of plain
+fork, pin, skewer, hanging, check or mate: use the placeholders instead. Never make a chess claim of your own
+either: don't use words such as threat, attack, defend, kingside, queenside, centre, material, diagonal, file, rank,
+square, development, tempo, initiative, trade, endgame or opening. Write one to three sentences of plain
 English, no lists, no quotes, no headings. Placeholders whose names end in _sentence, and {clock}, are complete
 sentences: put each one on its own between your sentences, never inside a sentence of yours. Reply with the
 explanation only."""
@@ -57,6 +59,10 @@ FORBIDDEN = [
     ("piece", re.compile(r"\b(?:pawns?|knights?|bishops?|rooks?|queens?|kings?|pieces?|exchange)\b", re.I)),
     ("colour", re.compile(r"\b(?:white|black)(?:'s)?\b", re.I)),
     ("class", re.compile(r"\b(?:inaccura\w*|mistakes?|blunder\w*|book)\b", re.I)),
+    # T3: chess claims the model may not make on its own.
+    ("claim", re.compile(r"\b(?:threat\w*|threaten\w*|attack\w*|defen[cds]\w*|kingside|queenside|king-side|queen-side|"
+                         r"cent(?:re|er|ral)\w*|material|diagonals?|files?|ranks?|squares?|develop\w*|tempo\w*|"
+                         r"initiative|trad(?:e|es|ed|ing)|endgames?|end-game|openings?)\b", re.I)),
     ("pattern", re.compile(r"\b(?:forks?|forked|forking|pins?|pinned|pinning|skewer\w*|hang\w*|en prise|mates?|mated|"
                            r"mating|checkmate\w*|checks?|stalemate\w*|castl\w*|promot\w*|captur\w*|sacrific\w*)\b", re.I)),
 ]
@@ -78,6 +84,7 @@ def fact_check(template: str, allowed: set[str]) -> str | None:
     bare = PLACEHOLDER.sub(" ", text)
     if "{" in bare or "}" in bare:
         return "broken placeholder"
+    bare = re.sub(r"\bno[ -]one\b", " ", bare, flags=re.I)   # T3: "no one" isn't a number
     for kind, rx in FORBIDDEN:
         m = rx.search(bare)
         if m:
