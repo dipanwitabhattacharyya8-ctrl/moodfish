@@ -1272,3 +1272,34 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 - A committed tool makes `data/openings.json`, from the app's opening-name list or from Lichess's chess-openings files (CC0).
 - Refreshing a frozen copy includes this file.
 
+
+---
+
+## Addendum U: follow-ups after the app update (5 Dec 2026)
+
+> From the user, 5 Dec 2026. These are technical calls accepted for this job; the user will review them after it. They supersede earlier text where they differ (A4's think times, R5-R6's findability searches, R9 and T3's fact check).
+
+### U1. Think-time cap
+
+- One move's think may not exceed the region players' 99th-percentile think as a share of the time left, per clock class, measured from the same clock data as the think-time fit.
+- The fit file stores these shares. The cap is the smaller of that share and `max_clock_share` (0.5).
+- Why: in the app's 10+0 test, one beginner move took 98 s.
+
+### U2. Review speed
+
+- The review's timing records `init_s`, `search_s`, `maia_s` and `findability_search_s`.
+- Findability's candidate searches use as many engines as the main search (`default_workers()`, capped by free memory), with 64 MB hash each, instead of 4. Depth stays 20.
+- If a review in a fresh process still takes over 30 s, those searches drop to depth 18.
+- If Maia turns out to be the slow part, report that instead.
+
+### U3. Narrator retry
+
+- When a narration fails the fact check, retry once, telling the model exactly what failed (the word, or the placeholder it wasn't given) and listing the placeholders it may use.
+- Only a narration that fails twice counts toward R9's 5%.
+- The plain word "one" is allowed.
+
+### U4. Reading less
+
+- CLAUDE.md says to read section 2 and the addenda the task names, and to search the brief for anything a change touches, instead of reading the whole brief first.
+- It lists the quiet test command (`pytest -q`) and has a "Compact instructions" section: keep the job prompt, decisions, changed files and results; drop raw command output.
+- `HANDOFF.md` keeps the latest job's report and the three before it. Everything older moves to `docs/HANDOFF-archive.md`.
