@@ -1,3 +1,62 @@
+## Engine updater fix: busy rule in Python and safe pruning (9 Dec 2026)
+
+**State:** done, committed on `milestone-1-core-engine` (`344c8b5` plus this report), and pushed to `origin milestone-1-core-engine` only (never pushed into `main`). Nothing is left running and Windows keep-awake was released. No app folder (`X:\moodfish-play`, `X:\moodfish-next-move`, `X:\moodfish-online`), `X:\moodfish-engine` version, or frozen copy was changed.
+
+**In short:**
+- **Busy rule moved into `tools\update_engine.py`:** `tools\update_engine.ps1` now simply launches `tools\update_engine.py` with `-List`, `-Use`, `-Commit`, `-WaitMinutes`, and `-InstallShortcut`.
+- **Idle engines never block updates:** `find_busy()` (plus `PrivatePageCount` in `list_processes()`) waits only while Full power is loaded (`stockfish-19*.exe`, any Stockfish under `X:\moodfish-play` or `X:\moodfish-online`, or any Stockfish using 700 MB or more private memory), another update is running, a test/report/review run is going, or free memory is short (< 10 GB commit or < 4 GB RAM).
+- **Safe pruning:** pruning skips any version folder whose path matches a running process's executable path or command line, stages removals by renaming before `shutil.rmtree` so locked folders are left completely whole (never half-deleted), logs why an old folder stayed, lets the update finish, and retries on the next update.
+- **Tests:** all 29 tests in `tests\test_update_engine.py` and all 371 tests in `X:\Documentsmoodfish` pass; live `find_busy()` checks passed against an idle `moodfish.uci` instance (temp config/data/session) and a 1 GB non-19 Stockfish process.
+
+### What was done & implementation choices
+1. **`tools\update_engine.py` (`344c8b5`):**
+   - Added `FULL_POWER_BYTES = 700 * 1024 * 1024`, `_is_full_power`, `TEST_CMD_RE`, and `UPDATE_CMD_RE`; updated `list_processes()` to include `@{n='priv';e={[int64]$_.PrivatePageCount}}`.
+   - Checked `path` and `cmd` in `version_in_use_by_process()` using case- and slash-normalized boundary matching so `-FAILED` or longer commit-prefix folders do not false-match. Kept `procs=None` optional on `to_prune()` so pure unit tests stay fast without spawning PowerShell, while `prune_old_versions()` (called from `cmd_update()`) passes live `list_processes()` whenever old candidate folders exist beyond the newest 3.
+   - `remove_tree()` renames a candidate folder to `.removing-<name>-<pid>` before `shutil.rmtree(..., onerror=onerror)` and restores it if failure occurs before any entry is deleted; on Windows an open handle or working directory stops the rename before anything is removed. `prune_old_versions()` catches `(OSError, UpdateError)`, logs that it left the folder whole to retry at the next update, and lets `cmd_update()` finish cleanly (and also retries pruning on a repeat `cmd_update()` run even when today's commit is already built).
+2. **`tools\update_engine.ps1` (`344c8b5`):**
+   - Removed the embedded PowerShell `$pyBootstrap` override and restored the simple `update_engine.py` launcher with an updated header comment.
+3. **`tests\test_update_engine.py` (`344c8b5`):**
+   - Replaced the old busy-rule tests with `test_idle_app_engines_and_unrelated_processes_do_not_block` and `test_full_power_updates_tests_reports_and_reviews_block_an_update`.
+   - Added `test_pruning_skips_versions_used_by_a_running_process` and `test_locked_or_in_use_old_versions_are_left_whole_and_retried_next_update` (testing both a real open file handle inside an old version and a fake running process using another old version, confirming both remain whole and are removed on the next update once released).
+4. **Archived older report:** moved `Human realism (Addendum S, 5 Dec 2026)` to `docs\HANDOFF-archive.md` per Addendum U4.
+
+### Verification commands and output
+- Unit tests (`tests\test_update_engine.py`):
+  ```
+  > .\.venv\Scripts\python.exe -m pytest -q tests\test_update_engine.py
+  .............................                                            [100%]
+  29 passed in 4.81s
+  ```
+- Full test suite (`X:\Documentsmoodfish`):
+  ```
+  > .\.venv\Scripts\python.exe -m pytest -q
+  ........................................................................ [ 19%]
+  ........................................................................ [ 38%]
+  ........................................................................ [ 58%]
+  ........................................................................ [ 77%]
+  ........................................................................ [ 97%]
+  ...........                                                              [100%]
+  371 passed in 113.80s (0:01:53)
+  ```
+- Launcher smoke check:
+  ```
+  > powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\update_engine.ps1 -List -NoPause
+  --- 2026-12-09 23:09:40 ---
+  In use (current.txt): X:\moodfish-engine\2026-12-09-83d9d75
+    2026-12-09-83d9d75   built 2026-12-09T21:59:17   commit 83d9d75  <- in use
+    X:\moodfish-frozen-35   (the fallback)
+
+  Update finished.
+  ```
+- Direct live `find_busy()` check (`own_pid=0` so child processes are inspected, using temp `config.toml`, `data/`, and `session.json`):
+  - Idle `X:\moodfish-engine\2026-12-09-83d9d75\.venv\Scripts\python.exe -m moodfish.uci --config <tmp>\config.toml` (`moodfish.uci` 615.6 MB, Grader Stockfish 107.3 MB and 44.2 MB, `maia_sidecar.py` 1187.5 MB):
+    `FIND_BUSY_IDLE: []`
+  - `C:\Users\dipan\AppData\Local\Microsoft\WinGet\Packages\Stockfish.Stockfish_Microsoft.Winget.Source_8wekyb3d8bbwe\stockfish\stockfish-windows-x86-64-universal.exe` with `Hash = 1024` (1069.2 MB private memory):
+    `FIND_BUSY_1GB: ['Full power is loaded (stockfish-windows-x86-64-universal.exe, process 18048)']`
+  - All started processes closed cleanly afterwards (no `stockfish`, `moodfish`, or Python processes left running).
+
+---
+
 ## Milestone 4 redefined: one current engine for every app (Addendum V, 9 Dec 2026)
 
 **State:** done, committed and pushed. Nothing is left running (the keep-awake helper is stopped). `X:\moodfish-play`, `X:\moodfish-next-move`, `X:\moodfish-online` and `X:\moodfish-frozen-35` were not changed.
@@ -271,64 +330,3 @@ The first version (46a490f) was built, tested and **not switched**: 8 tests fail
 - **The narrator run** used the same games as the 3.6 run, so the two can be compared. Its counts were kept in that run's own folder, not in the file your own reviews use.
 - **Every report run** first checked that no Full power game or other engine job was running and that enough memory was free (21-24 GB free, 12 games at a time).
 
----
-
-## Human realism (Addendum S, 5 Dec 2026)
-
-**State:** done, committed and pushed. Nothing is left running. The app, the site, the next-move page and the frozen copies were not changed.
-
-**In short:**
-- Moodfish now **resigns** lost games, **leans towards level moves** when the game is balanced, has a **blind spot** in 60% of games, and very rarely **misclicks**. All 314 unit tests pass (18 new).
-- **Strength is within about 100 of every aim** (Maia's scale): default 1707 (aim 1700), beginner 1069 (aim 1100), strong 2352 (aim 2300; N2 accepts strong a little high).
-- **F3 holds** (games with a blunder: 43.5%, 72.5%, 17%; before 44.5%, 75%, 19%), F1 holds (no mate miss let the opponent mate), and A11's move checks all pass. The seeds hold (every game different; the seeding tests pass).
-- New page **`reports/human-tells.md`** puts each S figure next to a human baseline; the comparison with the last runs is `reports/addendum-s-comparison.md`.
-- One thing I got wrong on the way: my first session stopped at 02:23, a few minutes into the first report, so nothing ran overnight. I restarted at 13:33.
-
-### What was done
-1. **Addendum S on main** (65089cd), changed in a temporary checkout; section 2's "Blunder kind" row marked; S added to CLAUDE.md's list; main merged into this branch.
-2. **Engine** (fee7cae, c83a371, 9efdef3), settings in `config.toml`'s new `[outcome]`, `[blind_spot]` and `[misclick]` sections:
-   - **S1 resign:** at Moodfish's own win% of 3 or less for 2 of its moves in a row, from ply 12, never with a forced mate on the board. It sends `info string resign` just before a normal `bestmove`. The test report ends the game there as a loss.
-   - **S1 draw-seeking:** at win% 40-60 with no forced win, moves within 30 cp of level weigh 1.3 times more.
-   - **S2 blind spots:** 60% of games get one theme; a blunder prefers a losing move that fits it. The number of blunders doesn't change.
-   - **S3 misclicks:** a neighbouring move by the same piece, 0.0015 a move (x3 under 2 s), from ply 4, one a game at most.
-3. **Report and tools** (3e316d4, 1f32362): S1-S3 checks in the test report; `tools/maia_baseline.py` (Maia against Maia), `tools/region_resign_baseline.py` (resigning in the region players' games), `tools/human_tells.py` (writes the page).
-4. **Runs** (10+0, seed 20261204, 200 games each): `reports\runs\*-s-*-10-0`, against the last runs of each preset. Maia baselines: `*-maia-baseline-*` (200 games each, seed 20261205).
-
-### The human-tells figures (Moodfish with S / human baseline)
-
-| | Default | Beginner | Strong |
-|---|---|---|---|
-| Lost games resigned (region players) | 67% / 86% | 78% / 57% | 72% / 97% |
-| Hopeless moves played before resigning (region players) | 0.5 / 0.2 | 0.6 / 0.7 | 0.5 / 0.0 |
-| Draws (Maia against Maia) | 4% / 10% | 8% / 10% | 6% / 14% |
-| Stockfish's first choice played (Maia) | 35% / 38% | 29% / 31% | 39% / 40% |
-| Eval curve, mean change per move (Maia; lower is smoother) | 4.8 / 4.7 | 5.7 / 5.3 | 4.2 / 4.0 |
-| Misclicks per 1000 moves (setting about 1.5-4.5) | 1.7 | 1.0 | 1.2 |
-| Blunders that fit the blind spot (by chance in other games) | 25% (13%) | 33% (15%) | 28% (14%) |
-
-**What passed:**
-- No crashes, illegal moves or timeouts in 600 games.
-- Strength, F3, F1, the mate test, and A11's repertoire, regime, candidate-set, novelty and long-think checks.
-- Blind spots work: themed games' blunders fit their theme about twice as often as chance.
-- Misclicks: 31 in all, never more than one a game.
-- Moodfish's moves look like Maia's on agreement with Stockfish and on how smooth the eval curve is (within 1-3 points).
-
-**What didn't, and what I'd fix (your call):**
-- **Draws fell** (12% -> 4% default, 16% -> 8% beginner, 13% -> 6% strong), now below Maia's 10-14%. Resigning removes the games where a lost position was later saved by a draw, and the 1.3x lean towards level moves doesn't make up for it. *Fix:* a stronger lean (about 2x), or resign a little later (win% 2 instead of 3).
-- **Resigning vs people:** default and strong resign less often than the region players (67% / 72% against 86% / 97%), beginner more (78% against 57%). This is the 15% of games where the one resign roll says "play on". The region figures are over-the-board games with FIDE ratings (`rating_scale_mismatch`). *Fix:* per preset chances (about 0.95 strong, 0.9 default, 0.65 beginner).
-- **S1's own check** first read "fail": Moodfish resigned one position where the judge still gave 11-15%. All were clearly lost (the worst was 5.6 pawns down against Stockfish 2000); Moodfish's own search is shallower than the judge's. I changed the check to warn between 10% and 25% and fail above 25% (9efdef3); the runs were scored before, so their pages still show fail for default and beginner.
-- **Side effects of shorter games:** more clock left at the end (default 26%, beginner 33%: A11's clock check moved from pass to warn) and higher middlegame loss per move (default 68 -> 77 cp, beginner 86 -> 110). The loss figure is mostly what gets counted: hopeless moves, which the judge rates as losing nothing, are now resigned instead of played.
-- **Unchanged open items:** the session checks (N3's work) and form's weak effect. Beginner's between-session check failed this time (r = +0.43 over 30 pairs, within chance).
-- **Misclicks** ran a little under the setting for beginner and strong (1.0 and 1.2 per 1000), because book, forced and mate moves never misclick.
-
-### Choices I made
-- **Win%** is Lichess's formula, capped at +-10 pawns as Lichess does, so it never goes below about 2.5. "Win% 2 or less" (S5) is read as that floor: 10 pawns or more down, or mated.
-- **Resign roll:** one per game, when the condition first holds; a fail plays that game out. So 0.85 is the share of hopeless games resigned. Sent once a game.
-- **Draw-seeking** only knows the moves Stockfish's main search scored (its top 6); others keep their weight.
-- **Blind spots:** the "candidate set" is the blunder search's own list: the considered moves, then Maia's likely moves, then the glance moves. A slip (Q1) uses the game's theme too.
-- **Theme tests:** king safety = the reply checks, or a shelter pawn moved; loose pieces = the reply takes an undefended piece; forks = the replying piece then attacks two of ours; pawn greed = the move took a pawn.
-- **Misclicks:** only on book, normal and fallback moves; kings and castling have none; never onto a move that lets the opponent mate; no tilt after one.
-- **Baselines:** Maia plays at each preset's aim against the same Maia opponents as the report. Region players: both rated within 200 of the aim on their own ratings. Losses on time can't be told from resignations there.
-- **Workers:** each run re-checked the machine and kept about 4 GB free. LM Studio's 7.7 GB model was loaded at first, then released, so the final runs used 12 workers.
-
----
