@@ -1337,3 +1337,41 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 
 - The apps still read their own `engine_dir.txt`; pointing them at `current.txt` is a change to the apps, not made in this job.
 - The `KNOWN-FAILURES` list, the three-version limit, and what counts as an "engine job" are implementation choices recorded in `HANDOFF.md`.
+
+---
+
+## Addendum W: milestone 5 in two jobs (10 Dec 2026)
+
+> Decided by the planning chat, for the user to review. It supersedes earlier text where it differs (Addendum N2's `-100` base change, region baselines for A11/S1/S5, and F1's single-seed/single-highest checks).
+
+### W1. M5 is two jobs
+
+M5 is two jobs. M5a measures and changes no play. M5b tunes to M5a's targets and builds W6, N3 and any F1 fix.
+
+### W2. M5 pooling and intervals
+
+M5 measures each preset over 4 fresh seeds x 200 games, pooled, with 95% intervals.
+
+### W3. Human targets from rated Lichess games
+
+Human targets come from rated Lichess games (CC0) at each preset's aim (Maia's scale is Lichess's) and the run's time control. They replace the region figures for clock left at the end (A11), resigning (S1, S5) and draws (S5). Region and Maia figures stay as extra columns.
+
+### W4. Like for like
+
+- **Resigning:** share of lost games not lost on time.
+- **Clock left at the end:** compared within game-length bins, reweighted to the human mix.
+- **Draws:** games against Maia, as played and with the opponent resigning by S1's rule (judge's win%; each such game counts as 0.85 of a resignation, no roll), since test opponents never resign.
+- **Time trouble:** also the judged 150+ cp loss rate in time trouble vs other moves, measured the same way for humans.
+- **S1's check:** the share of resignations where the judge gives 10%+ to win, against the human share, instead of the single highest figure.
+
+### W5. F1's card base
+
+F1's card puts the find roll on one base: moves that had a roll, plus blunders. Other moves where Moodfish saw a mate are listed by kind.
+
+### W6. M5b think-time cap
+
+Built in M5b: no single think over 10% of the game's starting time (60 s at 10+0), on top of U1's cap.
+
+### W7. Base strength adjustment
+
+Replaces N2's -100: a preset's base changes only if its pooled strength is more than 50 from its aim (M4).
