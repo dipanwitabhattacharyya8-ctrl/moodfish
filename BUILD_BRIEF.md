@@ -155,7 +155,7 @@ Starting values, to be tuned with the simulator (milestone 5):
    - Get Maia-3 move probabilities through its Python package. If the package doesn't expose probabilities, check Maia-2's Python inference API.
    - Dynamic Elo, tempting-mistake blunders, GPU support.
 3. **Data pipeline** (section 5): player lists → corpus → blended book, style weights and report.
-4. **Windows packaging.** A PyInstaller one-file .exe, tested in a GUI: En Croissant, Lucas Chess or Arena.
+4. ~~**Windows packaging.** A PyInstaller one-file .exe, tested in a GUI: En Croissant, Lucas Chess or Arena.~~ Redefined in Addendum V: one current engine that every app uses, updated by one command.
 5. **Tuning.** Use the test report from milestone 1.5 to tune strength, blunder rates and tilt to the targets in section 4.
 6. ~~**Retrain Maia on the blend** (planned; section 5.4).~~ Closed (Addendum O).
 
@@ -1303,3 +1303,37 @@ Choosing among Maia's three suggestions by their probabilities favours its top m
 - CLAUDE.md says to read section 2 and the addenda the task names, and to search the brief for anything a change touches, instead of reading the whole brief first.
 - It lists the quiet test command (`pytest -q`) and has a "Compact instructions" section: keep the job prompt, decisions, changed files and results; drop raw command output.
 - `HANDOFF.md` keeps the latest job's report and the three before it. Everything older moves to `docs/HANDOFF-archive.md`.
+
+## Addendum V: milestone 4 redefined (9 Dec 2026)
+
+> Decided by the planning chat, for the user to review. It supersedes section 7's milestone 4 and where it differs from earlier text (the notes on frozen copies in Addendum N, Addendum U's "refreshing a frozen copy"). Nothing here changes how the engine plays.
+
+### V1. What milestone 4 is now
+
+- It is no longer a one-file .exe tested in a chess GUI.
+- It is **one current Moodfish engine that every app uses**, updated by one command, with earlier versions kept for rollback.
+- The apps (the Moodfish app, the site, the next-move page) pick up the current version the next time they start.
+
+### V2. Engine versions
+
+- Versions live in `X:\moodfish-engine\<date>-<commit>` (for example `2026-12-09-34447d9`).
+- Each is a frozen copy made the way frozen-35 was: the code from a git commit, the data it needs (`data\blend_book.json`, `style.toml`, `think_time.json`, `openings.json` and the player lists), its own `.venv`, its own `config.toml` (absolute paths, the blended book, style and think-time files, its own session file) and a `FROZEN.txt`.
+- Maia is read, not copied, from the main project (`.venv-maia`, `models\maia3-23m.pt`), as in frozen-35.
+- `X:\moodfish-engine\current.txt` holds one line: the folder the apps use. It may also name `X:\moodfish-frozen-35`, the fallback and the first rollback target.
+
+### V3. `tools\update_engine.ps1`
+
+- Makes a new version from the branch head, runs that copy's tests, and switches `current.txt` only if they pass. The known failures listed in the frozen copy's `FROZEN.txt` (`KNOWN-FAILURES`) are excepted; any other failure, or a new count below the expected pass count, stops the switch.
+- Keeps the three newest versions. It never deletes the version `current.txt` names, nor frozen-35.
+- Waits if Full power (Stockfish 19 in the Moodfish app) or another engine job is running, and checks enough memory is free first.
+- A desktop shortcut "Update Moodfish" runs it. Apps pick up the new version the next time they start.
+- Rolling back is one line in `current.txt`.
+
+### V4. The cold-start issue
+
+- `stop` after a `go` sent without `isready` must answer within 0.5 s. The first `go` no longer waits for Maia's start-up and the book load before `stop` is answered, so the two integration tests that failed in the frozen copies pass.
+
+### Notes for the user to confirm
+
+- The apps still read their own `engine_dir.txt`; pointing them at `current.txt` is a change to the apps, not made in this job.
+- The `KNOWN-FAILURES` list, the three-version limit, and what counts as an "engine job" are implementation choices recorded in `HANDOFF.md`.
