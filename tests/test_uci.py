@@ -422,3 +422,31 @@ def test_v4_quit_during_the_load_waits_for_it_and_closes_what_it_started():
     f.send("stop")
     f.close()
     assert closed == [True] and e.grader is None
+
+
+def test_v4_stop_is_answered_even_when_the_search_is_stuck_and_the_late_answer_is_dropped(monkeypatch):
+    import moodfish.uci as uci
+    monkeypatch.setattr(uci, "STOP_DEADLINE_S", 0.2)
+    release = threading.Event()
+
+    class Stuck(FakeGrader):
+        def analyse(self, board, limit, multipv=1, root_moves=None):
+            release.wait(5)               # work that `stop` (abort) can't interrupt
+            return super().analyse(board, limit, multipv, root_moves)
+
+    e, out, _ = engine(Stuck({}))
+    f = Feed(e)
+    f.send("position startpos moves h2h4")
+    f.send("go infinite")
+    time.sleep(0.2)
+    t0 = time.perf_counter()
+    f.send("stop")
+    line = out.wait_for("bestmove", timeout=1)
+    assert time.perf_counter() - t0 < 0.5
+    assert chess.Move.from_uci(line.split()[1]) in START.legal_moves
+    release.set()                          # the stuck search finishes; its own answer must not be a second bestmove
+    f.send("isready")
+    out.wait_for("readyok", timeout=5)
+    time.sleep(0.2)
+    assert len([l for l in out.lines() if l.startswith("bestmove")]) == 1
+    f.close()

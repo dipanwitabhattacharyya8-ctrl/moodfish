@@ -210,7 +210,9 @@ def test_isready_while_thinking_and_fast_stop(deep_config):
         for u in "h2h4 a7a5 g2g4 b7b5 f2f4".split():
             board.push_uci(u)
         assert chess.Move.from_uci(line.split()[1]) in board.legal_moves
-        assert elapsed < 0.1, f"bestmove took {elapsed * 1000:.0f} ms after stop"
+        # V4: within 0.5 s whatever the search is doing (an engine version's blended book keeps it busy for a moment; `stop` then
+        # answers for it after 0.4 s). With nothing in the way it is much faster.
+        assert elapsed < 0.5, f"bestmove took {elapsed * 1000:.0f} ms after stop"
     finally:
         e.close()
 

@@ -20,6 +20,15 @@ sys.modules["update_engine"] = ue
 _spec.loader.exec_module(ue)
 
 
+def commit_config_text() -> str:
+    """The config.toml of the project as committed. Inside an engine version the file is already converted, so tests that need the
+    original skip there (the main project's run covers them)."""
+    text = (REPO / "config.toml").read_text(encoding="utf-8")
+    if "frozen copy" in text:
+        pytest.skip("this folder's config.toml is already an engine version's")
+    return text
+
+
 # ----------------------------------------------------------------------------------------------- the config and the names
 def test_version_name_is_date_and_commit():
     assert ue.version_name(dt.date(2026, 12, 9), "34447d9") == "2026-12-09-34447d9"
@@ -28,7 +37,7 @@ def test_version_name_is_date_and_commit():
 
 
 def test_version_config_makes_the_frozen_settings_from_the_commits_config():
-    text = (REPO / "config.toml").read_text(encoding="utf-8")
+    text = commit_config_text()
     folder = Path(r"X:\moodfish-engine\2026-12-09-abcdef1")
     out = ue.version_config(text, folder, Path(r"X:\main\.venv-maia\Scripts\python.exe"), Path(r"X:\main\models\maia3-23m.pt"))
     assert "python = 'X:/main/.venv-maia/Scripts/python.exe'" in out
@@ -203,7 +212,7 @@ def git_repo(path: Path) -> Path:
     run("init", "-q")
     run("config", "user.name", "t")
     run("config", "user.email", "t@example.invalid")
-    (path / "config.toml").write_text((REPO / "config.toml").read_text(encoding="utf-8"), encoding="utf-8")
+    (path / "config.toml").write_text(commit_config_text(), encoding="utf-8")
     (path / "pkg.py").write_text("x = 1\n")
     (path / "tools").mkdir()
     (path / "tools" / "engine_known_failures.txt").write_text("KNOWN-FAILURES (1)\ntests/test_a.py::test_known  # reason\n")

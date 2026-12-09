@@ -49,6 +49,9 @@ def default_grader_factory(cfg: dict) -> Grader:
     return Grader(path, e["threads"], e["hash_mb"])
 
 
+STOP_DEADLINE_S = 0.4   # V4: `stop` is answered within this, whatever the search is doing
+
+
 class UciEngine:
     def __init__(self, out: TextIO | None = None, grader_factory: GraderFactory = default_grader_factory,
                  maia_factory=default_maia_factory):
@@ -87,6 +90,11 @@ class UciEngine:
         # worker thread, so `stop` is answered at once; the lock keeps two loads from running together.
         self._init_lock = threading.RLock()
         self._init_worker: threading.Thread | None = None
+        # V4: a search that is stuck in work `stop` can't interrupt (the repertoire's pure-Python warm-up takes about 2 s with the
+        # blended book) is answered by `stop` itself after STOP_DEADLINE_S with a legal move; the late answer is then dropped.
+        self._answer_lock = threading.Lock()
+        self._answered: dict[threading.Event, bool] = {}
+        self._board_for_stop = chess.Board()
 
     # ----- output -------------------------------------------------------
     def send(self, line: str) -> None:
@@ -416,6 +424,7 @@ class UciEngine:
             self.grader.reset_abort()
         self._thread = threading.Thread(
             target=self._search, args=(self.board.copy(), params, self._stop), daemon=True)
+        self._board_for_stop = self.board.copy()
         self._thread.start()
 
     def _start_init(self) -> None:
@@ -459,21 +468,39 @@ class UciEngine:
     def stop_search(self) -> None:
         if not self.thinking:
             return
-        self._stop.set()
+        stop, thread, board = self._stop, self._thread, self._board_for_stop
+        stop.set()
         if self.grader is not None and hasattr(self.grader, "abort"):
             self.grader.abort()
-        self._thread.join()
+        thread.join(STOP_DEADLINE_S)
+        if thread.is_alive():
+            legal = list(board.legal_moves)
+            self._reply(stop, f"bestmove {legal[0].uci() if legal else '0000'}")
+            self.error("stop: the search was busy; answered with a legal move")
+            thread.join()
+
+    def _reply(self, token: threading.Event, *lines: str) -> None:
+        """Send a search's answer lines unless `stop` already answered for it (one bestmove per go)."""
+        with self._answer_lock:
+            if self._answered.get(token):
+                return
+            if any(l.startswith("bestmove") for l in lines):
+                self._answered[token] = True
+                if len(self._answered) > 8:
+                    self._answered.pop(next(iter(self._answered)))
+            for line in lines:
+                self.send(line)
 
     def _search(self, board: chess.Board, params: GoParams, stop: threading.Event) -> None:
         move = None
         resign = False
         try:
             if board.is_game_over(claim_draw=False) or not any(board.legal_moves):
-                self.send("bestmove 0000")
+                self._reply(stop, "bestmove 0000")
                 return
             if not self._await_init(stop):   # V4: `stop` before the cold start finished; any legal move will do
                 legal = list(board.legal_moves)
-                self.send(f"bestmove {legal[0].uci()}")
+                self._reply(stop, f"bestmove {legal[0].uci()}")
                 return
             if self.grader is None:
                 self.error("no Stockfish available; playing a random legal move")
@@ -501,9 +528,8 @@ class UciEngine:
                 move = legal[0] if legal else None
         if params.infinite or params.ponder:
             stop.wait()
-        if resign:   # S1: UCI has no resign command; a GUI that doesn't know this line just plays on
-            self.send("info string resign")
-        self.send(f"bestmove {move.uci() if move else '0000'}")
+        lines = ["info string resign"] if resign else []   # S1: UCI has no resign command; a GUI that doesn't know it just plays on
+        self._reply(stop, *lines, f"bestmove {move.uci() if move else '0000'}")
 
     @staticmethod
     def _clock(params: GoParams, turn: chess.Color) -> Clock | None:
@@ -584,6 +610,10 @@ def main() -> None:
         sys.stdout.reconfigure(line_buffering=True)
     except AttributeError:
         pass
+    # V4: a background thread doing pure-Python work (the repertoire's warm-up) makes every other thread wait for the GIL up to this
+    # long at each file read or write, which stretched a cold start's load and `isready` to 0.5 s. A short interval keeps the
+    # command thread prompt; the cost is a few percent of the background work's speed.
+    sys.setswitchinterval(0.0005)
     UciEngine().run(sys.stdin)
 
 
