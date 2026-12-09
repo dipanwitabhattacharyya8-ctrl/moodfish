@@ -79,9 +79,14 @@ def version_name(date: dt.date, short: str) -> str:
 
 
 # ---------------------------------------------------------------------------------------------------- busy and memory
-ENGINE_NAME_RE = re.compile(r"^(stockfish.*|moodfish.*)\.exe$", re.I)
-ENGINE_CMD_RE = re.compile(r"moodfish\.uci|-m\s+moodfish|moodfish[\\/]maia_sidecar|maia_sidecar|pytest|"
-                           r"[\\/]documentsmoodfish[\\/]tools[\\/]|moodfish\.report|moodfish\.review", re.I)
+FULL_POWER_BYTES = 700 * 1024 * 1024  # Full power allocates >= 1 GB hash; Moodfish's 64/256 MB graders sit well below
+TEST_CMD_RE = re.compile(
+    r"(?:^|\s|[/\\])(?:pytest|unittest)\b|[\\/]documentsmoodfish[\\/](?:tools|tests)[\\/]|"
+    r"moodfish[./\\](?:report|review)\b|"
+    r"(?:^|\s|[/\\])(?:run_app_games|test_next_move|test_results|test_moodfish_clock|test_online|test_phone_browser)\.py\b",
+    re.I,
+)
+UPDATE_CMD_RE = re.compile(r"update_engine\.(?:py|ps1)", re.I)
 
 
 def own_tree(procs: list[dict], pid: int) -> set[int]:
@@ -102,31 +107,50 @@ def own_tree(procs: list[dict], pid: int) -> set[int]:
     return keep
 
 
-def find_busy(procs: list[dict], own_pid: int) -> list[str]:
-    """Plain-English reasons not to start: Full power (Stockfish 19 in the Moodfish app) or another engine job.
+def _is_full_power(name: str, path: str, cmd: str, priv: int) -> bool:
+    lname = name.lower()
+    if re.match(r"^stockfish-19.*\.exe$", name, re.I):
+        return True
+    if not lname.startswith("stockfish"):
+        return False
+    path_norm = path.replace("/", "\\").lower()
+    cmd_norm = cmd.replace("/", "\\").lower()
+    if any(tag in path_norm or tag in cmd_norm for tag in ("\\moodfish-play\\", "\\moodfish-online\\")):
+        return True
+    return priv >= FULL_POWER_BYTES
 
-    `procs` are dicts with pid, ppid, name, path and cmd. An engine job is a Stockfish or Moodfish engine process, or a Python
-    process running Moodfish's engine, Maia sidecar, tests, report or review, or one of the project's tools."""
+
+def find_busy(procs: list[dict], own_pid: int) -> list[str]:
+    """Plain-English reasons to wait before starting an update.
+
+    `procs` are dicts with pid, ppid, name, path, cmd and priv (private memory bytes). Waits only while Full power is
+    loaded (stockfish-19*.exe, any Stockfish under X:\\moodfish-play or X:\\moodfish-online, or any Stockfish using 700 MB
+    or more), or while another update or a test, report or review run is going. Idle engines kept open by apps never block."""
     skip = own_tree(procs, own_pid)
     reasons = []
     for p in procs:
         if p["pid"] in skip:
             continue
         name = p.get("name") or ""
-        path = (p.get("path") or "").lower()
+        lname = name.lower()
+        path = p.get("path") or ""
         cmd = p.get("cmd") or ""
-        if re.match(r"^stockfish-19.*\.exe$", name, re.I) or ("moodfish-play" in path and name.lower().startswith("stockfish")):
-            reasons.append(f"Full power is running ({name}, process {p['pid']})")
-        elif ENGINE_NAME_RE.match(name):
-            reasons.append(f"an engine is running ({name}, process {p['pid']})")
-        elif name.lower() in ("python.exe", "pythonw.exe") and ENGINE_CMD_RE.search(cmd):
-            reasons.append(f"an engine job is running (python, process {p['pid']}: {cmd[:90]})")
+        priv = int(p.get("priv") or p.get("PrivatePageCount") or 0)
+        if _is_full_power(name, path, cmd, priv):
+            reasons.append(f"Full power is loaded ({name}, process {p['pid']})")
+        elif UPDATE_CMD_RE.search(cmd):
+            reasons.append(f"another update is running ({name}, process {p['pid']})")
+        elif lname in ("pytest.exe", "moodfish-report.exe", "moodfish-review.exe") or (
+            lname in ("python.exe", "pythonw.exe") and TEST_CMD_RE.search(cmd)
+        ):
+            reasons.append(f"a test, report or review run is going ({name}, process {p['pid']}: {cmd[:90]})")
     return reasons
 
 
 def list_processes() -> list[dict]:
     ps = ("Get-CimInstance Win32_Process | Select-Object @{n='pid';e={[int]$_.ProcessId}},@{n='ppid';e={[int]$_.ParentProcessId}},"
-          "@{n='name';e={$_.Name}},@{n='path';e={$_.ExecutablePath}},@{n='cmd';e={$_.CommandLine}} | ConvertTo-Json -Compress")
+          "@{n='name';e={$_.Name}},@{n='path';e={$_.ExecutablePath}},@{n='cmd';e={$_.CommandLine}},"
+          "@{n='priv';e={[int64]$_.PrivatePageCount}} | ConvertTo-Json -Compress")
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, timeout=60)
     if r.returncode != 0 or not r.stdout.strip():
         raise UpdateError("could not list the running processes: " + r.stderr.decode("utf-8", "replace").strip()[:200])
@@ -216,25 +240,94 @@ def versions(root: Path) -> list[Path]:
     return [d for _, _, d in sorted(found)]
 
 
-def to_prune(root: Path, keep: int = KEEP_VERSIONS, protect: tuple[Path, ...] = ()) -> list[Path]:
-    """Versions beyond the newest `keep`, except the one in use and anything in `protect`."""
+def _folder_patterns(folder: Path) -> list[re.Pattern[str]]:
+    candidates = []
+    for raw in (os.path.abspath(str(folder)), str(folder.resolve())):
+        norm = os.path.normcase(raw).replace("/", "\\").rstrip("\\")
+        if norm and norm not in candidates:
+            candidates.append(norm)
+    return [re.compile(r"(?:^|[\s\"'=,(;])" + re.escape(c) + r"(?:[\\\"'\s,);]|$)") for c in candidates]
+
+
+def version_in_use_by_process(folder: Path, procs: list[dict]) -> dict | None:
+    """Return the first running process whose program path or command line sits inside `folder`."""
+    patterns = _folder_patterns(folder)
+    for p in procs:
+        path = os.path.normcase(p.get("path") or "").replace("/", "\\")
+        cmd = os.path.normcase(p.get("cmd") or "").replace("/", "\\")
+        if any(pat.search(path) or pat.search(cmd) for pat in patterns):
+            return p
+    return None
+
+
+def to_prune(root: Path, keep: int = KEEP_VERSIONS, protect: tuple[Path, ...] = (),
+             procs: list[dict] | None = None) -> list[Path]:
+    """Versions beyond the newest `keep`, except the one in use, `protect`, and any used by a running program."""
     inuse = current_folder(root)
     safe = {Path(os.path.normcase(os.path.abspath(p))) for p in ([inuse] if inuse else []) + list(protect) + [FALLBACK]}
     vs = versions(root)
     old = vs[:-keep] if keep > 0 else vs
-    return [d for d in old if Path(os.path.normcase(os.path.abspath(d))) not in safe]
+    prune = []
+    for d in old:
+        if Path(os.path.normcase(os.path.abspath(d))) in safe:
+            continue
+        if procs and version_in_use_by_process(d, procs) is not None:
+            continue
+        prune.append(d)
+    return prune
+
+
+def _count_entries(path: Path) -> int:
+    total = 0
+    for _, dirs, files in os.walk(path):
+        total += len(dirs) + len(files)
+    return total
 
 
 def remove_tree(path: Path, root: Path) -> None:
-    """Delete a folder directly under the engine root (and nothing else)."""
+    """Delete a folder directly under the engine root, leaving it whole if it cannot be removed completely."""
     path, root = path.resolve(), root.resolve()
     if path.parent != root or path.name == "" or path == root:
         raise UpdateError(f"refusing to delete {path}: it is not a folder directly under {root}")
+    # Stage by renaming first: on Windows this fails before unlinking anything if any handle or cwd is open inside `path`.
+    staging = root / f".removing-{path.name}-{os.getpid()}"
+    if staging.exists():
+        staging = root / f".removing-{path.name}-{os.getpid()}-{time.time_ns()}"
+    path.rename(staging)
+    before = _count_entries(staging)
 
     def onerror(func, p, _exc):
         os.chmod(p, stat.S_IWRITE)
         func(p)
-    shutil.rmtree(path, onerror=onerror)
+
+    try:
+        shutil.rmtree(staging, onerror=onerror)
+    except BaseException:
+        if staging.exists() and not path.exists() and _count_entries(staging) == before:
+            try:
+                staging.rename(path)
+            except OSError:
+                pass
+        raise
+
+
+def prune_old_versions(root: Path, protect: tuple[Path, ...] = (), procs: list[dict] | None = None) -> None:
+    """Remove old versions beyond KEEP_VERSIONS, keeping any in use or impossible to delete completely."""
+    candidates = to_prune(root, KEEP_VERSIONS, protect=protect)
+    if not candidates:
+        return
+    if procs is None:
+        procs = list_processes()
+    for old in candidates:
+        user = version_in_use_by_process(old, procs)
+        if user is not None:
+            say(f"  kept {old.name} for now (process {user.get('pid')} is using it; will try again at the next update)")
+            continue
+        try:
+            remove_tree(old, root)
+            say(f"  removed the oldest version {old.name} (the {KEEP_VERSIONS} newest are kept)")
+        except (OSError, UpdateError) as exc:
+            say(f"  could not remove {old.name} completely ({exc}); left it whole and will try again at the next update")
 
 
 # ---------------------------------------------------------------------------------------------------- building a version
@@ -584,7 +677,12 @@ def cmd_update(args) -> int:
     st = read_status(existing)
     if st and st.get("status") == "passed":
         write_current(root, existing)
-        say(f"{name} is already built and tested; current.txt names it. Nothing else to do.")
+        if to_prune(root, KEEP_VERSIONS, protect=(existing,)):
+            say(f"{name} is already built and tested; current.txt names it.")
+            with Lock(root):
+                prune_old_versions(root, protect=(existing,))
+        else:
+            say(f"{name} is already built and tested; current.txt names it. Nothing else to do.")
         return 0
     say(f"Update: {info['branch']} {info['short']} -> {root}")
     wait_until_clear(args.wait_minutes, os.getpid())
@@ -601,10 +699,7 @@ def cmd_update(args) -> int:
         write_current(root, folder)
         say(f"Switched: current.txt now names {folder}")
         say(f"  smoke test: {result.get('smoke')}")
-        gone = to_prune(root, KEEP_VERSIONS, protect=(folder,))
-        for old in gone:
-            remove_tree(old, root)
-            say(f"  removed the oldest version {old.name} (the {KEEP_VERSIONS} newest are kept)")
+        prune_old_versions(root, protect=(folder,))
     say("Done. Apps pick up the new version the next time they start.")
     return 0
 

@@ -91,27 +91,58 @@ def test_the_known_failures_file_in_the_repo_parses():
 
 
 # ----------------------------------------------------------------------------------------------- the busy check
-def proc(pid, name, cmd="", ppid=1, path=""):
-    return {"pid": pid, "ppid": ppid, "name": name, "cmd": cmd, "path": path}
+def proc(pid, name, cmd="", ppid=1, path="", priv=0):
+    return {"pid": pid, "ppid": ppid, "name": name, "cmd": cmd, "path": path, "priv": priv}
 
 
-def test_full_power_and_engine_jobs_block_an_update():
-    procs = [proc(10, "explorer.exe"), proc(11, "stockfish-19.exe", path=r"X:\moodfish-play\stockfish\stockfish-19.exe"),
-             proc(12, "moodfish.exe"), proc(13, "python.exe", cmd=r"python -m pytest -q"),
-             proc(14, "python.exe", cmd=r"python X:\Documentsmoodfish\tools\fit_think_time.py"),
-             proc(15, "python.exe", cmd="python -m http.server")]
+def test_idle_app_engines_and_unrelated_processes_do_not_block():
+    mb = 1024 * 1024
+    procs = [
+        proc(10, "explorer.exe"),
+        proc(11, "python.exe", path=r"X:\moodfish-engine\2026-12-09-83d9d75\.venv\Scripts\python.exe",
+             cmd=r'"X:\moodfish-engine\2026-12-09-83d9d75\.venv\Scripts\python.exe" -m moodfish.uci --config X:\moodfish-engine\2026-12-09-83d9d75\config.toml'),
+        proc(12, "moodfish.exe", path=r"X:\moodfish-engine\2026-12-09-83d9d75\.venv\Scripts\moodfish.exe"),
+        proc(13, "python.exe", path=r"X:\Documentsmoodfish\.venv-maia\Scripts\python.exe",
+             cmd=r'"X:\Documentsmoodfish\.venv-maia\Scripts\python.exe" -m moodfish.maia_sidecar'),
+        proc(14, "stockfish-windows-x86-64-avx2.exe", path=r"X:\WinGet\Links\stockfish.exe", priv=112 * mb),
+        proc(15, "stockfish-windows-x86-64-avx2.exe", path=r"X:\moodfish-next-move\grader\stockfish.exe", priv=314 * mb),
+        proc(16, "python.exe", cmd="python -m http.server"),
+    ]
+    assert ue.find_busy(procs, own_pid=999) == []
+
+
+def test_full_power_updates_tests_reports_and_reviews_block_an_update():
+    mb = 1024 * 1024
+    procs = [
+        proc(11, "stockfish-19.exe", path=r"C:\engines\stockfish-19.exe"),
+        proc(12, "stockfish-16.exe", path=r"X:\moodfish-play\stockfish\stockfish-16.exe"),
+        proc(13, "stockfish-avx2.exe", path=r"X:\moodfish-online\engine\stockfish-avx2.exe"),
+        proc(14, "stockfish-windows-x86-64-universal.exe", path=r"C:\Temp\sf.exe", priv=800 * mb),
+        proc(15, "python.exe", cmd=r"python X:\Documentsmoodfish\tools\update_engine.py"),
+        proc(16, "python.exe", cmd=r"python -m pytest -q"),
+        proc(17, "python.exe", cmd=r"python -m moodfish.report --out out"),
+        proc(18, "python.exe", cmd=r"python -m moodfish.review game.pgn"),
+        proc(19, "python.exe", cmd=r"python X:\Documentsmoodfish\tools\fit_think_time.py"),
+        proc(20, "moodfish-review.exe"),
+        proc(21, "moodfish-report.exe"),
+        proc(22, "pytest.exe"),
+        proc(23, "python.exe", cmd=r"python -m moodfish.uci --config temp\config.toml"),
+    ]
     why = ue.find_busy(procs, own_pid=999)
-    assert len(why) == 4
-    assert any("Full power" in w and "11" in w for w in why)
-    assert not any("process 15" in w or "process 10" in w for w in why)
-    assert ue.find_busy([proc(10, "explorer.exe"), proc(15, "python.exe", cmd="python app.py")], 999) == []
+    assert len(why) == 12
+    for pid in (11, 12, 13, 14):
+        assert any("Full power" in w and f"process {pid}" in w for w in why)
+    assert any("another update" in w and "process 15" in w for w in why)
+    for pid in range(16, 23):
+        assert any(f"process {pid}" in w for w in why)
+    assert not any("process 23" in w for w in why)
 
 
 def test_the_updates_own_processes_and_its_parents_do_not_block_it():
     procs = [proc(100, "powershell.exe", cmd="update_engine.ps1", ppid=1),
              proc(101, "python.exe", cmd=r"python X:\Documentsmoodfish\tools\update_engine.py", ppid=100),
              proc(102, "python.exe", cmd="python -m pytest -q", ppid=101),
-             proc(103, "moodfish.exe", ppid=102)]
+             proc(103, "stockfish-19.exe", ppid=102)]
     assert ue.find_busy(procs, own_pid=101) == []
 
 
@@ -124,16 +155,16 @@ def test_low_memory_blocks_too():
 def test_waiting_waits_then_gives_up_with_a_plain_message():
     clock = {"t": 0.0}
     slept = []
-    states = iter([["Full power is running"], ["Full power is running"], []])
+    states = iter([["Full power is loaded"], ["Full power is loaded"], []])
     ue.wait_until_clear(10, 1, check=lambda: next(states), sleep=lambda s: (slept.append(s), clock.update(t=clock["t"] + s)),
                         now=lambda: clock["t"], poll_s=30)
     assert slept == [30, 30]
     clock["t"] = 0.0
-    with pytest.raises(ue.UpdateError, match="Full power is running.*Waited 1 min"):
-        ue.wait_until_clear(1, 1, check=lambda: ["Full power is running"], sleep=lambda s: clock.update(t=clock["t"] + s),
+    with pytest.raises(ue.UpdateError, match="Full power is loaded.*Waited 1 min"):
+        ue.wait_until_clear(1, 1, check=lambda: ["Full power is loaded"], sleep=lambda s: clock.update(t=clock["t"] + s),
                             now=lambda: clock["t"], poll_s=30)
     with pytest.raises(ue.UpdateError, match="not started"):
-        ue.wait_until_clear(0, 1, check=lambda: ["an engine is running"])
+        ue.wait_until_clear(0, 1, check=lambda: ["another update is running"])
 
 
 # ----------------------------------------------------------------------------------------------- current.txt, listing, pruning
@@ -173,6 +204,62 @@ def test_the_three_newest_are_kept_and_the_one_in_use_is_never_pruned(tmp_path):
     ue.write_current(tmp_path, ue.FALLBACK)                   # frozen-35 in use: nothing of ours is protected, it is never listed
     assert [d.name for d in ue.to_prune(tmp_path)] == names[:3]
     assert ue.to_prune(tmp_path, keep=3, protect=(tmp_path / names[0],))[0].name == names[1]
+
+
+def test_pruning_skips_versions_used_by_a_running_process(tmp_path):
+    names = [f"2026-12-0{i}-{c * 7}" for i, c in zip(range(1, 6), "abcde")]
+    for i, n in enumerate(names, 1):
+        make_version(tmp_path, n, f"2026-12-0{i}T10:00:00")
+    ue.write_current(tmp_path, tmp_path / names[-1])
+    procs = [
+        proc(50, "python.exe", path=str(tmp_path / names[0] / ".venv" / "Scripts" / "python.exe")),
+        proc(51, "python.exe", cmd=f'python -m moodfish.uci --config {(tmp_path / names[1] / "config.toml").as_posix().upper()}'),
+    ]
+    assert ue.to_prune(tmp_path, procs=procs) == []
+    # A -FAILED sibling path does not falsely match the finished folder name.
+    unrelated = [proc(52, "python.exe", cmd=str(tmp_path / f"{names[0]}-FAILED" / "config.toml"))]
+    assert [d.name for d in ue.to_prune(tmp_path, procs=unrelated)] == names[:2]
+
+
+def test_locked_or_in_use_old_versions_are_left_whole_and_retried_next_update(tmp_path, monkeypatch, capsys):
+    repo = git_repo(tmp_path / "repo")
+    root = tmp_path / "engine"
+    old1 = make_version(root, "2026-11-01-1111111", "2026-11-01T10:00:00")
+    (old1 / "a.txt").write_text("keep")
+    (old1 / "sub").mkdir()
+    locked_file = old1 / "sub" / "locked.txt"
+    locked_file.write_text("busy")
+    old2 = make_version(root, "2026-11-02-2222222", "2026-11-02T10:00:00")
+    old3 = make_version(root, "2026-11-03-3333333", "2026-11-03T10:00:00")
+    old4 = make_version(root, "2026-11-04-4444444", "2026-11-04T10:00:00")
+    ue.write_current(root, old4)
+
+    monkeypatch.setattr(ue, "wait_until_clear", lambda *a, **k: None)
+    monkeypatch.setattr(ue, "make_venv", fake_venv)
+    monkeypatch.setattr(ue, "run_tests", lambda py, folder, log, known: dict(PASS))
+    monkeypatch.setattr(ue, "smoke_test", lambda py, folder: "bestmove e7e5")
+    monkeypatch.setattr(ue.dt, "date", type("D", (dt.date,), {"today": staticmethod(lambda: dt.date(2026, 12, 9))}))
+
+    running = [proc(77, "python.exe", path=str(old2 / ".venv" / "Scripts" / "python.exe"))]
+    monkeypatch.setattr(ue, "list_processes", lambda: list(running))
+
+    args = type("A", (), {"root": str(root), "repo": str(repo), "commit": "", "wait_minutes": 0})()
+    with open(locked_file, "rb"):
+        assert ue.cmd_update(args) == 0
+        out = capsys.readouterr().out
+        assert "left it whole" in out and "next update" in out and "process 77" in out
+        # Both blocked old folders stay 100% intact; no staging fragments remain.
+        assert (old1 / "a.txt").exists() and locked_file.exists() and (old1 / "marker.txt").exists()
+        assert (old2 / "marker.txt").exists()
+        assert not [p for p in root.iterdir() if p.name.startswith(".removing-")]
+
+    # Once the file lock is closed and the running program finishes, the next update prunes both.
+    running.clear()
+    assert ue.cmd_update(args) == 0
+    assert not old1.exists() and not old2.exists()
+    left = sorted(p.name for p in root.iterdir() if p.is_dir() and ue.VERSION_RE.match(p.name))
+    new = f"2026-12-09-{ue.head_info(repo)['short']}"
+    assert left == sorted([new, old3.name, old4.name])
 
 
 def test_remove_tree_only_removes_a_folder_directly_under_the_root(tmp_path):
