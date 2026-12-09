@@ -185,15 +185,17 @@ def test_form_check_needs_data_and_reads_the_correlation():
 
 
 def test_book_moves_must_be_in_the_book():
+    # The small sample book, whatever book the folder's config.toml uses (an engine version's is the blended one).
+    cfg = dict(CFG, book=dict(CFG["book"], path="data/sample_book.json"))
     ok = game(1, [move("book", "opening", 0, uci="e2e4")] + [move()] * 5)
-    c = by_id(metrics.analyse([ok], CFG, dict(META, games=1)))["book"]
+    c = by_id(metrics.analyse([ok], cfg, dict(META, games=1)))["book"]
     assert c["status"] == "pass"
     bad = game(2, [move("book", "opening", 0)] + [move()] * 5)
     bad["moves"][0]["uci"] = "a2a3"  # not in the sample book
-    c = by_id(metrics.analyse([bad], CFG, dict(META, games=1)))["book"]
+    c = by_id(metrics.analyse([bad], cfg, dict(META, games=1)))["book"]
     assert c["status"] == "fail"
     none = game(3, [move()] * 5)
-    assert by_id(metrics.analyse([none], CFG, dict(META, games=1)))["book"]["status"] == "warn"
+    assert by_id(metrics.analyse([none], cfg, dict(META, games=1)))["book"]["status"] == "warn"
 
 
 # ----------------------------------------------------------------- page and wording

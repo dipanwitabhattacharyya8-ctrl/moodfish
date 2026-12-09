@@ -130,8 +130,10 @@ def test_game_over_gives_null_move():
 
 def test_debug_and_log_file(tmp_path):
     log = tmp_path / "decisions.jsonl"
+    nobook = tmp_path / "nobook.toml"
+    nobook.write_text("[book]\nenabled = false\n")   # out of book whichever book the folder's config.toml names
     deep = {"a7a6": Cp(5), "b7b6": Cp(-20)}
-    e, out, _ = engine(FakeGrader(deep, multipv_only=None), Debug="true", LogFile=str(log))
+    e, out, _ = engine(FakeGrader(deep, multipv_only=None), Debug="true", LogFile=str(log), ConfigFile=str(nobook))
     e.handle("position startpos moves h2h4")
     e.handle("go depth 5")
     out.wait_for("bestmove")

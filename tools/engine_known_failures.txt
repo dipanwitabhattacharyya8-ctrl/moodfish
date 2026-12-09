@@ -1,0 +1,3 @@
+KNOWN-FAILURES (none)
+# One test id per line (tests/test_x.py::test_name  # why) under the header above. update_engine.py lets exactly these fail in
+# a new engine version and still switch to it (Addendum V3). Keep it empty if you can: a test that fails here should be fixed.
