@@ -2,6 +2,72 @@
 
 Older job reports, moved here from `HANDOFF.md` on 5 Dec 2026 (Addendum U4). `HANDOFF.md` keeps the latest job's report and the three before it. Newest first.
 
+## Milestone 3.6 game review, and Q2's time limit (4-5 Dec 2026)
+
+**Written afterwards, on 5 Dec, by the Addendum S session.** The session that built these ran out of time before writing its report. This one is rebuilt from its commits, its run folders and its log.
+
+**State:**
+- The code is committed and pushed.
+- The narrator's fact-check rate was never measured: that run failed (see below). The Addendum T job measures it.
+- `X:\moodfish-frozen-35` got the review and Q2 code, but its `FROZEN.txt` wasn't updated. Addendum T's step 5 refreshes it.
+
+### What was built
+1. **Game review, milestone 3.6** (c854563, 8c83f39, 42d2194, 3f2ac76; Addenda K and R):
+   - `moodfish-review` takes a PGN and writes an HTML page and a JSON file.
+   - **Judge:** Stockfish, one depth-20 search per position (R5).
+   - **Classes and accuracy:** Lichess's win% classes (R1) and accuracy (R2). Book moves aren't classed.
+   - **Patterns:** hanging piece, free piece missed, fork, pin or skewer, missed mate, walking into mate. Each is named only when Stockfish's line confirms it (R3).
+   - **Ratings (R4).**
+   - **Findability bands from Maia (R6).**
+   - **Key moments:** up to 5 per player, at least 3 moves apart (R7).
+   - **Unfinished games are refused (R8).**
+   - **Narrator:** slot-filling with a fact check (R9).
+   - **Clock (R10), JSON (R11), escaping and the opening's name (R12).**
+2. **Q2's time limit** (7411013, with the brief on main at bf8c349):
+   - The deeper mate check gets about 1 s, never more than the move's think time.
+   - A check that doesn't finish doesn't confirm the miss, so the mate is played (`deep_check_timeout`).
+   - Report workers and their engines run at below-normal priority.
+3. **`tools/review_samples.py`** reviews 10 of Moodfish's own test games, to check that its logged blunders are caught. It also makes 20 sample reviews from your app and site games, topped up with test games.
+
+### Results
+- **Q2's time limit** (default preset only, 10+0, seed 20261204, 200 games; `reports
+uns61204-235300-q2-timelimit-default-10-0` against `*-qrev2-default-*`):
+  - **The slowest move fell from about 1 s to 0.8 s.** Before the limit, beginner had moves of 6 s and 3 s.
+  - **The check ran out of time 5 times;** each time the mate was played.
+  - **Deliberate misses fell from 28 to 17.** None let the opponent mate, so F1 still passes.
+  - **Strength:** 1674 (aim 1700).
+  - **Marks:** 25 / 2 / 0 / 1 (from 24 / 1 / 1 / 2).
+  - Beginner and strong weren't run with the limit. Addendum T's runs cover all three.
+- **Sample reviews without the narrator** (`reports
+eviews61204-samples-no-narrator`, git-ignored because it holds your games):
+  - 30 reviews: 10 checks and 20 samples. They took 9.2 s each on average (17.4 s at most).
+  - One app game was refused because it was unfinished (result `*`).
+  - **Catching Moodfish's own blunders:**
+    - Of 25 logged blunders and slips, 13 got a class and 9 were key moments.
+    - Most misses were moves made when the game was already decided (win% under about 10% or over 90%). There, even a big loss in pawns barely moves the win%, as Lichess's grading intends.
+  - **Patterns over all classed moves:**
+    - hanging piece 29;
+    - free piece missed 13;
+    - fork against 11, fork missed 5;
+    - walking into mate 8, missed mate 5;
+    - pin 4, skewer 3.
+- **With the narrator:**
+  - Qwen3.5-9B was downloaded (6.55 GB) and run in LM Studio on the graphics card.
+  - It answered only with thinking switched off, so the narrator sends `reasoning_effort: "none"`.
+  - **First full run:** a Stockfish failed to start, because 32 engines started at once while the model held about 6 GB. Fixed: the engine count is now capped by free memory (3f2ac76).
+  - **Second run:** Windows ran out of memory ("the paging file is too small") and the run stopped at the first review (`reports
+eviews61205-samples.log`).
+  - Both sessions were running at about 02:20: the review batch with the model loaded, and the Addendum S report starting 12 games. This one should have waited.
+
+### Choices that session made (from its commits)
+- **The narrator sends `reasoning_effort: "none"`.** Qwen3.5 spent its whole answer on thinking otherwise.
+- **The narrator's prompt has no raw facts,** only sentence slots.
+- **Findability's engines share a small pool,** and a failed engine start is retried.
+
+---
+
+Older reports (revised Addendum Q and everything before it) are in `docs/HANDOFF-archive.md`.
+
 ## Second round of fixes after milestone 3.5 (revised Addendum Q, 4 Dec 2026, evening)
 
 **State:** done, committed and pushed. Nothing is left running. The app, the site and the next-move page were not switched or changed.

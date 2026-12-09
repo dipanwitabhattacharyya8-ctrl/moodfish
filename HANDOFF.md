@@ -1,3 +1,47 @@
+## Milestone 4 redefined: one current engine for every app (Addendum V, 9 Dec 2026)
+
+**State:** done, committed and pushed. Nothing is left running (the keep-awake helper is stopped). `X:\moodfish-play`, `X:\moodfish-next-move`, `X:\moodfish-online` and `X:\moodfish-frozen-35` were not changed.
+
+**In short:**
+- **There is now one current engine.** `X:\moodfish-engine\current.txt` names `X:\moodfish-engine\2026-12-09-83d9d75`, a frozen copy of commit 83d9d75 (the code of this branch's head; the only later commit is this report).
+- **One command updates it.** The desktop shortcut **"Update Moodfish"** runs `tools\update_engine.ps1`. It makes a new version from the branch head, tests it, and switches `current.txt` only if the tests and a UCI smoke test pass. Apps pick it up the next time they start.
+- **The cold-start problem (V4) is fixed.** `stop` after a `go` sent without `isready` is answered within 0.4 s.
+- **The apps do not use `current.txt` yet.** Each still reads its own `engine_dir.txt` (the Moodfish app: frozen-35; the site and the next-move page: frozen-l5). Pointing them at `current.txt` is a change to the apps, which this job was told not to make.
+- Tests: **368 pass** in the main project. The new version's own run: 360 pass, 0 fail, 8 skipped (the update tests that need the unconverted `config.toml`).
+
+### The first update failed its own gate, and that found real problems
+The first version (46a490f) was built, tested and **not switched**: 8 tests failed. Seven were my update tests reading the already converted `config.toml` (they now skip inside a version). One was a real engine problem that only shows with the blended book and Maia:
+- **Cause:** after the first `isready`, the engine warms up the repertoire's pawn structures on a background thread (about 2 s of pure Python with the blended book). That thread made every other thread wait for Python's lock at each file read, so a cold `go`'s setup took 0.5 s instead of 6 ms. It is the same slowness that made the two cold-start tests fail in every frozen copy.
+- **Fix 1:** `main()` sets Python's thread switch interval to 0.5 ms. Setup went from 0.5 s to 6 ms.
+- **Fix 2:** the same warm-up can also hold a search where `stop` can't reach it. `stop` now waits at most 0.4 s (`STOP_DEADLINE_S`); if the search is still busy it answers with a legal move itself and the search's late answer is dropped (one `bestmove` per `go`). That move is not a considered one; it only happens during that start-up window.
+- The integration test now allows 0.5 s for `stop` (V4's figure); `isready` while thinking is still held to 0.1 s.
+
+### What was done
+1. **Addendum V on main** (c445d73), made in a temporary checkout and marked as decided by the planning chat for you to review. CLAUDE.md lists it. Main is merged into this branch; the branch was never pushed into main. Section 7's milestone 4 line is struck through and points to V.
+2. **V4** (1a2f8d0, 83d9d75): the load (config, Stockfish, Maia, book) runs on a worker thread; the search waits for it and `stop` cuts the wait short; `isready` and `quit` wait for it. Five new unit tests (two of the first four fail on the old code; the stuck-search one is new with the deadline) and one new integration test.
+3. **V3** (46a490f): `tools\update_engine.py` (the logic) and `tools\update_engine.ps1` (the launcher), 26 tests.
+   - **A version** is `X:\moodfish-engine\<date>-<commit>`: the code of one commit (`git archive`), its own `.venv` (offline, from `X:\moodfish-downloads\wheels\py313`), `data\blend_book.json`, `style.toml`, `think_time.json` and `openings.json` copied from the project, its own `config.toml` (absolute Maia paths into the main project, read only; blended book, style and think-time files; its own session file) and a `FROZEN.txt`.
+   - **Gate:** the copy's whole test suite plus a UCI smoke test (`uci`, `isready`, one move after 1.e4 e5). Failures listed in `tools\engine_known_failures.txt` are excused; that list is **empty**, because the two sample-book tests now pin the sample book. A failed build is kept as `<name>-FAILED` (the newest only) and `current.txt` is not touched.
+   - **Keeps** the three newest versions, never deletes the one in use, the fallback or anything outside the versions folder.
+   - **Waits** (up to 120 min, then stops with a message) while Full power (Stockfish 19) or any other Stockfish or Moodfish process, or a Python process running the engine, Maia, tests, report, review or the project's tools, is running, or while free commit memory is under 10 GB or free RAM under 4 GB. It keeps Windows awake (SetThreadExecutionState) and takes a lock so two updates can't run together.
+   - **Other commands:** `-List` shows the versions; `-Use <name>` (or `-Use frozen-35`) rolls back; `-InstallShortcut` makes the shortcut. A repeat run on the same commit and day only points `current.txt` at the finished version.
+4. **The first version** was made by the shortcut's own script (about 3 min, nearly all of it the tests).
+5. **Checks in the new version:**
+   - `python -m moodfish.uci` with no `isready` before `go`: answered `bestmove g1f3` after 1.e4 e5.
+   - `moodfish-review` on a finished game (a 10-minute site game, `--narrator off`, `--config config-blended.toml`): wrote the HTML and JSON in 8 s (Maia 0.2 s, findability 2.5 s).
+   - `current.txt` names `X:\moodfish-engine\2026-12-09-83d9d75`; `-List` shows it as in use, with frozen-35 as the fallback.
+
+### Things to know and decisions to review
+- **The review needs `--config`.** Without it, `moodfish-review` uses built-in defaults, which look for Maia inside the version's folder and so skip findability (frozen-35 does the same). The apps already pass a config for their reviews; check that when you point them at `current.txt`.
+- **"Busy" is broad.** Any matching engine process counts, even an idle one an app keeps open, so the update would wait for it. Say so if the apps keep an engine open all the time and you'd rather it only waited for busy ones.
+- **Each version starts from the session file in use** (so form and fatigue carry over); the tests' own writes to it are discarded.
+- **Maia is not copied.** Every version reads `X:\Documentsmoodfish\.venv-maia` and `models\maia3-23m.pt`, as frozen-35 does. Don't move them.
+- **The shortcut runs the script inside this checkout**, so it follows whichever branch is checked out there, and it makes versions from that branch's head.
+- **A failed copy is renamed, which breaks its own launcher** (`moodfish.exe` has its folder baked in); it is kept only to read its log and tests, which still run with `python -m pytest`.
+- **Download:** pytest 9.2.0 and its four small dependencies (1.7 MB) from PyPI into the wheels folder, so updates need no network.
+- **Rolling back:** `update_engine.ps1 -Use frozen-35` or `-Use <name>`, or write a folder into `current.txt`.
+- **Not done:** pointing the apps at `current.txt`; the old frozen copies were left as they are; `FROZEN.txt` of frozen-35 was not touched.
+
 ## Follow-ups after the app update (Addendum U, 5 Dec 2026)
 
 **State:** done, committed and pushed. Nothing is left running: LM Studio's model is unloaded and its server stopped, and the keep-awake helper is stopped.
@@ -288,69 +332,3 @@
 - **Workers:** each run re-checked the machine and kept about 4 GB free. LM Studio's 7.7 GB model was loaded at first, then released, so the final runs used 12 workers.
 
 ---
-
-## Milestone 3.6 game review, and Q2's time limit (4-5 Dec 2026)
-
-**Written afterwards, on 5 Dec, by the Addendum S session.** The session that built these ran out of time before writing its report. This one is rebuilt from its commits, its run folders and its log.
-
-**State:**
-- The code is committed and pushed.
-- The narrator's fact-check rate was never measured: that run failed (see below). The Addendum T job measures it.
-- `X:\moodfish-frozen-35` got the review and Q2 code, but its `FROZEN.txt` wasn't updated. Addendum T's step 5 refreshes it.
-
-### What was built
-1. **Game review, milestone 3.6** (c854563, 8c83f39, 42d2194, 3f2ac76; Addenda K and R):
-   - `moodfish-review` takes a PGN and writes an HTML page and a JSON file.
-   - **Judge:** Stockfish, one depth-20 search per position (R5).
-   - **Classes and accuracy:** Lichess's win% classes (R1) and accuracy (R2). Book moves aren't classed.
-   - **Patterns:** hanging piece, free piece missed, fork, pin or skewer, missed mate, walking into mate. Each is named only when Stockfish's line confirms it (R3).
-   - **Ratings (R4).**
-   - **Findability bands from Maia (R6).**
-   - **Key moments:** up to 5 per player, at least 3 moves apart (R7).
-   - **Unfinished games are refused (R8).**
-   - **Narrator:** slot-filling with a fact check (R9).
-   - **Clock (R10), JSON (R11), escaping and the opening's name (R12).**
-2. **Q2's time limit** (7411013, with the brief on main at bf8c349):
-   - The deeper mate check gets about 1 s, never more than the move's think time.
-   - A check that doesn't finish doesn't confirm the miss, so the mate is played (`deep_check_timeout`).
-   - Report workers and their engines run at below-normal priority.
-3. **`tools/review_samples.py`** reviews 10 of Moodfish's own test games, to check that its logged blunders are caught. It also makes 20 sample reviews from your app and site games, topped up with test games.
-
-### Results
-- **Q2's time limit** (default preset only, 10+0, seed 20261204, 200 games; `reports
-uns61204-235300-q2-timelimit-default-10-0` against `*-qrev2-default-*`):
-  - **The slowest move fell from about 1 s to 0.8 s.** Before the limit, beginner had moves of 6 s and 3 s.
-  - **The check ran out of time 5 times;** each time the mate was played.
-  - **Deliberate misses fell from 28 to 17.** None let the opponent mate, so F1 still passes.
-  - **Strength:** 1674 (aim 1700).
-  - **Marks:** 25 / 2 / 0 / 1 (from 24 / 1 / 1 / 2).
-  - Beginner and strong weren't run with the limit. Addendum T's runs cover all three.
-- **Sample reviews without the narrator** (`reports
-eviews61204-samples-no-narrator`, git-ignored because it holds your games):
-  - 30 reviews: 10 checks and 20 samples. They took 9.2 s each on average (17.4 s at most).
-  - One app game was refused because it was unfinished (result `*`).
-  - **Catching Moodfish's own blunders:**
-    - Of 25 logged blunders and slips, 13 got a class and 9 were key moments.
-    - Most misses were moves made when the game was already decided (win% under about 10% or over 90%). There, even a big loss in pawns barely moves the win%, as Lichess's grading intends.
-  - **Patterns over all classed moves:**
-    - hanging piece 29;
-    - free piece missed 13;
-    - fork against 11, fork missed 5;
-    - walking into mate 8, missed mate 5;
-    - pin 4, skewer 3.
-- **With the narrator:**
-  - Qwen3.5-9B was downloaded (6.55 GB) and run in LM Studio on the graphics card.
-  - It answered only with thinking switched off, so the narrator sends `reasoning_effort: "none"`.
-  - **First full run:** a Stockfish failed to start, because 32 engines started at once while the model held about 6 GB. Fixed: the engine count is now capped by free memory (3f2ac76).
-  - **Second run:** Windows ran out of memory ("the paging file is too small") and the run stopped at the first review (`reports
-eviews61205-samples.log`).
-  - Both sessions were running at about 02:20: the review batch with the model loaded, and the Addendum S report starting 12 games. This one should have waited.
-
-### Choices that session made (from its commits)
-- **The narrator sends `reasoning_effort: "none"`.** Qwen3.5 spent its whole answer on thinking otherwise.
-- **The narrator's prompt has no raw facts,** only sentence slots.
-- **Findability's engines share a small pool,** and a failed engine start is retried.
-
----
-
-Older reports (revised Addendum Q and everything before it) are in `docs/HANDOFF-archive.md`.
