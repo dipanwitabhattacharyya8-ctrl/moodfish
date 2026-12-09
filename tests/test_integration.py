@@ -221,10 +221,34 @@ def test_go_infinite_waits_for_stop():
         e.send("uci")
         e.expect("uciok")
         e.send("position startpos moves a2a3 h7h6")
-        e.send("go infinite")
+        e.send("go infinite")   # no isready: a cold start (V4)
         with pytest.raises(queue.Empty):
             e.expect("bestmove", timeout=1.0)
+        t0 = time.perf_counter()
         e.send("stop")
         e.expect("bestmove", timeout=2)
+        assert time.perf_counter() - t0 < 0.5, "V4: stop after a cold go must be answered within 0.5 s"
+    finally:
+        e.close()
+
+
+def test_v4_stop_right_after_a_cold_go_is_answered_within_half_a_second():
+    """Nothing is loaded yet when `stop` arrives (Maia, Stockfish and the book are still starting)."""
+    e = RawEngine()
+    try:
+        e.send("uci")
+        e.expect("uciok")
+        e.send("position startpos moves a2a3 h7h6")
+        e.send("go infinite")
+        e.send("stop")
+        t0 = time.perf_counter()
+        line = e.expect("bestmove", timeout=2)
+        assert time.perf_counter() - t0 < 0.5
+        board = chess.Board()
+        for u in "a2a3 h7h6".split():
+            board.push_uci(u)
+        assert chess.Move.from_uci(line.split()[1]) in board.legal_moves
+        e.send("isready")                # the load carries on; readyok comes when it is done
+        e.expect("readyok", timeout=60)
     finally:
         e.close()

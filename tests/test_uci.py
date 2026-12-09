@@ -315,3 +315,108 @@ def test_player_option_sets_the_repertoires_player_and_keeps_games_fresh(tmp_pat
     e.handle("setoption name Player value <empty>")
     e.handle("isready")
     assert e.repertoire.seed == player_seed(e.cfg["repertoire"]["player"])
+
+
+# ----- V4: the cold start -------------------------------------------------------------------------------------
+class Feed:
+    """Runs the engine's real command loop (`run`) on a thread, fed line by line like a GUI's pipe, so a command that
+    blocks the reader (as the cold start used to) delays the lines behind it."""
+
+    def __init__(self, e):
+        import queue
+        self.e, self.q = e, queue.Queue()
+        self.thread = threading.Thread(target=e.run, args=(self,), daemon=True)
+        self.thread.start()
+
+    def readline(self):
+        return self.q.get()
+
+    def send(self, line):
+        self.q.put(line + chr(10))
+
+    def close(self):
+        self.send("quit")
+        self.q.put("")
+        self.thread.join(10)
+
+
+def slow_engine(delay: float, grader=None):
+    """An engine whose first load (Stockfish, Maia, book) takes `delay` seconds, as with the real files."""
+    out = Output()
+    g = grader or FakeGrader({})
+    loads = []
+
+    def slow_factory(cfg):
+        loads.append(time.perf_counter())
+        time.sleep(delay)
+        return g
+
+    return UciEngine(out, grader_factory=slow_factory, maia_factory=lambda cfg: None), out, loads
+
+
+START = chess.Board("rnbqkbnr/pppppppp/8/8/7P/8/PPPPPPP1/RNBQKBNR b KQkq - 0 1")
+
+
+def test_v4_stop_after_a_cold_go_answers_within_half_a_second():
+    e, out, loads = slow_engine(1.5)
+    f = Feed(e)
+    f.send("position startpos moves h2h4")
+    f.send("go infinite")             # no isready: the load starts now and takes 1.5 s
+    time.sleep(0.2)
+    t0 = time.perf_counter()
+    f.send("stop")
+    line = out.wait_for("bestmove", timeout=2)
+    assert time.perf_counter() - t0 < 0.5
+    assert chess.Move.from_uci(line.split()[1]) in START.legal_moves
+    f.close()
+
+
+def test_v4_the_load_carries_on_after_an_early_stop_and_is_not_repeated():
+    e, out, loads = slow_engine(0.6)
+    f = Feed(e)
+    f.send("position startpos")
+    f.send("go infinite")
+    time.sleep(0.1)
+    f.send("stop")
+    out.wait_for("bestmove", timeout=0.5)
+    f.send("isready")                  # waits for the load that is still running
+    out.wait_for("readyok", timeout=5)
+    assert e.grader is not None and len(loads) == 1
+    f.send("position startpos")
+    f.send("go movetime 100")
+    end = time.time() + 5
+    while len([l for l in out.lines() if l.startswith("bestmove")]) < 2 and time.time() < end:
+        time.sleep(0.01)
+    assert len([l for l in out.lines() if l.startswith("bestmove")]) == 2
+    assert len(loads) == 1
+    f.close()
+
+
+def test_v4_a_timed_cold_go_with_no_stop_still_plays_its_move():
+    e, out, loads = slow_engine(0.5)
+    f = Feed(e)
+    f.send("setoption name SimulateTime value true")
+    f.send("position startpos")
+    t0 = time.perf_counter()
+    f.send("go wtime 60000 btime 60000")
+    line = out.wait_for("bestmove", timeout=10)
+    assert time.perf_counter() - t0 >= 0.5       # it waited for the load, it did not give up
+    assert line.split()[1] in {"e2e4", "d2d4", "c2c4", "g1f3"}
+    assert e.game is not None
+    f.close()
+
+
+def test_v4_quit_during_the_load_waits_for_it_and_closes_what_it_started():
+    closed = []
+
+    class Closing(FakeGrader):
+        def close(self):
+            closed.append(True)
+
+    e, out, loads = slow_engine(0.4, Closing({}))
+    f = Feed(e)
+    f.send("position startpos")
+    f.send("go infinite")
+    f.send("stop")
+    f.close()
+    assert closed == [True] and e.grader is None

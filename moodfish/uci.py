@@ -83,6 +83,10 @@ class UciEngine:
         self.game_index = 0
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        # V4: a cold start (the first `go` with no `isready` before it) loads the config, Stockfish, Maia and the book on this
+        # worker thread, so `stop` is answered at once; the lock keeps two loads from running together.
+        self._init_lock = threading.RLock()
+        self._init_worker: threading.Thread | None = None
 
     # ----- output -------------------------------------------------------
     def send(self, line: str) -> None:
@@ -105,6 +109,10 @@ class UciEngine:
 
     def ensure_ready(self) -> None:
         """Load or reload the config if its file changed; start Stockfish and the book."""
+        with self._init_lock:
+            self._ensure_ready()
+
+    def _ensure_ready(self) -> None:
         path, required = self._config_path()
         try:
             mtime = path.stat().st_mtime if path.exists() else None
@@ -278,6 +286,7 @@ class UciEngine:
         if cmd == "uci":
             self.cmd_uci()
         elif cmd == "isready":
+            self._wait_init()               # a cold start's load is part of being ready
             if not self.thinking:
                 self.ensure_ready()
             self.send("readyok")
@@ -304,6 +313,7 @@ class UciEngine:
 
     def shutdown(self) -> None:
         self.stop_search()
+        self._wait_init(timeout=30)
         self._close_grader()
         self._close_maia()
 
@@ -396,19 +406,55 @@ class UciEngine:
 
     def cmd_go(self, args: list[str]) -> None:
         self.stop_search()
-        if self.cfg is None or self.grader is None:
-            self.ensure_ready()
-        if self.game is None:
-            self.new_game()  # GUI sent position/go without ucinewgame
-        if self.session is not None:
-            self.session.touch()  # a long game must never look like a gap between games
         params = parse_go(args)
+        if self.cfg is None or self.grader is None or self.game is None:
+            self._start_init()   # V4: the load runs on a worker; the search thread waits for it, and `stop` can cut the wait short
+        elif self.session is not None:
+            self.session.touch()  # a long game must never look like a gap between games
         self._stop = threading.Event()
         if self.grader is not None and hasattr(self.grader, "reset_abort"):
             self.grader.reset_abort()
         self._thread = threading.Thread(
             target=self._search, args=(self.board.copy(), params, self._stop), daemon=True)
         self._thread.start()
+
+    def _start_init(self) -> None:
+        if self._init_worker is not None and self._init_worker.is_alive():
+            return
+        self._init_worker = threading.Thread(target=self._init_for_go, daemon=True)
+        self._init_worker.start()
+
+    def _init_for_go(self) -> None:
+        try:
+            with self._init_lock:
+                if self.cfg is None or self.grader is None:
+                    self._ensure_ready()
+                if self.game is None:
+                    self.new_game()   # GUI sent position/go without ucinewgame
+                if self.session is not None:
+                    self.session.touch()
+        except Exception as exc:
+            self.error(f"start-up: {type(exc).__name__}: {exc}")
+
+    def _wait_init(self, timeout: float | None = None) -> None:
+        worker = self._init_worker
+        if worker is not None and worker.is_alive():
+            worker.join(timeout)
+
+    def _await_init(self, stop: threading.Event) -> bool:
+        """Wait for a cold start's load; False if `stop` came first (the load carries on in the background)."""
+        worker = self._init_worker
+        while worker is not None and worker.is_alive():
+            if stop.is_set():
+                return False
+            worker.join(0.02)
+        if stop.is_set():
+            return False
+        if self.grader is not None and hasattr(self.grader, "reset_abort"):
+            self.grader.reset_abort()
+            if stop.is_set() and hasattr(self.grader, "abort"):   # `stop` landed between the two lines
+                self.grader.abort()
+        return True
 
     def stop_search(self) -> None:
         if not self.thinking:
@@ -424,6 +470,10 @@ class UciEngine:
         try:
             if board.is_game_over(claim_draw=False) or not any(board.legal_moves):
                 self.send("bestmove 0000")
+                return
+            if not self._await_init(stop):   # V4: `stop` before the cold start finished; any legal move will do
+                legal = list(board.legal_moves)
+                self.send(f"bestmove {legal[0].uci()}")
                 return
             if self.grader is None:
                 self.error("no Stockfish available; playing a random legal move")
