@@ -1,3 +1,46 @@
+## Milestone 5c: close M5 (Addendum Y, 10 Dec 2026)
+
+1. Result: partly done — Addendum Y added on `main` (`ba9ad73`) and merged into `milestone-1-core-engine` (`152bf9a`); Y2–Y5 implemented and tested (`ab91628`, `b2a801b`); re-pooled M5b runs show 0 fails across all three presets with `mood`, `clean` (F3), `form`, and `session_in` passing on all 3 and `autocorr` passing on `default`/`strong` while `beginner` `autocorr` is `na` (`r = +0.1512`, 141 boundary pairs, within `2/sqrt(141) = 0.1684` chance spread without loosening `autocorr_r`/`near_zero`); `tools\update_engine.ps1 -NoPause` switched `X:\moodfish-engine\current.txt` to `X:\moodfish-engine\2026-12-10-b2a801b`; nothing left running.
+
+2. Changes:
+- `BUILD_BRIEF.md`, `CLAUDE.md` (`ba9ad73` on `main`, merged via `152bf9a`): appended `## Addendum Y: milestone 5 closed (10 Dec 2026)` (`Y1`–`Y5`) marked decided for review and appended `Y` to `CLAUDE.md`.
+- `moodfish\config.py`, `moodfish\timing.py` (`ab91628`): added `[timing] max_start_share = 0.4` (validated `0 < max_clock_share, max_start_share <= 1`) and updated `think_cap_ms()` so every class (band `p999_start_share`, region fallback `p99_clock_share`, or config default) is capped at `<= 0.40 * start_ms` (Y5; `10+0` rapid-sd caps `0.17–0.24` unchanged, long-clock `classical` capped at `40%`).
+- `moodfish\report\metrics.py`, `moodfish\report\pool.py` (`ab91628`):
+  - Y2: added `TARGETS["mood_bad_mult"] = 1.2`, `mood_good_mult = 0.8`, `mood_min_ratio = 1.5`, `mood_min_games = 10`; changed `session_in` and `form` to information-only (`pass` when `>= 20` pairs/games, `na` below, `fix=None`); aligned `c_in` N3 detail to strict `> 1.2` / `< 0.8`; added `mood_check()` (`id="mood"`) checking bad-day (`> 1.2x`) vs good-day (`< 0.8x`) blundering-game share ratio `>= 1.5x`; exported `mood_bad_share`, `mood_good_share`, `mood_ratio` in `pool.py`.
+  - Y3: updated `autocorr_check()` (`id="autocorr"`) so `"whether a game has a blunder"` counts only cross-session boundary pairs (`session_index(a) != session_index(b)`) when sessions are logged.
+  - Y4: added `f3_status()` and updated `clean` (`id="clean"`) to pass when its 95% CI (`session_share_stats`, else `wilson_interval`) overlaps `[target - 0.10, target + 0.10]`.
+- `tests\test_basics.py`, `tests\test_fixes_u.py`, `tests\test_report.py` (`ab91628`), `tests\test_uci.py` (`b2a801b`): added/updated tests for Y2–Y5 and fixed a frozen-copy GIL race in `test_v4_stop_is_answered_even_when_the_search_is_stuck_and_the_late_answer_is_dropped`.
+- `reports\runs\pooled-{default,beginner,strong}-m5b\` (outside git, backed up to `C:\Users\dipan\.gemini\antigravity\brain\834c9431-52ba-4d15-b8e4-2c5ad57bffd3\scratch\backup-m5b-pooled\`): re-pooled M5b runs via `tools\pool_runs.py` with no new games.
+- `docs\HANDOFF-archive.md`, `HANDOFF.md`: archived Addendum V (`## Milestone 4 redefined: one current engine for every app (Addendum V, 9 Dec 2026)`) and prepended this report.
+
+3. Readings and judgment calls:
+- Information-only status (Y2): matched existing information-only checks in `moodfish\report\metrics.py` (`unplanned`, `yardstick`), returning `"pass"` when `>= 20` pairs/games exist (`"na"` below), `fix=None`, and updated criteria noting Y2.
+- Mood check metric & buckets (Y2): read as per-game blunder presence (`g["blunders"] > 0`) in games with `slip_multiplier > 1.2` vs `< 0.8` (strict inequality; minimum `10` games per bucket -> `"na"` below, `"pass"` if `good_k == 0 and bad_k > 0` or `ratio >= 1.5`, else `"fail"`), matching M5b's `1.7–2.5x` rates (`2.52x`, `1.67x`, `2.18x`).
+- Cross-session autocorrelation (Y3): applied the `session_index(a) != session_index(b)` filter to `"whether a game has a blunder"` (the N3-linked series), preserving fallback to all adjacent pairs when games lack session metadata; kept `"the move of the first blunder"` and `"the first move as White"` unchanged. Did not loosen `TARGETS["autocorr_r"] = 0.1` or `near_zero()` when `pooled-beginner-m5b` landed at `r = +0.1512` over `141` boundaries (`na`: within `2/sqrt(141) = 0.1684`; underlying `budget` boundary `r = -0.0134`, `slip_multiplier` boundary `r = +0.0010`).
+- F3 interval rule (Y4): added `f3_status()` instead of altering `share_status()` so `"dice"` keeps its existing rule (`test_share_status_allows_for_luck_in_small_batches` unchanged).
+- Y5 40% cap: kept raw empirical `p999_start_share` values in gitignored `data\think_time.json` (no refit/tuning) and enforced `max_start_share = 0.4` inside `think_cap_ms()` across every class.
+
+4. Test changes:
+- `tests\test_report.py`: updated `test_form_check_needs_data_and_reads_the_correlation` and `test_session_checks_see_shared_form` to expect `"pass"` (information-only) while still asserting the underlying correlation signs/magnitudes — cause: Y2 made `form` and `session_in` information only. Added `test_y2_mood_check_measures_bad_vs_good_day_blunder_rate`, `test_y3_autocorr_counts_only_across_session_boundaries`, `test_y4_f3_judged_on_95pct_interval`.
+- `tests\test_fixes_u.py`, `tests\test_basics.py`: added `test_y5_no_think_exceeds_40pct_of_starting_clock_in_any_class` and `max_start_share` validation check.
+- `tests\test_uci.py`: added `f.send("isready"); out.wait_for("readyok", timeout=10)` before `go infinite` in `test_v4_stop_is_answered_even_when_the_search_is_stuck_and_the_late_answer_is_dropped` — cause: the first frozen build (`2026-12-10-ab91628-FAILED`) failed this test (`0.920 s >= 0.5 s`) because frozen `config.toml` points to `data\blend_book.json` (`83,756,256` bytes), whose `json.load()` on cold start held the CPython GIL for `0.834 s` (`max_lag = 0.762 s`) right across `sleep(0.2)..stop`, preventing `Stuck.analyse()` from even being entered before `stop`. Kept `STOP_DEADLINE_S = 0.2`, `sleep(0.2)`, and `< 0.5` untouched.
+
+5. Evidence:
+- `.\.venv\Scripts\python.exe -m pytest -q` (post final edit `b2a801b`): exit 0, `390 passed in 105.19s (0:01:45)`.
+- `.\.venv\Scripts\python.exe tools\pool_runs.py` on all three M5b run sets (exit 0 each; `other metric diffs: []` vs pre-Y backups):
+  - `pooled-default-m5b`: `30 passed, 1 warnings, 0 failed, 2 without enough data` (`mood` `pass` `2.52x` [`69.1%` vs `27.4%`]; `autocorr` `pass` `r = -0.07` over `141` pairs; `clean` `pass` `44%` CI `39.8%–49.0%`; `form`/`session_in` `pass`; only warning `a11_zeitnot`).
+  - `pooled-beginner-m5b`: `29 passed, 1 warnings, 0 failed, 3 without enough data` (`mood` `pass` `1.67x` [`86.4%` vs `51.7%`]; `clean` `pass` `70%` CI `65.8%–73.7%` reaching `[70%, 90%]`; `autocorr` `na` `r = +0.15` [`+0.1512`] over `141` pairs; `form`/`session_in` `pass`; only warning `a11_zeitnot`).
+  - `pooled-strong-m5b`: `30 passed, 1 warnings, 0 failed, 2 without enough data` (`mood` `pass` `2.18x` [`24.1%` vs `11.0%`]; `autocorr` `pass` `r = -0.02` over `141` pairs; `clean` `pass` `18%` CI `15.2%–20.8%`; `form`/`session_in` `pass`; only warning `tilt`).
+- `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\update_engine.ps1 -NoPause` on `b2a801b`: exit 0 (`3m47s`), frozen copy pytest `380 passed, 0 failed (0 known), 10 skipped`, smoke test `bestmove g1f3`, `X:\moodfish-engine\current.txt` -> `X:\moodfish-engine\2026-12-10-b2a801b` (`-List` verified active).
+- `git push origin main` and `git push origin milestone-1-core-engine`: exit 0 (verified after this commit).
+
+6. Open:
+- `pooled-beginner-m5b` `autocorr` reports `na` (`r = +0.1512`, `141` boundary pairs, 95% CI `-0.014` to `+0.309`) rather than `pass`, because `0.10 <= 0.1512 < 2/sqrt(141) = 0.1684`; would need more boundary pairs or a rule change if `"pass"` on `beginner` is strictly required.
+- Cold-start GIL hold (`0.834 s`) from `json.load()` on `83.7 MB` `data\blend_book.json` remains if `go` arrives with `isready` skipped and `Stockfish`/`Maia` fast/mocked (not touched outside scope).
+- `reports\m5b-results.md` still records M5b's pre-Y verdicts (not edited per scope); `reports\runs\`, `X:\moodfish-downloads\`, `image0.jpg`, and `moodfish-handoff-2026-12-01.md` stay out of git.
+
+---
+
 ## Milestone 5b: tuning to M5a targets (Addendum X, 10 Dec 2026)
 
 1. Result: done on `milestone-1-core-engine` (code/configs/tests/reports commit `ba8dce6`, followed by this HANDOFF update; `main` has only approved Addendum X commit `2215774`, merged into branch at `979d224`; branch never pushed into `main`); `tools\update_engine.ps1 -NoPause` built, verified, and switched `X:\moodfish-engine\current.txt` to `X:\moodfish-engine\2026-12-10-ba8dce6`; nothing left running and Windows keep-awake released.
@@ -137,49 +180,3 @@
   - `C:\Users\dipan\AppData\Local\Microsoft\WinGet\Packages\Stockfish.Stockfish_Microsoft.Winget.Source_8wekyb3d8bbwe\stockfish\stockfish-windows-x86-64-universal.exe` with `Hash = 1024` (1069.2 MB private memory):
     `FIND_BUSY_1GB: ['Full power is loaded (stockfish-windows-x86-64-universal.exe, process 18048)']`
   - All started processes closed cleanly afterwards (no `stockfish`, `moodfish`, or Python processes left running).
-
----
-
-## Milestone 4 redefined: one current engine for every app (Addendum V, 9 Dec 2026)
-
-**State:** done, committed and pushed. Nothing is left running (the keep-awake helper is stopped). `X:\moodfish-play`, `X:\moodfish-next-move`, `X:\moodfish-online` and `X:\moodfish-frozen-35` were not changed.
-
-**In short:**
-- **There is now one current engine.** `X:\moodfish-engine\current.txt` names `X:\moodfish-engine\2026-12-09-83d9d75`, a frozen copy of commit 83d9d75 (the code of this branch's head; the only later commit is this report).
-- **One command updates it.** The desktop shortcut **"Update Moodfish"** runs `tools\update_engine.ps1`. It makes a new version from the branch head, tests it, and switches `current.txt` only if the tests and a UCI smoke test pass. Apps pick it up the next time they start.
-- **The cold-start problem (V4) is fixed.** `stop` after a `go` sent without `isready` is answered within 0.4 s.
-- **The apps do not use `current.txt` yet.** Each still reads its own `engine_dir.txt` (the Moodfish app: frozen-35; the site and the next-move page: frozen-l5). Pointing them at `current.txt` is a change to the apps, which this job was told not to make.
-- Tests: **368 pass** in the main project. The new version's own run: 360 pass, 0 fail, 8 skipped (the update tests that need the unconverted `config.toml`).
-
-### The first update failed its own gate, and that found real problems
-The first version (46a490f) was built, tested and **not switched**: 8 tests failed. Seven were my update tests reading the already converted `config.toml` (they now skip inside a version). One was a real engine problem that only shows with the blended book and Maia:
-- **Cause:** after the first `isready`, the engine warms up the repertoire's pawn structures on a background thread (about 2 s of pure Python with the blended book). That thread made every other thread wait for Python's lock at each file read, so a cold `go`'s setup took 0.5 s instead of 6 ms. It is the same slowness that made the two cold-start tests fail in every frozen copy.
-- **Fix 1:** `main()` sets Python's thread switch interval to 0.5 ms. Setup went from 0.5 s to 6 ms.
-- **Fix 2:** the same warm-up can also hold a search where `stop` can't reach it. `stop` now waits at most 0.4 s (`STOP_DEADLINE_S`); if the search is still busy it answers with a legal move itself and the search's late answer is dropped (one `bestmove` per `go`). That move is not a considered one; it only happens during that start-up window.
-- The integration test now allows 0.5 s for `stop` (V4's figure); `isready` while thinking is still held to 0.1 s.
-
-### What was done
-1. **Addendum V on main** (c445d73), made in a temporary checkout and marked as decided by the planning chat for you to review. CLAUDE.md lists it. Main is merged into this branch; the branch was never pushed into main. Section 7's milestone 4 line is struck through and points to V.
-2. **V4** (1a2f8d0, 83d9d75): the load (config, Stockfish, Maia, book) runs on a worker thread; the search waits for it and `stop` cuts the wait short; `isready` and `quit` wait for it. Five new unit tests (two of the first four fail on the old code; the stuck-search one is new with the deadline) and one new integration test.
-3. **V3** (46a490f): `tools\update_engine.py` (the logic) and `tools\update_engine.ps1` (the launcher), 26 tests.
-   - **A version** is `X:\moodfish-engine\<date>-<commit>`: the code of one commit (`git archive`), its own `.venv` (offline, from `X:\moodfish-downloads\wheels\py313`), `data\blend_book.json`, `style.toml`, `think_time.json` and `openings.json` copied from the project, its own `config.toml` (absolute Maia paths into the main project, read only; blended book, style and think-time files; its own session file) and a `FROZEN.txt`.
-   - **Gate:** the copy's whole test suite plus a UCI smoke test (`uci`, `isready`, one move after 1.e4 e5). Failures listed in `tools\engine_known_failures.txt` are excused; that list is **empty**, because the two sample-book tests now pin the sample book. A failed build is kept as `<name>-FAILED` (the newest only) and `current.txt` is not touched.
-   - **Keeps** the three newest versions, never deletes the one in use, the fallback or anything outside the versions folder.
-   - **Waits** (up to 120 min, then stops with a message) while Full power (Stockfish 19) or any other Stockfish or Moodfish process, or a Python process running the engine, Maia, tests, report, review or the project's tools, is running, or while free commit memory is under 10 GB or free RAM under 4 GB. It keeps Windows awake (SetThreadExecutionState) and takes a lock so two updates can't run together.
-   - **Other commands:** `-List` shows the versions; `-Use <name>` (or `-Use frozen-35`) rolls back; `-InstallShortcut` makes the shortcut. A repeat run on the same commit and day only points `current.txt` at the finished version.
-4. **The first version** was made by the shortcut's own script (about 3 min, nearly all of it the tests).
-5. **Checks in the new version:**
-   - `python -m moodfish.uci` with no `isready` before `go`: answered `bestmove g1f3` after 1.e4 e5.
-   - `moodfish-review` on a finished game (a 10-minute site game, `--narrator off`, `--config config-blended.toml`): wrote the HTML and JSON in 8 s (Maia 0.2 s, findability 2.5 s).
-   - `current.txt` names `X:\moodfish-engine\2026-12-09-83d9d75`; `-List` shows it as in use, with frozen-35 as the fallback.
-
-### Things to know and decisions to review
-- **The review needs `--config`.** Without it, `moodfish-review` uses built-in defaults, which look for Maia inside the version's folder and so skip findability (frozen-35 does the same). The apps already pass a config for their reviews; check that when you point them at `current.txt`.
-- **"Busy" is broad.** Any matching engine process counts, even an idle one an app keeps open, so the update would wait for it. Say so if the apps keep an engine open all the time and you'd rather it only waited for busy ones.
-- **Each version starts from the session file in use** (so form and fatigue carry over); the tests' own writes to it are discarded.
-- **Maia is not copied.** Every version reads `X:\Documentsmoodfish\.venv-maia` and `models\maia3-23m.pt`, as frozen-35 does. Don't move them.
-- **The shortcut runs the script inside this checkout**, so it follows whichever branch is checked out there, and it makes versions from that branch's head.
-- **A failed copy is renamed, which breaks its own launcher** (`moodfish.exe` has its folder baked in); it is kept only to read its log and tests, which still run with `python -m pytest`.
-- **Download:** pytest 9.2.0 and its four small dependencies (1.7 MB) from PyPI into the wheels folder, so updates need no network.
-- **Rolling back:** `update_engine.ps1 -Use frozen-35` or `-Use <name>`, or write a folder into `current.txt`.
-- **Not done:** pointing the apps at `current.txt`; the old frozen copies were left as they are; `FROZEN.txt` of frozen-35 was not touched.
