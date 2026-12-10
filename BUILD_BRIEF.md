@@ -1435,3 +1435,33 @@ F3 is judged on its 95% interval like the other checks: pass when the interval r
 ### Y5. Think-time cap of 40% of starting clock
 
 No single think may exceed 40% of the starting clock in any class: the largest 99.9th-percentile think in human-baseline.md's table is 38.9%. Classical-1700's fitted 83% most likely comes from players leaving the board.
+
+---
+
+## Addendum Z: milestone 7, higher levels (10 Dec 2026)
+
+> Decided by the planning chat, for the user to review. It supersedes earlier text where it differs.
+
+### Z1. M5 closed; beginner across-session blunder autocorrelation
+
+M5 is closed. Beginner's across-session blunder autocorrelation reads "not enough data" (r = +0.15 over 141 session boundaries, within chance; its slip multiplier across boundaries r = +0.00): accepted.
+
+### Z2. Milestone 7 overview
+
+Milestone 7: levels above 2300 that reach their labels and still play like people. Moves still come only from Maia's proposals. Levers: a tighter Stockfish veto at high levels, and sharper Maia sampling (Z6). First target: a master preset at 2500 (Lichess scale); strong is then checked against real 2300 players the same way. App levels are set to measured strength at the end of M7, replacing a separate cap. M7a measures and tries settings; M7b tunes, sets app levels and updates the engine.
+
+### Z3. Human quality yardstick
+
+Human yardstick: Lichess 10+0 bands 1100, 1700, 2000, 2300 and 2500 (side within +-100 of the aim, opponent within +-200 of the side). Players and Moodfish are measured the same way, on moves from ply 17 on that aren't forced, from positions not already decided (judged |eval| <= 400 cp before the move), with 60 s or more left (time-trouble moves shown apart). Measures: share of moves losing 50+, 100+, 150+ and 300+ cp; mean loss (capped at 1000); how often the move is Stockfish's first choice; Maia-3 at the band's rating for both sides: its mean chance for the move, how often the move is its first choice, and engine-only moves (Stockfish's first choice that Maia gives under 5%). Moodfish runs use their aim's band (beginner 1100, default 1700, strong 2300, master 2500). A quality rating places any run on this human curve: the band aims interpolated on the 150+ share, and separately on mean loss; outside 1100-2500 the end segment is extended and marked extrapolated.
+
+### Z4. Strength measurement above 2300
+
+Above 2300 Maia's rating labels flatten (+100 on strong's base gained 23), so the Maia ladder alone can't place a 2500 level. There, strength is the head-to-head score against today's strong preset, anchored at its measured 2235, checked against the quality rating and the Maia and Stockfish ladders.
+
+### Z5. Human-like play criteria (judged in M7b)
+
+A level plays like people (judged in M7b) when, against its band: the four loss shares and the mean loss are inside the band's 95% interval or within 10% of its value, whichever is wider; its Stockfish first-choice and engine-only shares are no higher than the top of that range; and under 1% of its moves fall back to Stockfish's best move (no Maia move inside the limit).
+
+### Z6. Maia sample power
+
+New setting [maia] sample_power (default 1.0, no change): Maia's chances are raised to this power before Moodfish draws its candidate moves; above 1, Maia's likelier moves are chosen more often.
