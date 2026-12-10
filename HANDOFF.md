@@ -1,3 +1,47 @@
+## Milestone 5a: measurement and fair targets (Addendum W, 10 Dec 2026)
+
+1. Result: done on `milestone-1-core-engine` (code/reports commit `2714e78`; `main` has only approved Addendum W commit `ad3f3dd`, merged into branch at `e515d68`; branch not pushed into `main`); no play changes, no tuning, no engine version built or updater run; F1 passes on all 3 pooled presets so no F1 fix needed; nothing left running and Windows keep-awake released.
+
+2. Changes:
+- `BUILD_BRIEF.md`, `CLAUDE.md` (`ad3f3dd` on `main`, merged via `e515d68`): added `## Addendum W: milestone 5 in two jobs (10 Dec 2026)` (W1–W7) marked decided for review and appended `W` to `CLAUDE.md`.
+- `tools\update_engine.py`, `tests\test_update_engine.py` (`2714e78`): added `_rmtree_onerror`, `leftover_removals`, `cleanup_leftover_removals` (called at the start of both `cmd_update` paths), and fixed `prune_old_versions` logging when `.removing-*` staging stays partially deleted; added `test_partial_rmtree_failure_logs_what_happened_and_leftovers_clean_on_next_update`.
+- `moodfish\report\metrics.py`, `moodfish\report\page.py`, `moodfish\report\summary.py` (`2714e78`): updated `mate_check` to W5 base (`rolled + blunders_seen`), rendering `"Forced mates seen by Moodfish (F1)"` table (`page.py`) and `"FORCED MATES SEEN (F1, W5)"` (`summary.py`); added `load_human_baseline`, `match_human_baseline`, and W3–W4 `s1_resign` logic (`resign_share_not_time`, `resign_10pct_share` vs Lichess).
+- `moodfish\report\runner.py`, `moodfish\report\tells.py`, `moodfish\report\rt.py` (`2714e78`): saved `best_cp`/`is_mate` on `opp_moves` in `_grade_opponent`; added `wilson_interval`, `mean_interval`, `ratio_ci`, `opponent_would_resign`, non-time/10%+ resign metrics, and Maia S1-adjusted draws (`maia_draws_adj`, `maia_draw_share_adj`) in `tells.py`; updated `a11_clock` (W3–W4 ply-bin reweighting to Lichess `by_plies`), added `w6_long_think` (`Thinks over 10% of starting time (W6)`), and added `judged_150` to `a11_zeitnot` in `rt.py`.
+- `moodfish\report\pool.py`, `tools\pool_runs.py` (`2714e78`): added `pool_runs`, `compute_pooled_intervals`, and `render_intervals_markdown` producing pooled `results.json`, `report.html`, `summary.txt`, and `pooled-intervals.md`.
+- `tools\lichess_baseline.py`, `tools\region_resign_baseline.py`, `pyproject.toml` (`2714e78`): extracted `eval_hopeless_tail` in `region_resign_baseline.py`; added optional `[project.optional-dependencies] lichess = ["pyarrow>=14"]` in `pyproject.toml`; added Lichess `2025-09` fetcher/aggregator/judge writing `reports\human-baseline.json` (26.8 KB) and `reports\human-baseline.md` (6.8 KB) from `469.6 MB` HTTP (`244.6 MB` slices across 8 shards in `X:\moodfish-downloads\lichess\2025-09`, outside git).
+- `tools\human_tells.py`, `reports\human-tells.md`, `reports\m5a-gaps.md` (`2714e78`): added `--lichess` column and W4/W6 rows while retaining Maia and Region columns, regenerated `reports\human-tells.md`, and wrote `reports\m5a-gaps.md`.
+- `tests\test_report.py`, `tests\test_human.py`, `tests\test_lichess_baseline.py` (`2714e78`): added coverage for W5 F1 table, W3–W4 clock reweighting, `w6_long_think`, `judged_150`, pooling, `s1_resign` W4, `maia_draw_share_adj`, `human_tells`, and no-`pyarrow` baseline aggregation/filtering.
+- `docs\HANDOFF-archive.md`, `HANDOFF.md`: archived Addendum T (`## Fixes after milestone 3.6 (Addendum T, 5 Dec 2026)`) and prepended this report.
+
+3. Readings and judgment calls:
+- Whole shards in `Lichess/standard-chess-games` (`2025-09`) are `949–1021 MB` each (> 500 MB cap). To stay under 500 MB while spreading across the month (`2025-09-01`..`2025-09-30`), `_PartialParquetFile` fetched contiguous prefix byte ranges + footers across 8 evenly spaced shards (`0, 9, 17, 26, 35, 44, 52, 61`), totaling `469.6 MB` HTTP (`603,000` games -> `14,523` beginner, `24,510` default, and `1,653` strong sides at `10+0`). `strong` stayed below `3,000` due to the cap (`thin_note` recorded).
+- `"opponent within ±200 of it"` was read as `abs(opp_elo - me_elo) <= 200` relative to the measured side's rating.
+- Pooled F1 `roll_failure_rate` lies inside the 95% interval of `1 - find_mate_probability` for every preset (`default`: `14.7%` [`12.8%–16.8%`] vs `15.0%` [`13.0%–17.0%`], `179/1,217`; `beginner`: `31.2%` [`29.0%–33.6%`] vs `30.0%` [`27.7%–32.3%`], `479/1,533`; `strong`: `4.5%` [`3.4%–6.0%`] vs `5.0%` [`3.6%–6.4%`], `44/969`). Pre-W5 `u-beginner` F1 fail came from counting 19 unrolled `slip` moves in the denominator (`73/301 = 24.3%`) plus seed-`20261204` low variance (`72/281 = 25.6%`); no engine fix needed.
+- Ran `tools\human_tells.py` with `--before` pointing to the latest pre-M5a runs (`20261205-185216-u-default-10-0`, `20261205-191834-u-beginner-10-0`, `20261205-153821-t-strong-10-0`), existing Maia baselines (`20261205-*-maia-baseline-*`), Lichess (`reports\human-baseline.json`), and Region (`reports\human-tells-region-baseline.json`).
+
+4. Test changes:
+- Added `test_partial_rmtree_failure_logs_what_happened_and_leftovers_clean_on_next_update` (`tests\test_update_engine.py`, verified failing on `e0b2364` with `AssertionError`), W5/W3-W4/W6/pooling tests (`tests\test_report.py`), W4 `s1_resign`/`maia_draw_share_adj`/`human_tells` tests (`tests\test_human.py`), and `tests\test_lichess_baseline.py`; no existing test deleted, skipped, or loosened.
+
+5. Evidence:
+- `.\.venv\Scripts\python.exe -m pytest -q`: exit 0, `381 passed in 110.03s (0:01:50)`.
+- `sys.meta_path` blocking `pyarrow` + `pytest.main(["-q", "tests/test_lichess_baseline.py"])`: exit 0, `6 passed in 1.68s`.
+- Smoke test (`--games 20 --clock 10+0 --config config-blended.toml --workers 9 --no-tests --no-mate-test --seed 20261210 --label m5a-smoke-default`): exit 0, `reports\runs\20261210-021111-m5a-smoke-default\report.html` (`21 passed, 4 warnings, 0 failed, 6 without enough data`).
+- `.\.venv\Scripts\python.exe tools\lichess_baseline.py`: exit 0 (`Duration: 23m8s`), wrote `reports\human-baseline.json` and `reports\human-baseline.md`.
+- 4 seeds (`20261210..20261213`) x 200 games at `10+0` (`--workers 9 --no-tests`, mate test on `20261210` only), all exit 0:
+  - `default` (`52m22s`): `20261210-021541-m5a-default-20261210` .. `20261210-025512-m5a-default-20261213` -> pooled `reports\runs\pooled-default-m5a` (`25 passed, 4 warnings, 1 failed, 2 without enough data`).
+  - `beginner` (`57m26s`): `20261210-030814-m5a-beginner-20261210` .. `20261210-035110-m5a-beginner-20261213` -> pooled `reports\runs\pooled-beginner-m5a` (`25 passed, 4 warnings, 1 failed, 2 without enough data`).
+  - `strong` (`53m33s`): `20261210-040551-m5a-strong-20261210` .. `20261210-044719-m5a-strong-20261213` -> pooled `reports\runs\pooled-strong-m5a` (`25 passed, 4 warnings, 1 failed, 2 without enough data`).
+- `.\.venv\Scripts\python.exe tools\human_tells.py ...`: exit 0, wrote `reports\human-tells.md`.
+- Gap and seed-`20261204` artefact report written to `reports\m5a-gaps.md`.
+
+6. Open:
+- Real gaps for M5b (details and intervals in `reports\m5a-gaps.md`): `session_in` fails near 0 across all presets (`-0.02`, `+0.01`, `+0.05` vs `> +0.20`); `form_r` warns (`-0.09` to `-0.15` vs `<= -0.30`); `w6_long_think` (`84.6%–90.8%` vs `11.9%–37.2%` on Lichess `10+0`); `a11_clock` (`26.5%–36.1%` vs `42.9%–58.5%`) and `0.0%` time losses (vs `11.0%–13.4%`); `resign_not_time` too high in `beginner` (`78.8%` vs `56.7%`) and too low in `strong` (`68.5%` vs `82.5%`); `premature_resign` (`1.1%–2.2%` vs `12.2%–27.0%`); `hopeless_moves` (`1.05` vs `0.34` in `default`, `1.04` vs `0.63` mean in `strong`); `strong` `q1_logged` (`1.41x`) & `q1_judged_150` (`0.57x` vs `1.25x`), and `strong` draws vs Maia S1-adj (`4.9%` vs `9.7%`); F3 blunder-game share falls `3.4–8.0 pp` below `1 - clean_game_chance` due to F2 execution (`58%–63%`).
+- Strength clears W7 (`±50` of aim on all presets: `default` `1660`, `beginner` `1073`, `strong` `2275`).
+- Pooled `errors` warns on `default` (`8` moves `>1.75s`, max `1.90s`) and `beginner` (`5` moves, max `1.86s`), with `0` crashes, illegal moves, or timeouts.
+- `pyarrow` (`26.0.1`) is installed in `.venv` for offline `tools\lichess_baseline.py` use; `reports\runs\` and `X:\moodfish-downloads\` stay out of git. Pre-existing untracked files in root (`image0.jpg`, `moodfish-handoff-2026-12-01.md`) untouched.
+
+---
+
 ## Engine updater fix: busy rule in Python and safe pruning (9 Dec 2026)
 
 **State:** done, committed on `milestone-1-core-engine` (`344c8b5` plus this report), and pushed to `origin milestone-1-core-engine` only (never pushed into `main`). Nothing is left running and Windows keep-awake was released. No app folder (`X:\moodfish-play`, `X:\moodfish-next-move`, `X:\moodfish-online`), `X:\moodfish-engine` version, or frozen copy was changed.
@@ -215,118 +259,4 @@ The first version (46a490f) was built, tested and **not switched**: 8 tests fail
   - Each run first checked that no Full power game or engine job was running. Moodfish Next Move was open once; I waited until you closed it.
 - **Review timing games:** the app's 10+0 test game, the longest site game, and a 90-ply default report game. The copies are in `reports\reviews\20261205-u-timing` (git-ignored).
 
----
-
-## Fixes after milestone 3.6 (Addendum T, 5 Dec 2026)
-
-**State:** done, committed and pushed. Nothing is left running: LM Studio's model is unloaded and its server stopped.
-- `X:\moodfish-frozen-35` is refreshed. **The Moodfish app uses it by default,** so the app's Moodfish now has Addendum S (see "The app" below).
-- The site and the next-move page use frozen-l5 and are unchanged.
-
-**In short:**
-- **T1-T5 are in,** with 10 new tests. All 324 unit tests pass.
-- **The 20 reviews for you to score** are in `reports\reviews\20261205-samples-t-narrator\samples` (HTML pages, with the narrator on).
-- **The narrator failed its fact check on 16 of 102 narrations (15.7%; R9's limit is 5%),** so it has switched itself off.
-  - None failed on T3's new words. The model wrote a class word itself, used a placeholder it wasn't given, or wrote "one".
-- **T1 classes many more moves around mates,** as Lichess does.
-  - Moves with a forced mate on the board that got a class: 13 -> 81.
-  - "Walking into mate": 8 -> 49. "Missed mate": 5 -> 32.
-- **The 10+0 runs:** strength within about 50 of every aim (1720, 1116, 2311). No mate miss let the opponent mate. The deeper mate check ran out of time a little more often (default 5 -> 7, beginner 8 -> 12, strong 1 -> 2).
-- **One thing I got wrong and fixed:** my first T4 measured the time left against the 0.25 s search cap. That nearly stopped all mate misses. Details below.
-
-### What was done
-0. **Step 0: HANDOFF.md had neither the 3.6 game-review report nor Q2's time-limit report.**
-   - Their session ran out of time before writing them, and its draft wasn't saved.
-   - I rebuilt them from its commits, runs and log (the section below Addendum S).
-1. **Addendum T on main** (6003354), made in a temporary checkout. T was added to CLAUDE.md's list, and main merged into this branch.
-2. **Code** (4c3c261, bd31a1b, 1a48e4b):
-   - **T1:** Lichess's grader. Classes use uncapped scores, and Lichess's mate rules apply when either score is a forced mate. Each move's win% is the one its class uses (a mate is 100% or 0%), and key moments are ranked by it. Accuracy keeps the capped scores.
-   - **T2:** opening-list lines with "Trap" or "Mate" in the name (16 positions) name the opening but aren't book.
-   - **T3:** the fact check also fails claim words (threat, attack, defend, kingside ... opening). It allows "no one". The model's instructions list the words.
-   - **T4:** each deeper mate check gets about 1 s or what's left of the move's think time, whichever is less. With under 0.1 s left, Moodfish plays the mate.
-   - **T5:** `tools/make_openings.py` makes `data/openings.json`, from the app's list (it reproduced today's file exactly) or from Lichess's TSV files.
-   - Also: the test report now compares with the last real report run. A Maia-baseline folder had crashed the page step once.
-3. **Reviews** (`reports/addendum-t-review-comparison.md`), the same 30 games as the 3.6 run:
-
-| | 3.6 run | With T |
-|---|---|---|
-| Inaccuracies / mistakes / blunders | 149 / 60 / 166 | 189 / 79 / 178 |
-| Classed moves with a mate on the board | 13 | 81 |
-| Walking into mate / missed mate (patterns) | 8 / 5 | 49 / 32 |
-| Moodfish's own logged blunders and slips classed (catch rate) / as key moments | 13 / 9 of 25 | 15 / 9 of 25 |
-| Narrator fact-check failures | not measured | 16 of 102 (15.7%) |
-| Both sides rated as R4 says | 30 of 30 | 30 of 30 |
-
-4. **10+0 runs** (seed 20261204, 200 games each, against the Addendum S runs; `reports/addendum-t-comparison.md`; runs `reports\runs\*-t-*-10-0`):
-
-| | Default (aim 1700) | Beginner (aim 1100) | Strong (aim 2300) |
-|---|---|---|---|
-| Strength, Maia's scale (S -> T) | 1707 -> 1720 | 1069 -> 1116 | 2352 -> 2311 |
-| Deliberate mate misses (F1) | 18 -> 21 | 46 -> 55 | 8 -> 5 |
-| ...that let the opponent mate | 0 -> 0 | 0 -> 0 | 0 -> 0 |
-| Deeper check out of time (`deep_check_timeout`) | 5 -> 7 | 8 -> 12 | 1 -> 2 |
-| F1 card / mate test | pass / pass | pass -> **fail** / pass | pass / pass |
-| Clock left at the end (A11, target 20-25%) | 26% -> 27% (warn) | 33% -> 34% (warn) | 21% -> 20% (pass) |
-| Time trouble raises blunders (A11, Q1) | pass | pass | pass -> warn (4 slips) |
-| Marks (pass / warn / fail / n.a.) | 25/3/1/2 -> 27/3/0/1 | 25/2/3/1 -> 25/3/2/1 | 25/3/1/2 -> 26/4/0/1 |
-
-5. **`X:\moodfish-frozen-35`** was refreshed to 5f978cb (46 changed files), with `data\openings.json` copied in. Its own `config.toml`, data, session file and `.venv` were kept.
-   - Its tests: 320 of 324 pass. The 4 failures are the same known ones: two assume the sample book, and two are cold-start `stop` timing tests.
-   - `FROZEN.txt` is updated.
-   - The app was closed.
-
-**What passed:**
-- No crashes or illegal moves in 600 games.
-- Strength is close to every aim.
-- No mate miss let the opponent mate, and the mate test passes everywhere.
-- Every review rates both sides.
-- T1's six mate cases and the +30 -> +7 case (now an inaccuracy; with capped scores it wasn't classed) behave as specified.
-- No T3 word caused a failure.
-
-**What didn't, and what I'd fix (your call):**
-- **The narrator (15.7% failures).** It keeps writing "This was a mistake" instead of `{class_phrase}`, or uses `{clock}` or `{pattern_sentence}` when they weren't offered.
-  - *Fix:* offer every placeholder in every prompt, empty when there's nothing to say, and repeat "never name the class" in the instructions. Then reset its counts and measure again.
-  - Or keep it off: the code's plain sentences are already complete.
-  - It is off by default (the code's default for `[review.narrator] enabled` is false). The 15.7% counts belong to this run's folder only: your own reviews keep theirs in `%APPDATA%\moodfish\narrator_stats.json`.
-- **Many more small classes around mates (T1).** Moving into a mate from an already-lost position now reads "inaccuracy", and so does dropping a mate while still +10 pawns up.
-  - That is Lichess's behaviour. In lost games it adds several inaccuracies near the end. Accuracy is unchanged.
-  - Say if you'd rather not show those.
-- **Beginner's F1 card reads fail:** the find roll failed on 24.4% of mate positions, against 30.4% expected.
-  - The roll is drawn before T4's check, so T4 can't cause this, and the repeated-trials mate test passes (71.6% and 68.5% against 70%).
-  - It looks like a low run of dice (about 2.5 standard deviations). Watch it in the next run.
-- **Unchanged open items:**
-  - Default's and beginner's clocks end a little above the human 20-25% (they resign earlier since S).
-  - Strong's time-trouble check has too few slips to judge.
-  - The session checks are N3's work.
-
-### The first T runs (my mistake, fixed)
-- **What went wrong.** T4 says the check fits in "what's left of the move's think time". My first version measured that against the search's time cap. In the test report that cap is 0.25 s a move, and the earlier searches use almost all of it. So the check almost never had 0.1 s left:
-  - deliberate mate misses fell to 0, 1 and 0;
-  - the check ran out of time 27, 48 and 9 times.
-- **The fix.** Those runs are kept as `*-first-T4-budget`. I changed the budget to the move's think time on the clock. Q2 says the check comes out of that time, "so the clock never pays for the check". Without a clock, it falls back to the search time from `go`. Then I ran all three again.
-- **Your call:** if you meant the stricter reading, it is a one-line change. But then mate misses would almost never happen at the report's speed.
-
-### The app
-- **The Moodfish app's default engine is `X:\moodfish-frozen-35`.** After step 5's refresh, Moodfish in the app now:
-  - leans towards level moves in balanced positions;
-  - has a blind spot in 60% of games;
-  - misclicks about once in 700 moves.
-- **Resigning:** it sends `info string resign` when its position is hopeless. The app doesn't know that line, so it just plays on. A small app change could show "Moodfish resigns".
-- **The app's saved games** name Moodfish's level only in its name, for example "Moodfish (Beginner, about 1000 Lichess)", with no Elo tags. The review reads that correctly.
-  - The only app game saved so far is unfinished, so the review refuses it (R8).
-  - For the app job: write `[Result]` when a game ends, and optionally the `WhiteElo`/`BlackElo` tags.
-
-### Choices I made
-- **T1:**
-  - Moodfish's own first choice is still never classed, as before.
-  - Findability (R6) keeps the capped win%.
-  - Being mated already is never classed, as in Lichess.
-  - Giving mate counts as 100%.
-- **T2:** "Trap" or "Mate" anywhere in the name, case-sensitive, matches 16 positions (15 names).
-- **T3:** the word forms count too (attacks, defended, centre or center, central, files, trading ...). "No one" and "no-one" are allowed.
-- **T4:**
-  - The budget is the move's think time on the clock (above).
-  - An unfinished or skipped check is logged as `deep_check_timeout`, as before.
-- **The narrator run** used the same games as the 3.6 run, so the two can be compared. Its counts were kept in that run's own folder, not in the file your own reviews use.
-- **Every report run** first checked that no Full power game or other engine job was running and that enough memory was free (21-24 GB free, 12 games at a time).
 

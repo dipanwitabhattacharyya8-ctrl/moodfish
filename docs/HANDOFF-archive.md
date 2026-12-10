@@ -2,6 +2,121 @@
 
 Older job reports, moved here from `HANDOFF.md` on 5 Dec 2026 (Addendum U4). `HANDOFF.md` keeps the latest job's report and the three before it. Newest first.
 
+## Fixes after milestone 3.6 (Addendum T, 5 Dec 2026)
+
+**State:** done, committed and pushed. Nothing is left running: LM Studio's model is unloaded and its server stopped.
+- `X:\moodfish-frozen-35` is refreshed. **The Moodfish app uses it by default,** so the app's Moodfish now has Addendum S (see "The app" below).
+- The site and the next-move page use frozen-l5 and are unchanged.
+
+**In short:**
+- **T1-T5 are in,** with 10 new tests. All 324 unit tests pass.
+- **The 20 reviews for you to score** are in `reports\reviews\20261205-samples-t-narrator\samples` (HTML pages, with the narrator on).
+- **The narrator failed its fact check on 16 of 102 narrations (15.7%; R9's limit is 5%),** so it has switched itself off.
+  - None failed on T3's new words. The model wrote a class word itself, used a placeholder it wasn't given, or wrote "one".
+- **T1 classes many more moves around mates,** as Lichess does.
+  - Moves with a forced mate on the board that got a class: 13 -> 81.
+  - "Walking into mate": 8 -> 49. "Missed mate": 5 -> 32.
+- **The 10+0 runs:** strength within about 50 of every aim (1720, 1116, 2311). No mate miss let the opponent mate. The deeper mate check ran out of time a little more often (default 5 -> 7, beginner 8 -> 12, strong 1 -> 2).
+- **One thing I got wrong and fixed:** my first T4 measured the time left against the 0.25 s search cap. That nearly stopped all mate misses. Details below.
+
+### What was done
+0. **Step 0: HANDOFF.md had neither the 3.6 game-review report nor Q2's time-limit report.**
+   - Their session ran out of time before writing them, and its draft wasn't saved.
+   - I rebuilt them from its commits, runs and log (the section below Addendum S).
+1. **Addendum T on main** (6003354), made in a temporary checkout. T was added to CLAUDE.md's list, and main merged into this branch.
+2. **Code** (4c3c261, bd31a1b, 1a48e4b):
+   - **T1:** Lichess's grader. Classes use uncapped scores, and Lichess's mate rules apply when either score is a forced mate. Each move's win% is the one its class uses (a mate is 100% or 0%), and key moments are ranked by it. Accuracy keeps the capped scores.
+   - **T2:** opening-list lines with "Trap" or "Mate" in the name (16 positions) name the opening but aren't book.
+   - **T3:** the fact check also fails claim words (threat, attack, defend, kingside ... opening). It allows "no one". The model's instructions list the words.
+   - **T4:** each deeper mate check gets about 1 s or what's left of the move's think time, whichever is less. With under 0.1 s left, Moodfish plays the mate.
+   - **T5:** `tools/make_openings.py` makes `data/openings.json`, from the app's list (it reproduced today's file exactly) or from Lichess's TSV files.
+   - Also: the test report now compares with the last real report run. A Maia-baseline folder had crashed the page step once.
+3. **Reviews** (`reports/addendum-t-review-comparison.md`), the same 30 games as the 3.6 run:
+
+| | 3.6 run | With T |
+|---|---|---|
+| Inaccuracies / mistakes / blunders | 149 / 60 / 166 | 189 / 79 / 178 |
+| Classed moves with a mate on the board | 13 | 81 |
+| Walking into mate / missed mate (patterns) | 8 / 5 | 49 / 32 |
+| Moodfish's own logged blunders and slips classed (catch rate) / as key moments | 13 / 9 of 25 | 15 / 9 of 25 |
+| Narrator fact-check failures | not measured | 16 of 102 (15.7%) |
+| Both sides rated as R4 says | 30 of 30 | 30 of 30 |
+
+4. **10+0 runs** (seed 20261204, 200 games each, against the Addendum S runs; `reports/addendum-t-comparison.md`; runs `reports\runs\*-t-*-10-0`):
+
+| | Default (aim 1700) | Beginner (aim 1100) | Strong (aim 2300) |
+|---|---|---|---|
+| Strength, Maia's scale (S -> T) | 1707 -> 1720 | 1069 -> 1116 | 2352 -> 2311 |
+| Deliberate mate misses (F1) | 18 -> 21 | 46 -> 55 | 8 -> 5 |
+| ...that let the opponent mate | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+| Deeper check out of time (`deep_check_timeout`) | 5 -> 7 | 8 -> 12 | 1 -> 2 |
+| F1 card / mate test | pass / pass | pass -> **fail** / pass | pass / pass |
+| Clock left at the end (A11, target 20-25%) | 26% -> 27% (warn) | 33% -> 34% (warn) | 21% -> 20% (pass) |
+| Time trouble raises blunders (A11, Q1) | pass | pass | pass -> warn (4 slips) |
+| Marks (pass / warn / fail / n.a.) | 25/3/1/2 -> 27/3/0/1 | 25/2/3/1 -> 25/3/2/1 | 25/3/1/2 -> 26/4/0/1 |
+
+5. **`X:\moodfish-frozen-35`** was refreshed to 5f978cb (46 changed files), with `data\openings.json` copied in. Its own `config.toml`, data, session file and `.venv` were kept.
+   - Its tests: 320 of 324 pass. The 4 failures are the same known ones: two assume the sample book, and two are cold-start `stop` timing tests.
+   - `FROZEN.txt` is updated.
+   - The app was closed.
+
+**What passed:**
+- No crashes or illegal moves in 600 games.
+- Strength is close to every aim.
+- No mate miss let the opponent mate, and the mate test passes everywhere.
+- Every review rates both sides.
+- T1's six mate cases and the +30 -> +7 case (now an inaccuracy; with capped scores it wasn't classed) behave as specified.
+- No T3 word caused a failure.
+
+**What didn't, and what I'd fix (your call):**
+- **The narrator (15.7% failures).** It keeps writing "This was a mistake" instead of `{class_phrase}`, or uses `{clock}` or `{pattern_sentence}` when they weren't offered.
+  - *Fix:* offer every placeholder in every prompt, empty when there's nothing to say, and repeat "never name the class" in the instructions. Then reset its counts and measure again.
+  - Or keep it off: the code's plain sentences are already complete.
+  - It is off by default (the code's default for `[review.narrator] enabled` is false). The 15.7% counts belong to this run's folder only: your own reviews keep theirs in `%APPDATA%\moodfish\narrator_stats.json`.
+- **Many more small classes around mates (T1).** Moving into a mate from an already-lost position now reads "inaccuracy", and so does dropping a mate while still +10 pawns up.
+  - That is Lichess's behaviour. In lost games it adds several inaccuracies near the end. Accuracy is unchanged.
+  - Say if you'd rather not show those.
+- **Beginner's F1 card reads fail:** the find roll failed on 24.4% of mate positions, against 30.4% expected.
+  - The roll is drawn before T4's check, so T4 can't cause this, and the repeated-trials mate test passes (71.6% and 68.5% against 70%).
+  - It looks like a low run of dice (about 2.5 standard deviations). Watch it in the next run.
+- **Unchanged open items:**
+  - Default's and beginner's clocks end a little above the human 20-25% (they resign earlier since S).
+  - Strong's time-trouble check has too few slips to judge.
+  - The session checks are N3's work.
+
+### The first T runs (my mistake, fixed)
+- **What went wrong.** T4 says the check fits in "what's left of the move's think time". My first version measured that against the search's time cap. In the test report that cap is 0.25 s a move, and the earlier searches use almost all of it. So the check almost never had 0.1 s left:
+  - deliberate mate misses fell to 0, 1 and 0;
+  - the check ran out of time 27, 48 and 9 times.
+- **The fix.** Those runs are kept as `*-first-T4-budget`. I changed the budget to the move's think time on the clock. Q2 says the check comes out of that time, "so the clock never pays for the check". Without a clock, it falls back to the search time from `go`. Then I ran all three again.
+- **Your call:** if you meant the stricter reading, it is a one-line change. But then mate misses would almost never happen at the report's speed.
+
+### The app
+- **The Moodfish app's default engine is `X:\moodfish-frozen-35`.** After step 5's refresh, Moodfish in the app now:
+  - leans towards level moves in balanced positions;
+  - has a blind spot in 60% of games;
+  - misclicks about once in 700 moves.
+- **Resigning:** it sends `info string resign` when its position is hopeless. The app doesn't know that line, so it just plays on. A small app change could show "Moodfish resigns".
+- **The app's saved games** name Moodfish's level only in its name, for example "Moodfish (Beginner, about 1000 Lichess)", with no Elo tags. The review reads that correctly.
+  - The only app game saved so far is unfinished, so the review refuses it (R8).
+  - For the app job: write `[Result]` when a game ends, and optionally the `WhiteElo`/`BlackElo` tags.
+
+### Choices I made
+- **T1:**
+  - Moodfish's own first choice is still never classed, as before.
+  - Findability (R6) keeps the capped win%.
+  - Being mated already is never classed, as in Lichess.
+  - Giving mate counts as 100%.
+- **T2:** "Trap" or "Mate" anywhere in the name, case-sensitive, matches 16 positions (15 names).
+- **T3:** the word forms count too (attacks, defended, centre or center, central, files, trading ...). "No one" and "no-one" are allowed.
+- **T4:**
+  - The budget is the move's think time on the clock (above).
+  - An unfinished or skipped check is logged as `deep_check_timeout`, as before.
+- **The narrator run** used the same games as the 3.6 run, so the two can be compared. Its counts were kept in that run's own folder, not in the file your own reviews use.
+- **Every report run** first checked that no Full power game or other engine job was running and that enough memory was free (21-24 GB free, 12 games at a time).
+
+---
+
 ## Human realism (Addendum S, 5 Dec 2026)
 
 **State:** done, committed and pushed. Nothing is left running. The app, the site, the next-move page and the frozen copies were not changed.
