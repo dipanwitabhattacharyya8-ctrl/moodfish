@@ -436,6 +436,8 @@ def test_v4_stop_is_answered_even_when_the_search_is_stuck_and_the_late_answer_i
 
     e, out, _ = engine(Stuck({}))
     f = Feed(e)
+    f.send("isready")
+    out.wait_for("readyok", timeout=10)   # load blend_book.json before starting the stuck search (its 84 MB json.load holds the GIL)
     f.send("position startpos moves h2h4")
     f.send("go infinite")
     time.sleep(0.2)
