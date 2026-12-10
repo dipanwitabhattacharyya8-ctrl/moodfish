@@ -2,6 +2,65 @@
 
 Older job reports, moved here from `HANDOFF.md` on 5 Dec 2026 (Addendum U4). `HANDOFF.md` keeps the latest job's report and the three before it. Newest first.
 
+## Engine updater fix: busy rule in Python and safe pruning (9 Dec 2026)
+
+**State:** done, committed on `milestone-1-core-engine` (`344c8b5` plus this report), and pushed to `origin milestone-1-core-engine` only (never pushed into `main`). Nothing is left running and Windows keep-awake was released. No app folder (`X:\moodfish-play`, `X:\moodfish-next-move`, `X:\moodfish-online`), `X:\moodfish-engine` version, or frozen copy was changed.
+
+**In short:**
+- **Busy rule moved into `tools\update_engine.py`:** `tools\update_engine.ps1` now simply launches `tools\update_engine.py` with `-List`, `-Use`, `-Commit`, `-WaitMinutes`, and `-InstallShortcut`.
+- **Idle engines never block updates:** `find_busy()` (plus `PrivatePageCount` in `list_processes()`) waits only while Full power is loaded (`stockfish-19*.exe`, any Stockfish under `X:\moodfish-play` or `X:\moodfish-online`, or any Stockfish using 700 MB or more private memory), another update is running, a test/report/review run is going, or free memory is short (< 10 GB commit or < 4 GB RAM).
+- **Safe pruning:** pruning skips any version folder whose path matches a running process's executable path or command line, stages removals by renaming before `shutil.rmtree` so locked folders are left completely whole (never half-deleted), logs why an old folder stayed, lets the update finish, and retries on the next update.
+- **Tests:** all 29 tests in `tests\test_update_engine.py` and all 371 tests in `X:\Documentsmoodfish` pass; live `find_busy()` checks passed against an idle `moodfish.uci` instance (temp config/data/session) and a 1 GB non-19 Stockfish process.
+
+### What was done & implementation choices
+1. **`tools\update_engine.py` (`344c8b5`):**
+   - Added `FULL_POWER_BYTES = 700 * 1024 * 1024`, `_is_full_power`, `TEST_CMD_RE`, and `UPDATE_CMD_RE`; updated `list_processes()` to include `@{n='priv';e={[int64]$_.PrivatePageCount}}`.
+   - Checked `path` and `cmd` in `version_in_use_by_process()` using case- and slash-normalized boundary matching so `-FAILED` or longer commit-prefix folders do not false-match. Kept `procs=None` optional on `to_prune()` so pure unit tests stay fast without spawning PowerShell, while `prune_old_versions()` (called from `cmd_update()`) passes live `list_processes()` whenever old candidate folders exist beyond the newest 3.
+   - `remove_tree()` renames a candidate folder to `.removing-<name>-<pid>` before `shutil.rmtree(..., onerror=onerror)` and restores it if failure occurs before any entry is deleted; on Windows an open handle or working directory stops the rename before anything is removed. `prune_old_versions()` catches `(OSError, UpdateError)`, logs that it left the folder whole to retry at the next update, and lets `cmd_update()` finish cleanly (and also retries pruning on a repeat `cmd_update()` run even when today's commit is already built).
+2. **`tools\update_engine.ps1` (`344c8b5`):**
+   - Removed the embedded PowerShell `$pyBootstrap` override and restored the simple `update_engine.py` launcher with an updated header comment.
+3. **`tests\test_update_engine.py` (`344c8b5`):**
+   - Replaced the old busy-rule tests with `test_idle_app_engines_and_unrelated_processes_do_not_block` and `test_full_power_updates_tests_reports_and_reviews_block_an_update`.
+   - Added `test_pruning_skips_versions_used_by_a_running_process` and `test_locked_or_in_use_old_versions_are_left_whole_and_retried_next_update` (testing both a real open file handle inside an old version and a fake running process using another old version, confirming both remain whole and are removed on the next update once released).
+4. **Archived older report:** moved `Human realism (Addendum S, 5 Dec 2026)` to `docs\HANDOFF-archive.md` per Addendum U4.
+
+### Verification commands and output
+- Unit tests (`tests\test_update_engine.py`):
+  ```
+  > .\.venv\Scripts\python.exe -m pytest -q tests\test_update_engine.py
+  .............................                                            [100%]
+  29 passed in 4.81s
+  ```
+- Full test suite (`X:\Documentsmoodfish`):
+  ```
+  > .\.venv\Scripts\python.exe -m pytest -q
+  ........................................................................ [ 19%]
+  ........................................................................ [ 38%]
+  ........................................................................ [ 58%]
+  ........................................................................ [ 77%]
+  ........................................................................ [ 97%]
+  ...........                                                              [100%]
+  371 passed in 113.80s (0:01:53)
+  ```
+- Launcher smoke check:
+  ```
+  > powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\update_engine.ps1 -List -NoPause
+  --- 2026-12-09 23:09:40 ---
+  In use (current.txt): X:\moodfish-engine\2026-12-09-83d9d75
+    2026-12-09-83d9d75   built 2026-12-09T21:59:17   commit 83d9d75  <- in use
+    X:\moodfish-frozen-35   (the fallback)
+
+  Update finished.
+  ```
+- Direct live `find_busy()` check (`own_pid=0` so child processes are inspected, using temp `config.toml`, `data/`, and `session.json`):
+  - Idle `X:\moodfish-engine\2026-12-09-83d9d75\.venv\Scripts\python.exe -m moodfish.uci --config <tmp>\config.toml` (`moodfish.uci` 615.6 MB, Grader Stockfish 107.3 MB and 44.2 MB, `maia_sidecar.py` 1187.5 MB):
+    `FIND_BUSY_IDLE: []`
+  - `C:\Users\dipan\AppData\Local\Microsoft\WinGet\Packages\Stockfish.Stockfish_Microsoft.Winget.Source_8wekyb3d8bbwe\stockfish\stockfish-windows-x86-64-universal.exe` with `Hash = 1024` (1069.2 MB private memory):
+    `FIND_BUSY_1GB: ['Full power is loaded (stockfish-windows-x86-64-universal.exe, process 18048)']`
+  - All started processes closed cleanly afterwards (no `stockfish`, `moodfish`, or Python processes left running).
+
+---
+
 ## Milestone 4 redefined: one current engine for every app (Addendum V, 9 Dec 2026)
 
 **State:** done, committed and pushed. Nothing is left running (the keep-awake helper is stopped). `X:\moodfish-play`, `X:\moodfish-next-move`, `X:\moodfish-online` and `X:\moodfish-frozen-35` were not changed.

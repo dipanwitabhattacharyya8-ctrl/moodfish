@@ -1,3 +1,71 @@
+## Milestone 7a: higher levels, measure and try settings (Addendum Z, 10–11 Dec 2026)
+
+1. Result: done — Addendum Z committed on `main` (`2ca6f6f`, pushed to `origin/main`) and merged into `milestone-1-core-engine` (`585cd5d`); Z3 human quality yardstick (`reports\human-quality.{json,md}`), Z6 `[maia] sample_power`, Moodfish-vs-Moodfish report mode (`--opp-config`), Z3/quality-rating test report cards, `config-blended-master.toml`, re-pooled M5b Z3 runs, and all 8 M7a trial runs (A–D ladder + H2H vs `config-blended-strong.toml`, 1,600 games, 0 errors) finished and committed on `milestone-1-core-engine` (`2f83518` plus this HANDOFF commit); no tuning, no changes to existing presets or `reports\human-baseline.*`, and no engine update; nothing left running and Windows keep-awake released.
+
+2. Changes:
+- `BUILD_BRIEF.md`, `CLAUDE.md` (`2ca6f6f` on `main`, merged via `585cd5d`): appended `## Addendum Z: milestone 7, higher levels (10 Dec 2026)` (`Z1`–`Z6`) marked decided for review and appended `Z` to `CLAUDE.md`.
+- `moodfish\config.py`, `moodfish\decide.py` (`2f83518`): implemented Z6 `[maia] sample_power = 1.0` (`<= 0` rejected in `validate()`), raising `probs.get(m, 0.0) ** sample_power` in `_decide()` when `sample_power != 1.0` before drawing candidate moves.
+- `tools\lichess_baseline.py`, `reports\human-quality.json`, `reports\human-quality.md` (`2f83518`): extended Lichess baseline with `2000` and `2500` (`master`) bands and Z3 judging (`Stockfish` depth 12/20 + `Maia-3` at band aim for both sides), `sample = 300` for `1100–2300`, up to `1,000` for `2500`, separate `10+5`/`15+10` Z3 pool when `10+0` < 500 sides, incremental `2025-09` fetching (`6` untouched shards -> `485.0 MB` extra HTTP into gitignored `X:\moodfish-downloads\lichess\2025-09-quality\` + `manifest-quality.json`), plus `2000` and `2500` game-level benchmarks. Left `reports\human-baseline.*` unchanged.
+- `moodfish\report\quality.py`, `moodfish\report\metrics.py`, `moodfish\report\pool.py`, `moodfish\report\page.py`, `moodfish\report\summary.py` (`2f83518`): added Z3 calm/time-trouble summaries, fallback shares (`maia_list`, `stockfish_best`), human-curve piecewise-linear `loss_150` and `mean_loss` quality ratings with end-segment extrapolation marker, information-only `"z3_quality"` card, and pooled Z3 intervals (`load_run_dir` reads `games.pgn` Round chunks for Maia-3 move-stack replay).
+- `moodfish\report\cli.py`, `moodfish\report\runner.py` (`2f83518`): added `--opp-config` Moodfish-vs-Moodfish opponent mode (`10+0` default simulated clock, alternating colours, separate opponent `SessionFile`/`Seed`/`LogFile`, equal `--movetime`, watchdog-protected `play`, `opponent resignation` / `opponent time forfeit` terminations), `head_to_head` score + 95% CI + `2235 + diff` anchored rating, and post-run `annotate_games_band_maia`.
+- `config-blended-master.toml`, `reports\m7a-results.md` (`2f83518`): added master preset candidate (`extends = 'config-blended-strong.toml'`, `base_elo = 2600`, scalar `600` cp `[veto.max_loss_cp]` across all 3 phases; temporary trial configs `config-m7a-{b,c,d}.toml` used during Step 6 and removed after) and wrote full M7a comparison report.
+- `tests\test_basics.py`, `tests\test_decide.py`, `tests\test_lichess_baseline.py`, `tests\test_report.py` (`2f83518`): added unit/integration tests for `sample_power`, `config-blended-master.toml`, 5 Lichess bands, Z3 filters/clipping/Maia-3/engine-only/interpolation/extrapolation, Moodfish H2H `build_sessions`/`metrics`, and 2-game Moodfish-vs-Moodfish end-to-end.
+- Outside git: backed up M5b pooled folders to scratch (`backup-m5b-pooled-before-m7a\`) and re-pooled `reports\runs\pooled-{beginner,default,strong}-m5b\` with Z3 measures (no new games); generated 8 M7a runs (`reports\runs\2026121*-m7a-*-{ladder,h2h}\`).
+- `docs\HANDOFF-archive.md`, `HANDOFF.md`: archived `Engine updater fix: busy rule in Python and safe pruning (9 Dec 2026)` and prepended this report.
+
+3. Readings and judgment calls:
+- `ply >= 17`: read as `0`-based `board.ply() >= 17` (`quality.QUALITY_MIN_PLY = 17`), consistent with `resign_min_ply = 12` (`board.ply() >= 12`) and `misclick.min_ply = 4` (`board.ply() >= 4`) in `moodfish\decide.py` and `"ply"` in `moves.jsonl`.
+- `engine_only`: counted qualifying played moves equal to Stockfish `judge_best` where Maia-3 at the band aim gives `< 0.05` (`5%`), out of all qualifying calm moves (`N`), directly matching Z5's upper-bound check on engine-only share.
+- Preset-to-band matching (`band_aim_for_config`): matched closest `{1100, 1700, 2000, 2300, 2500}` to `cfg["maia"]["base_elo"]` (`1000->1100`, `1725->1700`, `2300->2300`, `2600->2500`) rather than `base_elo + ramp["middlegame"]` because `strong` has `2300 + 100 = 2400`, which is equidistant from `2300` and `2500` whereas Z3 assigns `strong` to `2300`.
+- `2500` sub-pools & HTTP cap: kept original `2025-09\` slices and `manifest.json` intact and wrote 6 extra `2025-09` shard slices (`00001, 00013, 00024, 00037, 00048, 00060`; `485.0 MB` + `5.7 MB` shard-`00004` footer probe = `490.7 MB < 500 MB`) to `2025-09-quality\` + `manifest-quality.json`. That yielded `424` `10+0` sides + `63` `10+5`/`15+10` sides (`487` total), so `2500` `z3_10_0` and `z3_inc_extra` are shown apart and combined (`z3`, `487` sides) as the `2500` quality anchor, while game-level numbers (`clock left, resigns, premature resigns, hopeless moves, draws`) remain strictly `10+0` (`424` sides).
+- Fallback denominator & H2H rating: fallback shares divide by all played Moodfish moves (matching Z5 `"under 1% of its moves"`), also recording `weighed_moves` count/share; H2H `2235 + diff` transforms the `{1, 0.5, 0}` game-score mean and 95% `mean_interval` via `-400 * log10(1/p - 1)`.
+- `pool_runs(..., annotate_maia=False)` default (`True` via `tools\pool_runs.py` CLI): avoids invoking Maia sidecars on existing synthetic unit tests while always annotating real run directories.
+- Trial variants (`B`, `C`, `D`): run via temporary configs removed after Step 6 so only requested `config-blended-master.toml` remains tracked.
+
+4. Test changes:
+- Added `test_z6_sample_power_and_master_config` (`tests\test_basics.py`), `test_z6_sample_power_sharpens_maia_sampling` (`tests\test_decide.py`), extended `test_bands_and_rated_filter` and added `test_z3_master_extra_tc_pool_and_quality_judging` (`tests\test_lichess_baseline.py`), and added `test_z3_quality_measures_interpolation_and_pool_intervals`, `test_moodfish_h2h_build_sessions_and_metrics`, and `test_moodfish_vs_moodfish_end_to_end` (`tests\test_report.py`). All 390 pre-existing tests kept unmodified.
+
+5. Evidence:
+- Active engine confirmation (Requirement 2):
+  - `X:\moodfish-engine\current.txt`: `X:\moodfish-engine\2026-12-10-b2a801b`
+  - `X:\moodfish-engine\update.log`:
+    `--- 2026-12-10 21:31:48 ---`
+    `Update: milestone-1-core-engine b2a801b -> X:\moodfish-engine`
+    `Making 2026-12-10-b2a801b from milestone-1-core-engine b2a801b (Tests: load book via isready before stuck-search stop test (frozen blend_book GIL fix))`
+    `  code: 142 files from the commit`
+    `  data: blend_book.json, style.toml, think_time.json, openings.json`
+    `  environment: making the .venv (offline, from the wheel folder)`
+    `  tests: running the suite (a few minutes)`
+    `  tests: 380 passed, 0 failed (0 known), 10 skipped`
+    `  smoke test: the engine over UCI`
+    `Switched: current.txt now names X:\moodfish-engine\2026-12-10-b2a801b`
+    `  smoke test: bestmove g1f3`
+    `Done. Apps pick up the new version the next time they start.`
+- `.\.venv\Scripts\python.exe tools\lichess_baseline.py --quality --workers 6`: exit 0 (`49m42s`), scanned `1,237,000` games across 14 slices -> wrote `reports\human-quality.json` + `reports\human-quality.md` (`1100`: `300` sides / `1,801` calm moves, `150+ 23.1%`, mean `122.5`, SF1 `36.4%`, Maia p `38.3%` / Top1 `52.5%`, EO `0.7%`; `1700`: `300` / `4,074`, `15.7%`, `79.1`, `38.6%`, `43.9%` / `56.9%`, `0.4%`; `2000`: `300` / `4,717`, `11.1%`, `58.4`, `40.7%`, `45.7%` / `58.5%`, `0.4%`; `2300`: `300` / `5,347`, `8.7%`, `47.5`, `46.1%`, `47.5%` / `59.4%`, `0.7%`; `2500` combined: `487` / `10,378`, `5.6%`, `32.3`, `49.6%`, `46.4%` / `57.5%`, `1.7%`; `2500` `10+0`-only: `424` / `8,856`, `6.1%`, `34.3`, clock `33.7%`, resign `77.0%`, prem `18.3%`, hopeless `0.48`, draws `10.1%`).
+- `.\.venv\Scripts\python.exe tools\pool_runs.py` (M5b, `--workers 6`, no new games): all 3 exit 0:
+  - `pooled-beginner-m5b`: `5,161` calm moves (`150+ 31.4%`, mean `142.1`), Q-ratings `421*` / `828*`, SF fallback `0.00%` (`0/26,342`), Maia list `0.64%`.
+  - `pooled-default-m5b`: `9,144` calm moves (`150+ 16.9%`, mean `80.8`), Q-ratings `1607` / `1676`, SF fallback `0.00%` (`0/28,428`), Maia list `0.31%`.
+  - `pooled-strong-m5b`: `13,193` calm moves (`150+ 11.6%`, mean `61.0`), Q-ratings `1973` / `1963`, SF fallback `0.00%` (`1/30,174`), Maia list `0.24%`.
+- Step 6(a) ladder runs (`--games 200 --clock 10+0 --maia-levels 2300,2500,2600 --levels 2000,2400,2800 --seed 20261220 --workers 7 --no-tests --no-mate-test`): exit 0 (`1h4m34s`, 0 errors across all 800 games):
+  - **A** (`20261210-232355-m7a-a-ladder`): Maia `2520`, SF `1868`, Q `1962 / 2033`, `150+ 11.7%`, mean `57.2`, EO `0.4%`, fallbacks `0.21%` Maia / `0.00%` SF.
+  - **B** (`20261210-233950-m7a-b-ladder`): Maia `2672`, SF `2016`, Q `2213 / 2328`, `150+ 9.4%`, mean `45.3`, EO `0.7%`, fallbacks `0.34%` / `0.00%`.
+  - **C** (`20261210-235708-m7a-c-ladder`): Maia `2810`, SF `2087`, Q `2417 / 2464`, `150+ 6.9%`, mean `35.0`, EO `0.8%`, fallbacks `0.75%` / `0.00%`.
+  - **D** (`20261211-001326-m7a-d-ladder`): Maia `2720`, SF `2100`, Q `2336 / 2376`, `150+ 8.1%`, mean `41.7`, EO `0.1%`, fallbacks `0.16%` / `0.00%`.
+- Step 6(b) H2H runs (`--games 200 --clock 10+0 --opp-config config-blended-strong.toml --seed 20261221 --workers 5 --no-tests --no-mate-test`): exit 0 (`1h23m9s`, 0 errors across all 800 games):
+  - **A** (`20261211-002850-m7a-a-h2h`): `117W-11D-72L`, score `61.3%` (`54.7%–67.8%`), `2315` (`+80`, `2268–2365`), Q `2076 / 2150`, fallbacks `0.12%` / `0.00%`.
+  - **B** (`20261211-005029-m7a-b-h2h`): `147W-11D-42L`, score `76.2%` (`70.6%–81.9%`), `2438` (`+203`, `2387–2498`), Q `2171 / 2329`, fallbacks `0.27%` / `0.00%`.
+  - **C** (`20261211-011223-m7a-c-h2h`): `164W-12D-24L`, score `85.0%` (`80.3%–89.7%`), `2536` (`+301`, `2480–2610`), Q `2415 / 2460`, fallbacks `0.43%` / `0.00%`.
+  - **D** (`20261211-013223-m7a-d-h2h`): `154W-11D-35L`, score `79.8%` (`74.4%–85.1%`), `2473` (`+238`, `2420–2538`), Q `2397 / 2407`, fallbacks `0.10%` / `0.00%`.
+- `.\.venv\Scripts\python.exe -m pytest -q` (post final edit): exit 0, `396 passed in 110.23s (0:01:50)`.
+- `sys.meta_path` pyarrow-blocked `pytest.main(['-q', 'tests/test_lichess_baseline.py'])`: exit 0, `7 passed in 1.71s`.
+- `git push origin main`: exit 0 (`ba9ad73..2ca6f6f`); `milestone-1-core-engine` pushed after this HANDOFF commit.
+
+6. Open:
+- **Closest variant (`reports\m7a-results.md`):** Variant **C** (`200` cp veto, `sample_power = 1.0`) comes closest to `2500` inside Z5 (`2536` H2H CI `2480–2610`, quality `2417/2464` ladder & `2415/2460` H2H, calm mean loss `35.0–35.4` inside Z5 `29.0–35.5`, SF Top-1 `42.7–44.5% <= 54.6%`, engine-only `0.5–0.8% <= 1.9%`, SF-best fallback `0.00% < 1%`, Maia Top-1 `58.6–60.2%` vs human `57.5%`). However, no tested variant puts all five Z3 loss metrics inside `2500` Z5 at once: C clips `300+` below `2.1%` (`1.3–1.5%`) and leaves `50+/100+/150+` above Z5, while D (`600` cp, `sample_power = 2.0`) reaches `2473` H2H (`2336–2407` Q) with all 5 loss metrics above `2500` and pushes Maia Top-1 to `72.9–75.5%`. Combining an intermediate veto (`~250–350` cp) with milder `sample_power` (`1.2–1.5`), plus checking `strong` vs `2300` (`1963–1973` Q), remains for M7b tuning.
+- Pre-existing untracked files/dirs (`chess games/`, `chesscom-export/`, `image0.jpg`, `moodfish-handoff-2026-12-01.md`) and gitignored artifacts (`reports\runs\`, `X:\moodfish-downloads\`) remain outside git.
+
+---
+
 ## Milestone 5c: close M5 (Addendum Y, 10 Dec 2026)
 
 1. Result: partly done — Addendum Y added on `main` (`ba9ad73`) and merged into `milestone-1-core-engine` (`152bf9a`); Y2–Y5 implemented and tested (`ab91628`, `b2a801b`); re-pooled M5b runs show 0 fails across all three presets with `mood`, `clean` (F3), `form`, and `session_in` passing on all 3 and `autocorr` passing on `default`/`strong` while `beginner` `autocorr` is `na` (`r = +0.1512`, 141 boundary pairs, within `2/sqrt(141) = 0.1684` chance spread without loosening `autocorr_r`/`near_zero`); `tools\update_engine.ps1 -NoPause` switched `X:\moodfish-engine\current.txt` to `X:\moodfish-engine\2026-12-10-b2a801b`; nothing left running.
@@ -121,62 +189,3 @@
 - Strength clears W7 (`±50` of aim on all presets: `default` `1660`, `beginner` `1073`, `strong` `2275`).
 - Pooled `errors` warns on `default` (`8` moves `>1.75s`, max `1.90s`) and `beginner` (`5` moves, max `1.86s`), with `0` crashes, illegal moves, or timeouts.
 - `pyarrow` (`26.0.1`) is installed in `.venv` for offline `tools\lichess_baseline.py` use; `reports\runs\` and `X:\moodfish-downloads\` stay out of git. Pre-existing untracked files in root (`image0.jpg`, `moodfish-handoff-2026-12-01.md`) untouched.
-
----
-
-## Engine updater fix: busy rule in Python and safe pruning (9 Dec 2026)
-
-**State:** done, committed on `milestone-1-core-engine` (`344c8b5` plus this report), and pushed to `origin milestone-1-core-engine` only (never pushed into `main`). Nothing is left running and Windows keep-awake was released. No app folder (`X:\moodfish-play`, `X:\moodfish-next-move`, `X:\moodfish-online`), `X:\moodfish-engine` version, or frozen copy was changed.
-
-**In short:**
-- **Busy rule moved into `tools\update_engine.py`:** `tools\update_engine.ps1` now simply launches `tools\update_engine.py` with `-List`, `-Use`, `-Commit`, `-WaitMinutes`, and `-InstallShortcut`.
-- **Idle engines never block updates:** `find_busy()` (plus `PrivatePageCount` in `list_processes()`) waits only while Full power is loaded (`stockfish-19*.exe`, any Stockfish under `X:\moodfish-play` or `X:\moodfish-online`, or any Stockfish using 700 MB or more private memory), another update is running, a test/report/review run is going, or free memory is short (< 10 GB commit or < 4 GB RAM).
-- **Safe pruning:** pruning skips any version folder whose path matches a running process's executable path or command line, stages removals by renaming before `shutil.rmtree` so locked folders are left completely whole (never half-deleted), logs why an old folder stayed, lets the update finish, and retries on the next update.
-- **Tests:** all 29 tests in `tests\test_update_engine.py` and all 371 tests in `X:\Documentsmoodfish` pass; live `find_busy()` checks passed against an idle `moodfish.uci` instance (temp config/data/session) and a 1 GB non-19 Stockfish process.
-
-### What was done & implementation choices
-1. **`tools\update_engine.py` (`344c8b5`):**
-   - Added `FULL_POWER_BYTES = 700 * 1024 * 1024`, `_is_full_power`, `TEST_CMD_RE`, and `UPDATE_CMD_RE`; updated `list_processes()` to include `@{n='priv';e={[int64]$_.PrivatePageCount}}`.
-   - Checked `path` and `cmd` in `version_in_use_by_process()` using case- and slash-normalized boundary matching so `-FAILED` or longer commit-prefix folders do not false-match. Kept `procs=None` optional on `to_prune()` so pure unit tests stay fast without spawning PowerShell, while `prune_old_versions()` (called from `cmd_update()`) passes live `list_processes()` whenever old candidate folders exist beyond the newest 3.
-   - `remove_tree()` renames a candidate folder to `.removing-<name>-<pid>` before `shutil.rmtree(..., onerror=onerror)` and restores it if failure occurs before any entry is deleted; on Windows an open handle or working directory stops the rename before anything is removed. `prune_old_versions()` catches `(OSError, UpdateError)`, logs that it left the folder whole to retry at the next update, and lets `cmd_update()` finish cleanly (and also retries pruning on a repeat `cmd_update()` run even when today's commit is already built).
-2. **`tools\update_engine.ps1` (`344c8b5`):**
-   - Removed the embedded PowerShell `$pyBootstrap` override and restored the simple `update_engine.py` launcher with an updated header comment.
-3. **`tests\test_update_engine.py` (`344c8b5`):**
-   - Replaced the old busy-rule tests with `test_idle_app_engines_and_unrelated_processes_do_not_block` and `test_full_power_updates_tests_reports_and_reviews_block_an_update`.
-   - Added `test_pruning_skips_versions_used_by_a_running_process` and `test_locked_or_in_use_old_versions_are_left_whole_and_retried_next_update` (testing both a real open file handle inside an old version and a fake running process using another old version, confirming both remain whole and are removed on the next update once released).
-4. **Archived older report:** moved `Human realism (Addendum S, 5 Dec 2026)` to `docs\HANDOFF-archive.md` per Addendum U4.
-
-### Verification commands and output
-- Unit tests (`tests\test_update_engine.py`):
-  ```
-  > .\.venv\Scripts\python.exe -m pytest -q tests\test_update_engine.py
-  .............................                                            [100%]
-  29 passed in 4.81s
-  ```
-- Full test suite (`X:\Documentsmoodfish`):
-  ```
-  > .\.venv\Scripts\python.exe -m pytest -q
-  ........................................................................ [ 19%]
-  ........................................................................ [ 38%]
-  ........................................................................ [ 58%]
-  ........................................................................ [ 77%]
-  ........................................................................ [ 97%]
-  ...........                                                              [100%]
-  371 passed in 113.80s (0:01:53)
-  ```
-- Launcher smoke check:
-  ```
-  > powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\update_engine.ps1 -List -NoPause
-  --- 2026-12-09 23:09:40 ---
-  In use (current.txt): X:\moodfish-engine\2026-12-09-83d9d75
-    2026-12-09-83d9d75   built 2026-12-09T21:59:17   commit 83d9d75  <- in use
-    X:\moodfish-frozen-35   (the fallback)
-
-  Update finished.
-  ```
-- Direct live `find_busy()` check (`own_pid=0` so child processes are inspected, using temp `config.toml`, `data/`, and `session.json`):
-  - Idle `X:\moodfish-engine\2026-12-09-83d9d75\.venv\Scripts\python.exe -m moodfish.uci --config <tmp>\config.toml` (`moodfish.uci` 615.6 MB, Grader Stockfish 107.3 MB and 44.2 MB, `maia_sidecar.py` 1187.5 MB):
-    `FIND_BUSY_IDLE: []`
-  - `C:\Users\dipan\AppData\Local\Microsoft\WinGet\Packages\Stockfish.Stockfish_Microsoft.Winget.Source_8wekyb3d8bbwe\stockfish\stockfish-windows-x86-64-universal.exe` with `Hash = 1024` (1069.2 MB private memory):
-    `FIND_BUSY_1GB: ['Full power is loaded (stockfish-windows-x86-64-universal.exe, process 18048)']`
-  - All started processes closed cleanly afterwards (no `stockfish`, `moodfish`, or Python processes left running).
