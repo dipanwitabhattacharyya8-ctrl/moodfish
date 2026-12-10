@@ -19,7 +19,7 @@ model = 'maia3-23m'       # or 'maia3-5m'; 23M answers in about 25 ms on one CPU
 checkpoint = ''           # empty = models/<model>.pt
 device = 'cpu'            # the GPU is not used for play (E2)
 threads = 1               # 1 keeps seeded games reproducible
-base_elo = 1600           # the UCI option BaseElo overrides this
+base_elo = 1725           # the UCI option BaseElo overrides this
 opponent_elo = 0          # 0 = the same as base_elo
 startup_timeout_s = 60
 move_timeout_s = 10
@@ -66,6 +66,7 @@ endgame = 500
 [session]
 state_file = ''                    # empty = %APPDATA%\moodfish\session.json (the UCI option SessionFile overrides)
 session_form_sd_elo = 100          # spread of the shared session form (L3: was 50; section 4 first allowed up to 150)
+session_blunder_scale = 1.5        # N3: -1 SD session scales per-game blunder chance (~1.5x before normalisation); +1 SD is 2/3x
 per_game_noise_elo = 20            # each game's own wobble around the session form
 warmup_games = 1                   # the first games of a session are a little worse...
 warmup_penalty_cp = 30             # ...by this much extra window, fading to 0
@@ -154,9 +155,9 @@ eval_drop_cp = 200
 # Draw-seeking: at a win% inside draw_win_pct with no forced win, moves within draw_level_cp of level weigh draw_weight times more.
 [outcome]
 resign_enabled = true
-resign_win_pct = 3.0
+resign_win_pct = 12.5
 resign_moves = 2
-resign_chance = 0.85
+resign_chance = 0.68
 resign_min_ply = 12
 draw_win_pct = [40.0, 60.0]
 draw_level_cp = 30

@@ -17,6 +17,7 @@ widen the acceptance window.
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import sys
@@ -34,6 +35,16 @@ def default_state_path() -> Path:
     else:
         base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
     return Path(base) / "moodfish" / "session.json"
+
+
+def session_slip_multiplier(form_elo: float, sd_elo: float, scale: float) -> float:
+    """N3: normalised log-linear session slip/blunder multiplier with E[mult] == 1 over N(0, sd_elo).
+    At -1 SD (bad day), exp(+ln(scale) - 0.5*ln(scale)^2) ~ 1.5x; at +1 SD (good day), ~ 2/3x."""
+    if sd_elo <= 0 or scale <= 0 or scale == 1.0:
+        return 1.0
+    beta = math.log(scale)
+    z = form_elo / sd_elo
+    return math.exp(-beta * z - 0.5 * beta * beta)
 
 
 @dataclass
@@ -58,6 +69,7 @@ class SessionInfo:
     after_break: bool
     new_session: bool
     session_seed_hex: str
+    slip_multiplier: float = 1.0
 
     def labels(self) -> dict:
         d = asdict(self)
@@ -121,8 +133,9 @@ class SessionManager:
             warm = c["warmup_penalty_cp"] * (1.0 - (st.games - 1) / warm_games)
         self.state = st
         self._save()
+        mult = session_slip_multiplier(st.session_form_elo, c["session_form_sd_elo"], c.get("session_blunder_scale", 1.5))
         return SessionInfo(st.index, st.games, st.session_form_elo, st.fatigue_cp, warm,
-                           warm > 0, after_break, new_session, st.session_seed_hex)
+                           warm > 0, after_break, new_session, st.session_seed_hex, round(mult, 6))
 
     def touch(self) -> None:
         """Record activity (every move), so a long game never looks like a gap between games."""

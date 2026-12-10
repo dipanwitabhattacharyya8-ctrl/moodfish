@@ -579,6 +579,8 @@ class UciEngine:
             # This game's dice, on every row, so the test report can compare plan and outcome.
             "budget": self.game.mood.blunders_total,
             "form_elo": round(self.game.mood.form_elo),
+            "slip_multiplier": round(info.slip_multiplier, 4) if info else 1.0,
+            "blunder_prob": round(self.game.mood.blunder_prob, 4),
             **dict.fromkeys(PENDING_LABELS),
             **d.details,
         }

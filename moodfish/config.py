@@ -101,6 +101,7 @@ DEFAULTS: dict[str, Any] = {
     "session": {
         "state_file": "",                  # empty = %APPDATA%\moodfish\session.json
         "session_form_sd_elo": 100,
+        "session_blunder_scale": 1.5,    # N3: -1 SD bad day multiplies blunder chance (~1.5x before normalisation); +1 SD is 1/scale
         "per_game_noise_elo": 20,
         "session_length_games_mean": 6,    # generator only
         "session_length_games_sd": 2,      # generator only
@@ -361,6 +362,8 @@ def validate(cfg: dict) -> None:
         problems.append("session.recovery_after_break must be between 0 and 1")
     if s["session_gap_break_minutes"] > s["session_gap_new_minutes"]:
         problems.append("session.session_gap_break_minutes must not exceed session_gap_new_minutes")
+    if s["session_blunder_scale"] <= 0:
+        problems.append("session.session_blunder_scale must be above 0")
     if min(s["session_form_sd_elo"], s["per_game_noise_elo"], s["warmup_games"], s["warmup_penalty_cp"],
            s["fatigue_rate_cp_per_game"]) < 0:
         problems.append("session values must not be negative")

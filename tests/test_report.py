@@ -653,5 +653,26 @@ def test_w3_w4_clock_reweighting_long_think_card_and_pooling(tmp_path):
     ivs = pooled["metrics"]["intervals"]
     assert ivs["clock_left_reweighted"]["est"] == pytest.approx(0.50)
     assert ivs["thinks_over_10pct_sides"]["est"] == pytest.approx(2 / 16)
+    # X3: short games (<=60 plies, n=4 total, 2 long thinks -> 50%) weighted 0.5 + longer games (0%) weighted 0.5 -> 25%
+    assert ivs["thinks_over_10pct_reweighted"]["est"] == pytest.approx(0.25)
     assert ivs["q1_judged_150_ratio"]["lo"] is not None
     assert "Pooled Report: pooled-test" in pool.render_intervals_markdown(pooled)
+
+
+def test_n3_blunder_error_range_clusters_over_sessions():
+    # 10 sessions x 6 games = 60 games, exact 50% blundering, completely clustered by session (0% vs 100%)
+    gs = []
+    for s_idx in range(10):
+        dirty = s_idx < 5
+        for g_in in range(1, 7):
+            ms = [move(kind="blunder" if (dirty and j == 0) else "normal", loss=200 if (dirty and j == 0) else 10) for j in range(4)]
+            g = game(s_idx * 6 + g_in, ms, budget=1 if dirty else 0)
+            g["session"] = {"session_index": s_idx + 1, "game_in_session": g_in, "form_elo": -100 if dirty else 100,
+                            "slip_multiplier": 1.4 if dirty else 0.6, "after_break": False}
+            gs.append(g)
+    res = metrics.analyse(gs, CFG, META, human_baseline=None)
+    f3_card = by_id(res)["clean"]
+    assert "10 sessions" in " ".join(f3_card["details"])
+    _, se_sess, ci_sess, n_sess = metrics.session_share_stats(gs, lambda g: g["blunders"] > 0)
+    assert n_sess == 10 and se_sess > 0.12   # naive binomial SE would be ~0.065; cluster SE over 10 sessions is ~0.167
+    assert ci_sess[0] < 0.25 and ci_sess[1] > 0.75

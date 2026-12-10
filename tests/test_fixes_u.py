@@ -54,6 +54,76 @@ def test_the_fit_file_carries_the_cap(cfg, tmp_path):
     assert think_cap_share(c["timing"], fit, "rapid", 0) == 0.31496
 
 
+def test_x1_x2_banded_fit_region_fallback_and_p999_start_cap(cfg, tmp_path):
+    from moodfish.timing import think_cap_ms
+    data = {
+        "measure": "entropy",
+        "cuts": [1.0, 1.6],
+        "cells": {"book": {"mu": -5.5, "sigma": 1.0}, "middlegame-mid": {"mu": -3.2, "sigma": 1.2}},
+        "cells_by_class": {
+            "classical": {"middlegame-mid": {"mu": -3.0, "sigma": 1.0, "n": 500}},
+            "rapid-sd": {"middlegame-mid": {"mu": -3.4, "sigma": 1.1, "n": 500}},
+        },
+        "class_shift": {"classical": {"mu_shift": -0.1}, "rapid-sd": {"mu_shift": -0.2}},
+        "think_cap": {
+            "classical": {"p99_clock_share": 0.45, "n": 1000},
+            "rapid-sd": {"p99_clock_share": 0.31, "n": 1000},
+        },
+        "bands": {
+            "1100": {
+                "aim": 1100,
+                "class_sides": {"rapid-sd": 14000, "classical": 87},   # classical < 300 falls back to region!
+                "cells": {"middlegame-mid": {"mu": -4.1, "sigma": 1.2}},
+                "cells_by_class": {
+                    "rapid-sd": {"middlegame-mid": {"mu": -4.2, "sigma": 1.2, "n": 800}},
+                    "classical": {"middlegame-mid": {"mu": -9.9, "sigma": 0.1, "n": 500}},
+                },
+                "class_shift": {"rapid-sd": {"mu_shift": 0.05}, "classical": {"mu_shift": -9.0}},
+                "think_cap": {
+                    "rapid-sd": {"p999_start_share": 0.17, "n": 5000, "sides": 14000},
+                    "classical": {"p999_start_share": 0.99, "n": 5000, "sides": 87},
+                },
+            },
+            "2300": {
+                "aim": 2300,
+                "class_sides": {"rapid-sd": 1600},
+                "cells_by_class": {"rapid-sd": {"middlegame-mid": {"mu": -3.7, "sigma": 1.2, "n": 600}}},
+                "class_shift": {"rapid-sd": {"mu_shift": 0.0}},
+                "think_cap": {"rapid-sd": {"p999_start_share": 0.24, "n": 2000, "sides": 1600}},
+            },
+        },
+    }
+    (tmp_path / "tt.json").write_text(json.dumps(data), encoding="utf-8")
+    beg = dict(cfg, maia=dict(cfg["maia"], base_elo=1000), timing=dict(cfg["timing"], file="tt.json", long_think_probability=1.0))
+    fit = load_fit(beg, tmp_path)
+    assert fit["band"] == "1100"
+    assert fit["class_sources"]["rapid-sd"] == "lichess:1100"
+    assert fit["class_sources"]["classical"] == "region"
+    assert fit["cells_by_class"]["classical"]["middlegame-mid"]["mu"] == -3.0   # ignored <300 band entry, kept region!
+    # X2 cap at full clock vs low clock: 0.17 * 600s = 102s vs 0.5 * 100s = 50s
+    assert think_cap_ms(beg["timing"], fit, 600_000, 600_000, "rapid", 0) == pytest.approx(102_000)
+    assert think_cap_ms(beg["timing"], fit, 100_000, 600_000, "rapid", 0) == pytest.approx(50_000)
+    # Classical fell back to region U1 cap (0.45 * clock_ms)
+    assert think_cap_ms(beg["timing"], fit, 200_000, 600_000, "classical", 5000) == pytest.approx(90_000)
+    # No think exceeds start_ms * 0.17 in rapid-sd
+    ts = [think_ms_for(beg, fit, "middlegame-mid", 550_000, 0, False, random.Random(i), True, "rapid", start_ms=600_000)
+          for i in range(100)]
+    assert max(t.ms for t in ts) <= 102_000 + 1
+    # sigma_scale in class_shift tightens per-move variance without touching cells
+    data["bands"]["1100"]["class_shift"]["rapid-sd"]["sigma_scale"] = 0.5
+    (tmp_path / "tt.json").write_text(json.dumps(data), encoding="utf-8")
+    fit_sc = load_fit(beg, tmp_path)
+    assert fit_sc["class_sigma_scale"]["rapid-sd"] == pytest.approx(0.5)
+    ts_full = [think_ms_for(dict(beg, timing=dict(beg["timing"], long_think_probability=0.0)), fit,
+                            "middlegame-mid", 550_000, 0, False, random.Random(i), False, "rapid", start_ms=600_000).ms
+               for i in range(200)]
+    ts_half = [think_ms_for(dict(beg, timing=dict(beg["timing"], long_think_probability=0.0)), fit_sc,
+                            "middlegame-mid", 550_000, 0, False, random.Random(i), False, "rapid", start_ms=600_000).ms
+               for i in range(200)]
+    import statistics
+    assert statistics.pstdev(ts_half) < statistics.pstdev(ts_full) * 0.7
+
+
 # ----- U2 -----------------------------------------------------------------------------------------------
 
 def test_findability_engines_follow_the_main_search_and_free_memory(monkeypatch):

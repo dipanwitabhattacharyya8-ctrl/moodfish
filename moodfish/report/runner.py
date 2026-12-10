@@ -230,6 +230,8 @@ def check_session(rec: dict, spec: dict, event: dict | None, supported: bool) ->
         rec["errors"].append("the engine logged no game record")
         return
     rec["session"] = dict(event, session_length=spec.get("session_length"))
+    if event.get("slip_multiplier") is not None:
+        rec["slip_multiplier"] = event.get("slip_multiplier")
     for key, want in (("session_index", spec["session_index"]), ("game_in_session", spec["game_in_session"]),
                       ("after_break", spec["break_before"])):
         if event.get(key) != want:

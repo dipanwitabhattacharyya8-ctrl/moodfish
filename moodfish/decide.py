@@ -380,7 +380,8 @@ class _Ctx:
             return
         self.think = think_ms_for(self.cfg, self.fit, cell, self.clock.remaining_ms, self.clock.inc_ms, self.zeitnot,
                                   self.game.streams["timing"], allow_long,
-                                  clock_class(self.game.clock_start_ms, self.clock.inc_ms))
+                                  clock_class(self.game.clock_start_ms, self.clock.inc_ms),
+                                  start_ms=self.game.clock_start_ms)
 
     def finish(self, d: Decision) -> None:
         if self.timing:

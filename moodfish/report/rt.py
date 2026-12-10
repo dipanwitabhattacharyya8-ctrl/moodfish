@@ -218,47 +218,87 @@ def rt_checks(ok_games: list[dict], all_moves: list[dict], cfg: dict, meta: dict
                 "A11: the mean clock left at the end is within 10% of what the human games show for this kind of time control. "
                 "Game length matters: games against engines can be longer or shorter than the region players' games, so a miss is a warn, not a fail."))
 
-    # 3b. Long thinks over 10% of starting clock (Step 5 / W6)
+    # 3b. Long thinks over 10% of starting clock (X2-X3, length-reweighted like W4 clock card)
     timed_games = [g for g in ok_games if g.get("clock") and g.get("moves")]
     if not clock or not timed_games:
         m["think_over_10pct"] = {"games": 0}
-        checks.append(card("w6_long_think", "Thinks over 10% of starting time (W6)", "na", "No timed games with moves in this run."))
+        checks.append(card("w6_long_think", "Thinks over 10% of starting time (X2-X3)", "na", "No timed games with moves in this run."))
     else:
         start_ms = clock["initial_ms"]
         limit_ms = 0.10 * start_ms
-        sides_over = sum(1 for g in timed_games if any((x.get("think_ms") or 0) > limit_ms for x in g["moves"]))
+        over_flags = [1.0 if any((x.get("think_ms") or 0) > limit_ms for x in g["moves"]) else 0.0 for g in timed_games]
+        sides_over = int(sum(over_flags))
         n_tg = len(timed_games)
         share_over = sides_over / n_tg
         ci_over = wilson_interval(sides_over, n_tg)
+        by_bin_lt: dict[str, list[float]] = {b: [] for b in PLY_BINS}
+        for g, flag in zip(timed_games, over_flags):
+            plies = g.get("plies") if g.get("plies") is not None else len(g.get("moves") or []) * 2
+            by_bin_lt[_ply_bin(plies)].append(flag)
+        lt_bins = {
+            b: {"n": len(xs), "share": len(xs) / n_tg, "mean": _mean(xs),
+                "ci": list(wilson_interval(int(sum(xs)), len(xs))) if xs else None}
+            for b, xs in by_bin_lt.items()
+        }
+        rew_lt, rew_lt_ci = None, None
+        h_clock_lt = (human_preset or {}).get("clock_left") or {}
+        h_bins_lt = h_clock_lt.get("by_plies") or {}
+        pop_lt = [b for b in PLY_BINS if lt_bins[b]["n"] > 0 and (h_bins_lt.get(b) or {}).get("share_of_sides")]
+        if h_bins_lt and pop_lt:
+            w_tot = sum(h_bins_lt[b]["share_of_sides"] for b in pop_lt)
+            rew_lt = sum(h_bins_lt[b]["share_of_sides"] * lt_bins[b]["mean"] for b in pop_lt) / w_tot
+            var = 0.0
+            for b in pop_lt:
+                wb = h_bins_lt[b]["share_of_sides"] / w_tot
+                xs = by_bin_lt[b]
+                if len(xs) > 1:
+                    mu_b = sum(xs) / len(xs)
+                    s2 = sum((x - mu_b) ** 2 for x in xs) / (len(xs) - 1)
+                    var += (wb ** 2) * (s2 / len(xs))
+            half = 1.96 * math.sqrt(var) if var > 0 else None
+            rew_lt_ci = [max(0.0, rew_lt - half), min(1.0, rew_lt + half)] if half is not None else None
+
         move_shares = sorted(x["think_ms"] / start_ms for x in timed if start_ms > 0)
         moves_over = sum(1 for s in move_shares if s > 0.10)
         p99 = _quantile(move_shares, 0.99)
         p999 = _quantile(move_shares, 0.999)
         m["think_over_10pct"] = {
             "games": n_tg, "sides_over": sides_over, "share": share_over,
-            "ci": list(ci_over) if ci_over else None, "moves": len(move_shares), "moves_over": moves_over,
+            "ci": list(ci_over) if ci_over else None,
+            "reweighted_share": rew_lt, "reweighted_ci": rew_lt_ci, "by_plies": lt_bins,
+            "moves": len(move_shares), "moves_over": moves_over,
             "p99_share": p99, "p999_share": p999, "limit_s": limit_ms / 1000.0,
             "human": human_thinks,
+            "human_target": human_thinks.get("side_over_10pct_share") if human_thinks else None,
         }
         ht_txt = ""
+        val = rew_lt if rew_lt is not None else share_over
+        val_ci = rew_lt_ci if rew_lt_ci is not None else (list(ci_over) if ci_over else None)
         if human_thinks and human_thinks.get("side_over_10pct_share") is not None:
             hs = human_thinks["side_over_10pct_share"]
             hci = human_thinks.get("side_over_10pct_ci")
             ht_txt = f" Lichess {clock['label']} humans: {hs:.1%}" + (f" (95% CI {hci[0]:.1%} to {hci[1]:.1%})." if hci else ".")
-            overlap = ci_over and hci and ci_over[0] <= hci[1] and ci_over[1] >= hci[0]
-            st = "pass" if (abs(share_over - hs) <= 0.10 or overlap) else "warn"
+            overlap = val_ci and hci and val_ci[0] <= hci[1] and val_ci[1] >= hci[0]
+            st = "pass" if (abs(val - hs) <= 0.05 or overlap) else "warn"
         else:
             st = "pass" if sides_over == 0 else "warn"
-        ci_txt = f" (95% CI {ci_over[0]:.1%} to {ci_over[1]:.1%})" if ci_over else ""
-        head = (f"{sides_over} of {n_tg} game sides ({share_over:.1%}{ci_txt}) had a think over 10% of the start ({limit_ms / 1000:.0f} s); "
+        ci_txt = f" (95% CI {val_ci[0]:.1%} to {val_ci[1]:.1%})" if val_ci else ""
+        rate_txt = (f"{share_over:.1%} raw; {rew_lt:.1%} reweighted to the human game-length mix{ci_txt}"
+                    if rew_lt is not None else f"{share_over:.1%}{ci_txt}")
+        head = (f"{sides_over} of {n_tg} game sides ({rate_txt}) had a think over 10% of the start ({limit_ms / 1000:.0f} s); "
                 f"{moves_over} of {len(move_shares):,} moves.{ht_txt}")
         det = [f"Think as a share of starting clock: 99th percentile {p99:.1%} ({p99 * start_ms / 1000:.1f} s), "
                f"99.9th percentile {p999:.1%} ({p999 * start_ms / 1000:.1f} s)." if p99 is not None else ""]
+        if pop_lt:
+            det.append("By game length (plies): " + "; ".join(
+                f"{b}: Moodfish {lt_bins[b]['mean']:.1%} ({lt_bins[b]['n']}, {lt_bins[b]['share']:.0%}, human mix {h_bins_lt[b]['share_of_sides']:.0%})"
+                for b in pop_lt
+            ) + ".")
         if human_thinks and human_thinks.get("p99_share") is not None:
             det.append(f"Lichess ({human_thinks.get('sides', 0):,} sides): 99th pct {human_thinks['p99_share']:.1%}, "
                        f"99.9th pct {human_thinks['p999_share']:.1%}.")
-        checks.append(card("w6_long_think", "Thinks over 10% of starting time (W6)", st, head, det,
-                           "W6 / M5a measurement: share of game sides with any think over 10% of the starting clock (60 s at 10+0). W6 caps this to 0% in M5b."))
+        checks.append(card("w6_long_think", "Thinks over 10% of starting time (X2-X3)", st, head, det,
+                           "X2-X3: length-reweighted share of game sides with any think over 10% of starting clock within 5 points of Lichess (with X2 99.9th-pct cap)."))
 
     # 4. Time trouble (A11, with Q1 and W4): time-trouble moves blunder (per-game blunders plus Q1's slips) about 1.8 times as
     # often as an average move. W4 also measures the judged 150+ cp loss rate in time trouble vs other moves.

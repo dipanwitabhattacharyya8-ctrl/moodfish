@@ -1,7 +1,7 @@
 extends = 'config.toml'
 
 [maia]
-base_elo = 2200
+base_elo = 2300
 
 [mate]
 find_mate_probability = 0.95
@@ -16,4 +16,9 @@ chance_per_move = 0.15
 # carries over to the next time-trouble move, but only about 5% of carried attempts find one, so the chance comes from
 # replaying the revised Q run's time-trouble moves with that measured rate.
 [clock]
-zeitnot_slip_chance = 0.011
+zeitnot_slip_chance = 0.30
+
+[outcome]
+resign_win_pct = 11.5
+resign_moves = 2
+resign_chance = 0.78

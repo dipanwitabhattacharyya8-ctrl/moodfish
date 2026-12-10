@@ -43,7 +43,7 @@ def test_endgame_beats_opening_move_count():
 
 def test_repo_config_and_presets_load():
     base = load_config(REPO / "config.toml", required=True)
-    assert base["maia"]["base_elo"] == 1600
+    assert base["maia"]["base_elo"] == 1725   # W7 M5b shift from 1600 -> 1725
     beginner = load_config(REPO / "config-beginner.toml", required=True)
     strong = load_config(REPO / "config-strong.toml", required=True)
     assert beginner["maia"]["base_elo"] < base["maia"]["base_elo"] < strong["maia"]["base_elo"]
@@ -95,6 +95,27 @@ def test_mood_dice_distribution():
     assert set(dirty) == {1, 2}
     # Without a session, form is only the per-game noise (sd 20 Elo).
     assert all(abs(m.form_elo) < 120 for m in moods)
+
+
+def test_n3_mood_roll_scales_blunders_without_drifting_clean_share(tmp_path):
+    from moodfish.seeding import game_streams, master_seed
+    from moodfish.session import SessionInfo, SessionManager
+    cfg = load_config(REPO / "config.toml", required=True)
+    # Beginner clean_game_chance = 0.2 (p0 = 0.80) stresses truncation at p=1.0
+    beg = dict(cfg, blunders=dict(cfg["blunders"], clean_game_chance=0.2))
+    bad_info = SessionInfo(1, 1, -100.0, 0.0, 0.0, False, False, True, "00", slip_multiplier=1.38)
+    good_info = SessionInfo(2, 1, +100.0, 0.0, 0.0, False, False, True, "01", slip_multiplier=0.61)
+    master = master_seed(7)[0]
+    bad_bl = sum(Mood.roll(beg, game_streams(master, i), bad_info).blunders_total > 0 for i in range(1, 501)) / 500
+    good_bl = sum(Mood.roll(beg, game_streams(master, i), good_info).blunders_total > 0 for i in range(1, 501)) / 500
+    assert bad_bl > good_bl + 0.30
+    # Over many random sessions, mean clean share stays right at clean_game_chance (0.20)
+    rolled_clean = 0
+    for s in range(1, 1001):
+        s_master = master_seed(1000 + s)[0]
+        info = SessionManager(tmp_path / f"s{s}.json", beg["session"], lambda: 1_000_000.0).start_game(s_master)
+        rolled_clean += int(Mood.roll(beg, game_streams(s_master, 1), info).blunders_total == 0)
+    assert abs(rolled_clean / 1000 - 0.20) < 0.04
 
 
 def test_tilt_recovers_linearly():

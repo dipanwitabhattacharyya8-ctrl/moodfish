@@ -281,6 +281,17 @@ def session_checks(ok_games: list[dict]) -> tuple[list[dict], dict]:
     forms_b = [(form(a[-1]), form(b[0])) for a, b in lagged(order, 1)]
     forms_m = lagged([mean([form(g) for g in sess]) for sess in order], 1)
     blunders = [sum(g["blunders"] for g in sess) / len(sess) for sess in order]
+    mult_bl = [((g.get("slip_multiplier") if g.get("slip_multiplier") is not None else (g.get("session") or {}).get("slip_multiplier")), g["blunders"])
+               for g in games if (g.get("slip_multiplier") is not None or (g.get("session") or {}).get("slip_multiplier") is not None)]
+    r_mult = pearson([(float(mm), float(bb)) for mm, bb in mult_bl]) if mult_bl else None
+    high_m = [bb for mm, bb in mult_bl if mm >= 1.2]
+    low_m = [bb for mm, bb in mult_bl if mm <= 0.8]
+    c_in["details"].append(
+        f"N3 slip multiplier vs blunders played: r = {_r(r_mult)}"
+        + (f"; bad-day sessions (>=1.2x, n={len(high_m)}) averaged {mean(high_m):.2f} blunders vs "
+           f"{mean(low_m):.2f} on good-day sessions (<=0.8x, n={len(low_m)})"
+           if high_m and low_m else "") + "."
+    )
     c_out = chk("session_out", "Separate sessions are independent", st_out, head_out,
                 [f"The form setting across sessions: last-to-first r = {_r(pearson(forms_b))}, session means r = {_r(pearson(forms_m))} (a detail: form is drawn from each session's own seed).",
                  f"Blunders per game in consecutive sessions: r = {_r(pearson(lagged(blunders, 1)))}.",
@@ -552,12 +563,38 @@ BLUNDER_FIX = ("F2-F3: first make more fired rolls turn into blunders (glance wi
                "blunders.chance_per_move so the share of games with a blunder meets 1 - clean_game_chance. D4 keeps no catch-up.")
 
 
-def share_status(observed: float, target: float, n: int) -> str:
+def share_status(observed: float, target: float, n: int, se: float | None = None) -> str:
     diff = abs(observed - target)
     if diff <= TARGETS["share_tolerance"]:
         return "pass"
-    se = math.sqrt(max(target * (1 - target), 1e-9) / max(n, 1))
+    if se is None:
+        se = math.sqrt(max(target * (1 - target), 1e-9) / max(n, 1))
     return "warn" if diff <= 2 * se else "fail"
+
+
+def session_share_stats(games: list[dict], pred) -> tuple[float | None, float | None, tuple[float, float] | None, int]:
+    """N3: cluster-robust share, SE, and 95% CI over sessions (falling back to None SE if <2 sessions)."""
+    if not games:
+        return None, None, None, 0
+    clusters: dict[int, list[int]] = {}
+    for g in games:
+        sid = (g.get("session") or {}).get("session_index")
+        if sid is None:
+            return sum(1 for g in games if pred(g)) / len(games), None, None, 0
+        c = clusters.setdefault(int(sid), [0, 0])
+        c[0] += 1 if pred(g) else 0
+        c[1] += 1
+    S = len(clusters)
+    n_tot = sum(ns for _, ns in clusters.values())
+    p = sum(ks for ks, _ in clusters.values()) / n_tot
+    if S < 2 or n_tot <= 0:
+        return p, None, None, S
+    var = (S / ((S - 1) * n_tot * n_tot)) * sum((ks - p * ns) ** 2 for ks, ns in clusters.values())
+    se = math.sqrt(max(0.0, var))
+    if se == 0.0 and S < 5:
+        return p, None, None, S
+    ci = (max(0.0, p - 1.96 * se), min(1.0, p + 1.96 * se))
+    return p, se, ci, S
 
 
 def _mean(xs):
@@ -779,22 +816,32 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET) -> 
 
     # 4. dice
     rolled_share = rolled_clean / n if n else 0
-    st = share_status(rolled_share, clean_target, n) if n else "na"
+    _, dice_se, dice_ci, dice_sess = session_share_stats(ok_games, lambda g: (g.get("budget") or 0) == 0)
+    st = share_status(rolled_share, clean_target, n, se=dice_se) if n else "na"
+    dice_details = [f"Blunders planned per game: " + ", ".join(f"{pl(k, 'blunder')}: {pl(v, 'game')}" for k, v in sorted(rolled_dist.items()))]
+    if dice_ci is not None:
+        dice_details.append(f"N3 session-clustered 95% range over {dice_sess} sessions: {dice_ci[0]:.1%} to {dice_ci[1]:.1%}.")
     checks.append(chk("dice", "Per-game blunder dice", st,
                       f"{rolled_clean} of {n} games ({rolled_share:.0%}) rolled \"no blunders planned\"; the config asks for {clean_target:.0%}.",
-                      [f"Blunders planned per game: " + ", ".join(f"{pl(k, 'blunder')}: {pl(v, 'game')}" for k, v in sorted(rolled_dist.items()))],
-                      f"Pass if within {T['share_tolerance']:.0%} points of clean_game_chance; warn if outside that but within what luck explains for {n} games; fail otherwise.",
+                      dice_details,
+                      f"Pass if within {T['share_tolerance']:.0%} points of clean_game_chance; warn if outside that but within what luck explains"
+                      + (f" over {dice_sess} sessions;" if dice_sess >= 2 else f" for {n} games;") + " fail otherwise.",
                       fix="Check how Mood.roll draws the blunder budget." if st == "fail" else None))
 
     # 5. F3: the share of games with at least one blunder
     share = len(blundering) / n if n else 0
     target = 1 - clean_target
-    st = share_status(share, target, n) if n else "na"
+    _, f3_se, f3_ci, f3_sess = session_share_stats(ok_games, lambda g: g["blunders"] > 0)
+    st = share_status(share, target, n, se=f3_se) if n else "na"
+    f3_details = [f"{len([g for g in dirty if g['blunders']])} of {len(dirty)} games that planned blunders made at least one."] if dirty else []
+    if f3_ci is not None:
+        f3_details.append(f"N3 session-clustered 95% error range over {f3_sess} sessions: {f3_ci[0]:.1%} to {f3_ci[1]:.1%}.")
     checks.append(chk("clean", "Games with at least one blunder (F3)", st,
                       f"{len(blundering)} of {n} games ({share:.0%}) had a blunder; the target is {target:.0%} "
                       f"(1 - clean_game_chance), so {observed_clean} ({observed_clean / n if n else 0:.0%}) were blunder-free.",
-                      [f"{len([g for g in dirty if g['blunders']])} of {len(dirty)} games that planned blunders made at least one."] if dirty else [],
-                      f"F3: within {T['share_tolerance']:.0%} points of 1 - clean_game_chance (judged with luck allowed for small batches).",
+                      f3_details,
+                      f"F3: within {T['share_tolerance']:.0%} points of 1 - clean_game_chance (error range computed over "
+                      + (f"{f3_sess} sessions, N3)." if f3_sess >= 2 else "games)."),
                       fix=BLUNDER_FIX if st != "pass" else None))
 
     # 6. F3: blunders per blundering game

@@ -179,7 +179,10 @@ def section(preset: str, run, before, maia, region: dict | None, lichess: dict |
     clk_str = f"{clk_rew} (raw {clk_raw})" if clk.get("reweighted_fraction") is not None else clk_raw
     row("Clock left at the end (length-reweighted / raw, W4)", clk_str, "n/a", "n/a",
         pct(((lich or {}).get("clock_left") or {}).get("overall", {}).get("mean"), 1), "n/a", "n/a")
-    row("Game sides with a think over 10% of start (W6)", pct(lt10.get("share"), 1), "n/a", "n/a",
+    lt_raw = pct(lt10.get("share"), 1)
+    lt_rew = pct(lt10.get("reweighted_share"), 1)
+    lt_str = f"{lt_rew} (raw {lt_raw})" if lt10.get("reweighted_share") is not None else lt_raw
+    row("Game sides with a think over 10% of start (length-reweighted / raw, X2-X3)", lt_str, "n/a", "n/a",
         pct(((lich or {}).get("thinks") or {}).get("side_over_10pct_share"), 1), "n/a", "n/a")
 
     lines += ["", f"Counts: {f_all['resigned']} resignations in {f_all['losses']} losses ({f_all.get('time_losses', 0)} on time); "

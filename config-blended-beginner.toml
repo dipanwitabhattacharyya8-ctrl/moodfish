@@ -20,3 +20,8 @@ chance_per_move = 0.42
 # Beginner can't reach 1.8x this way: even a chance of 1 gives about 1.7x, so 0.5 aims at about 1.5x.
 [clock]
 zeitnot_slip_chance = 0.5
+
+[outcome]
+resign_win_pct = 13.5
+resign_moves = 2
+resign_chance = 0.54

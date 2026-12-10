@@ -36,7 +36,9 @@ import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import time
 
+REGS_DIR_GUARD = True
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
@@ -46,7 +48,8 @@ from moodfish.book import Book  # noqa: E402
 from moodfish.config import load_config  # noqa: E402
 from moodfish.maia import start_maia  # noqa: E402
 from moodfish.phase import detect_phase  # noqa: E402
-from moodfish.timing import LEVELS, complexity_value, think_ms_for, zeitnot_threshold_ms  # noqa: E402
+from moodfish.timing import LEVELS, MIN_BAND_CLASS_SIDES, complexity_value, think_ms_for, zeitnot_threshold_ms  # noqa: E402
+from tools.lichess_baseline import BANDS, extract_thinks, is_berserk, is_rated_valid, matching_bands, parse_movetext, side_clocks  # noqa: E402
 
 REGIONS = ("FRA", "BEN", "SGP", "MAS", "CHN", "KOR", "JPN")
 FUTURE_INC_MOVES = 20
@@ -209,8 +212,419 @@ def quantile(sorted_xs: list[float], q: float) -> float:
     return sorted_xs[lo] + (sorted_xs[hi] - sorted_xs[lo]) * (pos - lo)
 
 
+def parse_lichess_tc(tag: str) -> tuple[float | None, float | None]:
+    """Parse Lichess numeric `TimeControl` (`initial+inc` in seconds, e.g. `180+2`, `600+0`)."""
+    if not tag or "+" not in tag:
+        return None, None
+    a, b = tag.split("+", 1)
+    if not (a.isdigit() and b.isdigit()):
+        return None, None
+    ini, inc = float(a), float(b)
+    return (ini, inc) if ini > 0 else (None, None)
+
+
+def _lichess_side_moves(sans: list[str], clocks: list[float | None], color: str,
+                        initial: float, inc: float, lost_on_time: bool,
+                        book: Book, key_prefix: str, band: str):
+    """Build fit rows + end summary for one Lichess side, matching side_moves' model."""
+    is_w = color == "white"
+    own = side_clocks(clocks, is_w)
+    if len(own) < 10 or any(c is None for c in own) or is_berserk(own, initial):
+        return None
+    if extract_thinks(own, initial, inc) is None:
+        return None
+    b = chess.Board()
+    phase_at, book_at = [], []
+    try:
+        for u in sans:
+            mv = b.parse_san(u)
+            phase_at.append(detect_phase(b))
+            book_at.append(any(m == mv for m, _ in book.moves(b)))
+            b.push(mv)
+    except Exception:
+        return None
+
+    cls = tc_class(initial, inc) + ("-sd" if inc == 0 else "")
+    idx = [i for i in range(len(sans)) if (i % 2 == 0) == is_w]
+    uci_moves = [m.uci() for m in b.move_stack]
+    out_since = None
+    rows = []
+    for k, i in enumerate(idx):
+        if not book_at[i] and out_since is None:
+            out_since = k
+        kind = "book" if out_since is None else ("exit" if k - out_since < EXIT_MOVES else "out")
+        prev, cur = (own[k - 1] if k else None), own[k]
+        share = start_share = None
+        trouble = False
+        if prev is not None and cur is not None:
+            think = prev - cur + inc
+            effective = prev + FUTURE_INC_MOVES * inc
+            if -2 <= think <= prev + inc + 2 and effective > 0:
+                val_s = max(think, MIN_THINK_S)
+                share = val_s / effective
+                start_share = val_s / initial
+            trouble = prev < ZEITNOT_SHARE * (initial + 40 * inc)
+        rows.append({
+            "ply": i, "kind": kind, "phase": phase_at[i], "share": share,
+            "start_share": start_share, "trouble": trouble, "cls": cls,
+            "band": band, "moves": uci_moves, "key": f"{key_prefix}:{i}",
+        })
+    last = 0.0 if lost_on_time else own[-1]
+    budget = initial + inc * len(own)
+    end = {
+        "cls": cls, "band": band, "fraction": (last / budget) if budget > 0 else None,
+        "initial": initial, "inc": inc, "tc_from_tag": True,
+        "over_10pct": any((own[k - 1] - own[k] + inc) > 0.10 * initial for k in range(1, len(own))),
+    }
+    return rows, end
+
+
+def _fit_band_from_data(band_name: str, aim: int, sides_data: list[tuple[list[dict], dict]],
+                        class_sides_total: dict[str, int], play_cfg: dict, maia_rows: list[dict],
+                        all_start_shares: dict[tuple[str, str], list[float]],
+                        human_target_lt_by_cls: dict[str, float | None], seed: int) -> dict:
+    """Fit one band's complexity cuts, cells, X2 caps, and X3-calibrated shifts."""
+    timed = [r for r in maia_rows if r["share"] is not None]
+    rho = {}
+    for measure in ("top", "entropy"):
+        per, total, n_all = {}, 0.0, 0
+        for phase in ("opening", "middlegame", "endgame"):
+            sub = [r for r in timed if r["kind"] == "out" and r["phase"] == phase]
+            v = spearman([r[measure] for r in sub], [math.log(r["share"]) for r in sub])
+            per[phase] = {"rho": round(v, 4), "n": len(sub)}
+            if not math.isnan(v):
+                total += v * len(sub)
+                n_all += len(sub)
+        rho[measure] = {"within_phase_weighted": round(total / n_all, 4) if n_all else None, "per_phase": per}
+    measure = max(("top", "entropy"), key=lambda m: rho[m]["within_phase_weighted"] or -1)
+    values = sorted(r[measure] for r in maia_rows)
+    cuts = [quantile(values, 1 / 3), quantile(values, 2 / 3)]
+
+    def level(v):
+        return "low" if v < cuts[0] else "mid" if v < cuts[1] else "high"
+
+    def fit_cells(subset):
+        cells = defaultdict(list)
+        for r in subset:
+            cell = r["kind"] if r["kind"] in ("book", "exit") else f"{r['phase']}-{level(r[measure])}"
+            cells[cell].append(math.log(r["share"]))
+        fitted = {}
+        for cell, logs in sorted(cells.items()):
+            mu = sum(logs) / len(logs)
+            sd = math.sqrt(sum((x - mu) ** 2 for x in logs) / max(1, len(logs) - 1))
+            fitted[cell] = {
+                "mu": round(mu, 4), "sigma": round(sd, 4), "n": len(logs),
+                "median_share": round(math.exp(mu), 5),
+                "median_s_at_10_0_full_clock": round(600 * math.exp(mu), 2),
+                "mean_share": round(sum(math.exp(x) for x in logs) / len(logs), 5),
+            }
+        return fitted
+
+    calm = [r for r in timed if not r["trouble"]]
+    fitted = fit_cells(calm)
+    fitted_classes = [c for c in CLASSES if class_sides_total.get(c, 0) >= MIN_BAND_CLASS_SIDES]
+    by_class = {c: fit_cells([r for r in calm if r["cls"] == c]) for c in fitted_classes}
+
+    # X2: 99.9th-percentile think as a share of starting clock per class over all calm moves in the slices
+    think_cap = {}
+    all_shares: list[float] = []
+    for c in fitted_classes:
+        xs = sorted(all_start_shares.get((str(aim), c), ()))
+        if not xs:
+            xs = sorted(r["start_share"] for r in calm if r.get("start_share") is not None and r["cls"] == c)
+        all_shares.extend(xs)
+        if len(xs) >= MIN_CAP_MOVES:
+            p999 = quantile(xs, 0.999)
+            think_cap[c] = {
+                "p999_start_share": round(p999, 5),
+                "n": len(xs),
+                "sides": class_sides_total.get(c),
+                "p999_s_at_10_0": round(600 * p999, 1),
+            }
+    all_shares.sort()
+    if len(all_shares) >= MIN_CAP_MOVES:
+        p999_all = quantile(all_shares, 0.999)
+        think_cap["all"] = {
+            "p999_start_share": round(p999_all, 5),
+            "n": len(all_shares),
+            "sides": sum(class_sides_total.values()),
+            "p999_s_at_10_0": round(600 * p999_all, 1),
+        }
+
+    # Replay calibration per fitted class
+    crng = random.Random(seed)
+    shift = {}
+    base_lt = play_cfg["timing"]["long_think_probability"]
+    for c in fitted_classes:
+        cls_ends = [e for _, e in sides_data if e["cls"] == c and e["fraction"] is not None and e["initial"] and len(e["seq"]) > 5]
+        if len(cls_ends) < 50:
+            continue
+        seqs = []
+        for e in cls_ends:
+            cells_ = []
+            for r in e["seq"]:
+                if r["kind"] in ("book", "exit"):
+                    cells_.append(r["kind"])
+                    continue
+                v = r.get(measure)
+                lv = level(v) if v is not None else LEVELS[crng.randrange(3)]
+                cells_.append(f"{r['phase']}-{lv}")
+            seqs.append((cells_[1:], e["initial"], e["inc"]))
+        target = sum(e["fraction"] for e in cls_ends) / len(cls_ends)
+        table = {k: v for k, v in by_class[c].items() if v["n"] >= 200}
+
+        def sim(d: float, sc: float) -> tuple[float, float]:
+            fit_d = {
+                "cells": {k: {"mu": v["mu"] + d, "sigma": v["sigma"] * sc} for k, v in {**fitted, **table}.items()},
+                "future_increment_moves": FUTURE_INC_MOVES,
+                "think_cap_start": {k: v["p999_start_share"] for k, v in think_cap.items()},
+                "long_think_probability": base_lt,
+            }
+            out_frac, out_over = [], []
+            rr = random.Random(1)
+            for cells_, ini, inc in seqs:
+                ini_ms, inc_ms = ini * 1000.0, inc * 1000.0
+                clock, budget = ini_ms, ini_ms
+                had_over = False
+                for cell in cells_:
+                    zeit = clock < zeitnot_threshold_ms(play_cfg["clock"], ini_ms, inc_ms)
+                    t = think_ms_for(play_cfg, fit_d, cell, clock, inc_ms, zeit, rr, cell != "book",
+                                     c.removesuffix("-sd"), start_ms=ini_ms)
+                    if t.ms > 0.10 * ini_ms:
+                        had_over = True
+                    clock = clock - t.ms + inc_ms
+                    budget += inc_ms
+                out_frac.append(max(0.0, clock) / budget)
+                out_over.append(1.0 if had_over else 0.0)
+            return sum(out_frac) / len(out_frac), sum(out_over) / len(out_over)
+
+        def best_shift(sc: float) -> float:
+            lo, hi = -2.0, 2.0
+            for _ in range(18):
+                mid = (lo + hi) / 2
+                if sim(mid, sc)[0] > target:
+                    lo = mid
+                else:
+                    hi = mid
+            return (lo + hi) / 2
+
+        # Solve `sigma_scale` in [0.55, 1.0] so the single-player within-game spread matches human_target_lt
+        # (removing between-player variance from pooled Lichess draws while keeping target_end_fraction exact).
+        over_target = human_target_lt_by_cls.get(c)
+        if over_target is None:
+            over_target = sum(1 for e in cls_ends if e["over_10pct"]) / len(cls_ends)
+        sc_lo, sc_hi = 0.55, 1.00
+        d_hi = best_shift(sc_hi)
+        ef_hi, ov_hi = sim(d_hi, sc_hi)
+        if ov_hi <= over_target:
+            best_sc, best_d, end_sim, over_sim = sc_hi, d_hi, ef_hi, ov_hi
+        else:
+            d_lo = best_shift(sc_lo)
+            ef_lo, ov_lo = sim(d_lo, sc_lo)
+            if ov_lo >= over_target:
+                best_sc, best_d, end_sim, over_sim = sc_lo, d_lo, ef_lo, ov_lo
+            else:
+                best_sc, best_d, end_sim, over_sim = sc_hi, d_hi, ef_hi, ov_hi
+                for _ in range(8):
+                    sc_mid = (sc_lo + sc_hi) / 2
+                    d_mid = best_shift(sc_mid)
+                    ef_mid, ov_mid = sim(d_mid, sc_mid)
+                    best_sc, best_d, end_sim, over_sim = sc_mid, d_mid, ef_mid, ov_mid
+                    if ov_mid < over_target:
+                        sc_lo = sc_mid
+                    else:
+                        sc_hi = sc_mid
+        shift[c] = {
+            "mu_shift": round(best_d, 4),
+            "sigma_scale": round(best_sc, 4),
+            "target_end_fraction": round(target, 4),
+            "simulated_end_fraction": round(end_sim, 4),
+            "target_over_10pct": round(over_target, 4),
+            "simulated_over_10pct": round(over_sim, 4),
+            "uncalibrated_end_fraction": round(sim(0.0, best_sc)[0], 4),
+            "sides": class_sides_total[c],
+            "sampled_sides": len(cls_ends),
+        }
+        print(f"  [{band_name} {c}] total_sides={class_sides_total[c]} shift={shift[c]} lt_prob={base_lt}", flush=True)
+
+    end_fraction = {
+        c: {"mean": round(sum(e["fraction"] for _, e in sides_data if e["cls"] == c and e["fraction"] is not None) /
+                          max(1, sum(1 for _, e in sides_data if e["cls"] == c and e["fraction"] is not None)), 4),
+            "n": class_sides_total[c]}
+        for c in fitted_classes
+    }
+    band_out = {
+        "aim": aim, "measure": measure, "cuts": [round(c, 5) for c in cuts], "rho": rho,
+        "class_sides": dict(class_sides_total),
+        "fallback_to_region": [c for c in CLASSES if class_sides_total.get(c, 0) < MIN_BAND_CLASS_SIDES],
+        "cells": fitted, "cells_by_class": by_class, "class_shift": shift,
+        "end_fraction": end_fraction, "think_cap": think_cap,
+        "long_think_probability": base_lt,
+    }
+    return band_out
+
+
+def fit_lichess_bands(args) -> int:
+    import pyarrow.parquet as pq
+    started = time.time()
+    cfg = load_config(REPO / "config.toml", required=True)
+    book = Book.load(REPO / "data" / "blend_book.json", 30, 3)
+    src_dir = Path(args.lichess)
+    files = sorted(src_dir.rglob("*.parquet"))
+    if not files:
+        raise FileNotFoundError(f"No parquet files found under {src_dir}")
+
+    # Load human-baseline.json if present for side_over_10pct_share targets per TC class
+    hb_path = REPO / "reports" / "human-baseline.json"
+    hb = json.loads(hb_path.read_text(encoding="utf-8")) if hb_path.exists() else {}
+    cls_to_tc = {"rapid-sd": "10+0", "blitz-sd": "5+0", "blitz": "3+2", "rapid": "15+10"}
+    hb_lt = {
+        bname: {
+            cls: hb.get("thinks_by_tc", {}).get(tc, {}).get("by_preset", {}).get(bname, {}).get("side_over_10pct_share")
+            for cls, tc in cls_to_tc.items()
+        }
+        for bname in BANDS
+    }
+
+    rng = random.Random(args.seed)
+    class_sides_total = {str(aim): Counter() for aim in BANDS.values()}
+    reservoirs = {(str(aim), c): [] for aim in BANDS.values() for c in CLASSES}
+    all_start_shares: dict[tuple[str, str], list[float]] = defaultdict(list)
+
+    for p in files:
+        pf = pq.ParquetFile(p)
+        for rg in range(pf.num_row_groups):
+            tbl = pf.read_row_group(rg, columns=["Event", "Result", "WhiteElo", "BlackElo", "Termination", "TimeControl", "movetext"])
+            for row in tbl.to_pylist():
+                if not is_rated_valid(row):
+                    continue
+                ini, inc = parse_lichess_tc(row.get("TimeControl") or "")
+                if ini is None or inc is None:
+                    continue
+                cls = tc_class(ini, inc) + ("-sd" if inc == 0 else "")
+                if cls not in CLASSES:
+                    continue
+                we, be = row["WhiteElo"], row["BlackElo"]
+                w_bands = matching_bands(we, be)
+                b_bands = matching_bands(be, we)
+                if not w_bands and not b_bands:
+                    continue
+                sans, clocks = parse_movetext(row.get("movetext") or "")
+                if len(sans) < 20:
+                    continue
+                res, term = row["Result"], row["Termination"]
+                sides_spec = []
+                if w_bands:
+                    sides_spec.append(("white", res == "0-1" and term == "Time forfeit", w_bands))
+                if b_bands:
+                    sides_spec.append(("black", res == "1-0" and term == "Time forfeit", b_bands))
+                for color, lot, matched in sides_spec:
+                    own = side_clocks(clocks, color == "white")
+                    if len(own) < 10 or any(c is None for c in own) or is_berserk(own, ini):
+                        continue
+                    ts = extract_thinks(own, ini, inc)
+                    if ts is None:
+                        continue
+                    zt_limit = ZEITNOT_SHARE * (ini + 40 * inc)
+                    calm_shares = [max(t, MIN_THINK_S) / ini for c_prev, t in zip(own[:-1], ts) if c_prev >= zt_limit]
+                    for bname in matched:
+                        aim_k = str(BANDS[bname])
+                        class_sides_total[aim_k][cls] += 1
+                        all_start_shares[(aim_k, cls)].extend(calm_shares)
+                        k_seen = class_sides_total[aim_k][cls]
+                        item = (sans, clocks, color, ini, inc, lot, f"{p.stem}:{rg}:{k_seen}:{color}")
+                        res_list = reservoirs[(aim_k, cls)]
+                        if len(res_list) < args.games_per_class:
+                            res_list.append(item)
+                        else:
+                            j = rng.randrange(k_seen)
+                            if j < args.games_per_class:
+                                res_list[j] = item
+    print(f"Scanned {len(files)} parquets ({time.time() - started:.0f} s): { {k: dict(v) for k, v in class_sides_total.items()} }", flush=True)
+
+    # Extract move rows for classes >= MIN_BAND_CLASS_SIDES and ask Maia (cached)
+    band_sides_data = {str(aim): [] for aim in BANDS.values()}
+    band_rows = {str(aim): [] for aim in BANDS.values()}
+    all_maia_todo = []
+    cache_path = REPO / "data" / "lichess_think_time_cache.json"
+    cache = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
+
+    for aim_k, counts in class_sides_total.items():
+        for cls in CLASSES:
+            if counts[cls] < MIN_BAND_CLASS_SIDES:
+                continue
+            for sans, clocks, color, ini, inc, lot, key_p in reservoirs[(aim_k, cls)]:
+                parsed = _lichess_side_moves(sans, clocks, color, ini, inc, lot, book, key_p, aim_k)
+                if not parsed:
+                    continue
+                s_rows, end = parsed
+                for r in s_rows:
+                    r["seq_ref"] = True
+                picked_rows = [r for r in s_rows if rng.random() < args.row_share]
+                end["seq"] = s_rows
+                band_sides_data[aim_k].append((s_rows, end))
+                band_rows[aim_k].extend(picked_rows)
+                for r in picked_rows:
+                    hit = cache.get(r["key"])
+                    if hit:
+                        r["top"], r["entropy"] = hit
+                        r.pop("moves", None)
+                    else:
+                        all_maia_todo.append(r)
+
+    print(f"Queued {len(all_maia_todo):,} Lichess positions for Maia ({sum(len(v) for v in band_rows.values()):,} total moves)", flush=True)
+    local = threading.local()
+    clients, lock = [], threading.Lock()
+
+    def ask(row):
+        if not hasattr(local, "maia"):
+            local.maia = start_maia(cfg)
+            with lock:
+                clients.append(local.maia)
+        board = chess.Board()
+        for u in row["moves"][:row["ply"]]:
+            board.push_uci(u)
+        probs = local.maia.probabilities(board, REFERENCE_ELO, REFERENCE_ELO)
+        row["top"] = complexity_value(probs, "top")
+        row["entropy"] = complexity_value(probs, "entropy")
+        row.pop("moves", None)
+
+    done = 0
+    try:
+        with ThreadPoolExecutor(args.workers) as pool:
+            for _ in pool.map(ask, all_maia_todo, chunksize=64):
+                done += 1
+                if done % 20000 == 0:
+                    print(f"  Maia: {done:,}/{len(all_maia_todo):,} ({time.time() - started:.0f} s)", flush=True)
+    finally:
+        for c in clients:
+            c.close()
+        for r in all_maia_todo:
+            if "entropy" in r:
+                cache[r["key"]] = [round(r["top"], 5), round(r["entropy"], 5)]
+        cache_path.write_text(json.dumps(cache), encoding="utf-8")
+
+    # Preserve existing region baseline at top level
+    out_path = Path(args.out)
+    existing = json.loads(out_path.read_text(encoding="utf-8")) if out_path.exists() else {}
+    bands_out = {}
+    for bname, aim in BANDS.items():
+        aim_k = str(aim)
+        bands_out[aim_k] = _fit_band_from_data(
+            f"{bname}-{aim_k}", aim, band_sides_data[aim_k], dict(class_sides_total[aim_k]),
+            cfg, band_rows[aim_k], all_start_shares, hb_lt.get(bname), args.seed + aim,
+        )
+    existing["bands"] = bands_out
+    existing["lichess_built"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    existing["lichess_seconds"] = round(time.time() - started)
+    out_path.write_text(json.dumps(existing, indent=1), encoding="utf-8")
+    print(f"Wrote Lichess bands into {out_path} ({time.time() - started:.0f} s)", flush=True)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--lichess", default=None, help="folder of Lichess parquet slices (fits per band into `bands`, preserving region baseline)")
     ap.add_argument("--games-per-class", type=int, default=300,
                     help="games sampled per region and per time-control class (blitz, rapid, classical)")
     ap.add_argument("--row-share", type=float, default=0.5, help="share of each game's moves read by Maia (the slow part)")
@@ -218,6 +632,8 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=20261204)
     ap.add_argument("--out", default=str(REPO / "data" / "think_time.json"))
     args = ap.parse_args()
+    if args.lichess:
+        return fit_lichess_bands(args)
     started = time.time()
     cfg = load_config(REPO / "config.toml", required=True)
     play_cfg = cfg   # the calibration replays games with play's own think-time settings

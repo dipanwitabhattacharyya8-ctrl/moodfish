@@ -12,7 +12,7 @@ import pytest
 from conftest import REPO
 from moodfish.config import load_config
 from moodfish.seeding import master_seed
-from moodfish.session import SessionManager, default_state_path, draw_session_length
+from moodfish.session import SessionManager, default_state_path, draw_session_length, session_slip_multiplier
 
 CFG = load_config(REPO / "config.toml", required=True)["session"]
 MASTER = master_seed(5)[0]
@@ -176,3 +176,36 @@ def test_no_state_carries_over_from_one_sitting_to_the_next(tmp_path):
     r = sum((x - mx) * (y - my) for x, y in pairs) / (
         (sum((x - mx) ** 2 for x, _ in pairs) * sum((y - my) ** 2 for _, y in pairs)) ** 0.5)
     assert abs(r) < 0.1                              # independent draws from independent seeds
+
+
+def test_n3_session_slip_multiplier_is_normalised_and_aligned_with_form(tmp_path):
+    sd = CFG["session_form_sd_elo"]
+    scale = CFG["session_blunder_scale"]
+    bad = session_slip_multiplier(-sd, sd, scale)
+    good = session_slip_multiplier(+sd, sd, scale)
+    assert bad > 1.3 and 0.55 < good < 0.70 and abs((bad / good) - (scale ** 2)) < 1e-9
+    mults = [
+        SessionManager(tmp_path / f"n3_{i}.json", CFG, Clock()).start_game(master_seed(i)[0]).slip_multiplier
+        for i in range(1, 1001)
+    ]
+    assert abs(sum(mults) / len(mults) - 1.0) < 0.05
+
+
+def test_n3_clean_game_chance_bounds_hold_regardless_of_session_form():
+    from moodfish.mood import Mood
+    from moodfish.seeding import game_streams
+    from moodfish.session import SessionInfo
+
+    cfg = load_config(REPO / "config.toml", required=True)
+    info_good = SessionInfo(session_index=1, game_in_session=1, session_form_elo=250.0,
+                            fatigue_cp=0.0, warmup_cp=0.0, warmup_active=False,
+                            after_break=False, new_session=True, session_seed_hex="aa", slip_multiplier=0.5)
+    info_bad = SessionInfo(session_index=2, game_in_session=1, session_form_elo=-250.0,
+                           fatigue_cp=0.0, warmup_cp=0.0, warmup_active=False,
+                           after_break=False, new_session=True, session_seed_hex="bb", slip_multiplier=1.8)
+    c0 = dict(cfg, blunders=dict(cfg["blunders"], clean_game_chance=0.0, min=2, max=2))
+    c1 = dict(cfg, blunders=dict(cfg["blunders"], clean_game_chance=1.0, min=2, max=2))
+    m0 = Mood.roll(c0, game_streams(master_seed(1)[0], 1), info_good)
+    m1 = Mood.roll(c1, game_streams(master_seed(1)[0], 2), info_bad)
+    assert m0.blunder_prob == 1.0 and m0.blunders_total == 2
+    assert m1.blunder_prob == 0.0 and m1.blunders_total == 0

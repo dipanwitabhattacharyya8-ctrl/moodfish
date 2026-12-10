@@ -66,9 +66,10 @@ def compute_pooled_intervals(pooled_games: list[dict], results: dict, cfg: dict)
     mates = m.get("mates") or {}
     n_games = len(ok_games)
 
-    # F3
+    # F3 (N3: compute error range over sessions when >= 2 sessions present, else Wilson over games)
     blundering = sum(1 for g in ok_games if g.get("blunders", 0) > 0)
     per_bg = [float(g["blunders"]) for g in ok_games if g.get("blunders", 0) > 0]
+    f3_share, _, f3_sess_ci, f3_sessions = metrics.session_share_stats(ok_games, lambda g: g.get("blunders", 0) > 0)
 
     # Q1 logged + judged
     judged = [x for x in all_moves if x.get("kind") in metrics.JUDGED]
@@ -116,11 +117,15 @@ def compute_pooled_intervals(pooled_games: list[dict], results: dict, cfg: dict)
     lt10 = rt.get("think_over_10pct") or {}
     sess = m.get("sessions") or {}
 
+    f3_item = _ci_item(blundering / n_games if n_games else None,
+                       f3_sess_ci if f3_sess_ci is not None else wilson_interval(blundering, n_games),
+                       n=n_games, k=blundering)
+    if f3_sess_ci is not None:
+        f3_item["sessions"] = f3_sessions
     return {
         "strength_maia": m.get("strength_maia"),
         "strength_sf": m.get("strength"),
-        "f3_blunder_game_share": _ci_item(blundering / n_games if n_games else None,
-                                          wilson_interval(blundering, n_games), n=n_games, k=blundering),
+        "f3_blunder_game_share": f3_item,
         "f3_blunders_per_blundering_game": _ci_item(sum(per_bg) / len(per_bg) if per_bg else None,
                                                     mean_interval(per_bg), n=len(per_bg)),
         "f1_roll_failure_rate": _ci_item(mates.get("roll_failure_rate"), mates.get("roll_failure_ci"),
@@ -174,6 +179,8 @@ def compute_pooled_intervals(pooled_games: list[dict], results: dict, cfg: dict)
         "clock_left_reweighted": _ci_item(clk.get("reweighted_fraction"), clk.get("reweighted_ci"), n=clk.get("games")),
         "thinks_over_10pct_sides": _ci_item(lt10.get("share"), lt10.get("ci"),
                                             n=lt10.get("games"), k=lt10.get("sides_over")),
+        "thinks_over_10pct_reweighted": _ci_item(lt10.get("reweighted_share"), lt10.get("reweighted_ci"),
+                                                 n=lt10.get("games"), k=lt10.get("sides_over")),
         "unplanned_150_share": _ci_item(plain_big / len(plain) if plain else None,
                                         wilson_interval(plain_big, len(plain)), n=len(plain), k=plain_big),
         "accuracy": phase_ivs,
@@ -381,7 +388,8 @@ def render_intervals_markdown(results: dict) -> str:
     row_num("Hopeless moves at end (all losses)", "hopeless_moves_mean")
     row_pct("Clock left at end (raw)", "clock_left_raw")
     row_pct("Clock left at end (length-reweighted, W4)", "clock_left_reweighted")
-    row_pct("Game sides with think > 10% of start (W6)", "thinks_over_10pct_sides")
+    row_pct("Game sides with think > 10% of start (raw)", "thinks_over_10pct_sides")
+    row_pct("Game sides with think > 10% of start (length-reweighted, X3)", "thinks_over_10pct_reweighted")
 
     per_run = results["metrics"].get("per_run") or []
     if per_run:
