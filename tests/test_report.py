@@ -179,9 +179,12 @@ def test_form_check_needs_data_and_reads_the_correlation():
             g = game(i, [move("normal", loss=50 + sign * form // 4)] * 20)
             g["form_elo"] = form
             gs.append(g)
-        return by_id(metrics.analyse(gs, CFG, dict(META, games=30)))["form"]
-    assert batch(-1)["status"] == "pass"    # good form, less loss
-    assert batch(+1)["status"] == "fail"    # good form, more loss
+        return metrics.analyse(gs, CFG, dict(META, games=30))
+    neg, pos = batch(-1), batch(+1)
+    assert neg["metrics"]["form_r"] < -0.3 and pos["metrics"]["form_r"] > 0.3
+    # Y2: form check is information only (pass with 20+ games regardless of sign)
+    assert by_id(neg)["form"]["status"] == "pass" and by_id(pos)["form"]["status"] == "pass"
+    assert "information only" in by_id(pos)["form"]["headline"] and by_id(pos)["form"]["fix"] is None
 
 
 def test_book_moves_must_be_in_the_book():
@@ -309,11 +312,14 @@ def test_session_checks_see_shared_form():
     rng = random.Random(3)
     base = {k: rng.gauss(0, 50) for k in range(1, 31)}
     shared = _session_games(lambda k, pos: base[k] + rng.gauss(0, 10))
-    c = by_id(metrics.analyse(shared, CFG, dict(META, games=len(shared))))
-    assert c["session_in"]["status"] == "pass", c["session_in"]["headline"]
+    res_shared = metrics.analyse(shared, CFG, dict(META, games=len(shared)))
+    c = by_id(res_shared)
+    assert c["session_in"]["status"] == "pass" and res_shared["metrics"]["sessions"]["within_r"] > 0.2
     assert c["session_out"]["status"] in ("pass", "na") and "95% interval" in c["session_out"]["headline"]
     unshared = _session_games(lambda k, pos: rng.gauss(0, 50))
-    assert by_id(metrics.analyse(unshared, CFG, dict(META, games=len(unshared))))["session_in"]["status"] == "fail"
+    res_unshared = metrics.analyse(unshared, CFG, dict(META, games=len(unshared)))
+    # Y2: session_in is information only (stays pass even when within_r is near zero)
+    assert by_id(res_unshared)["session_in"]["status"] == "pass" and res_unshared["metrics"]["sessions"]["within_r"] < 0.2
     drifting = _session_games(lambda k, pos: k * 10 + rng.gauss(0, 5))   # carries over between sessions
     assert by_id(metrics.analyse(drifting, CFG, dict(META, games=len(drifting))))["session_out"]["status"] == "fail"
     old = [game(i, [move()] * 4) for i in range(1, 5)]
@@ -676,3 +682,100 @@ def test_n3_blunder_error_range_clusters_over_sessions():
     _, se_sess, ci_sess, n_sess = metrics.session_share_stats(gs, lambda g: g["blunders"] > 0)
     assert n_sess == 10 and se_sess > 0.12   # naive binomial SE would be ~0.065; cluster SE over 10 sessions is ~0.167
     assert ci_sess[0] < 0.25 and ci_sess[1] > 0.75
+
+
+def test_y2_mood_check_measures_bad_vs_good_day_blunder_rate():
+    # No logged slip multipliers -> na
+    assert by_id(metrics.analyse([game(1, [move()] * 4)], CFG, dict(META, games=1)))["mood"]["status"] == "na"
+
+    # Strict > 1.2 and < 0.8 boundaries: games at 1.2 and 0.8 are excluded from both buckets
+    def make_batch(bad_hits, bad_n, good_hits, good_n):
+        gs = []
+        idx = 1
+        for i in range(bad_n):
+            bl = [move("blunder", loss=200, budget=1)] if i < bad_hits else [move()]
+            g = game(idx, [move()] * 3 + bl, budget=1 if i < bad_hits else 0)
+            g["session"] = {"session_index": 1 + i // 4, "game_in_session": (i % 4) + 1, "form_elo": -100,
+                            "slip_multiplier": 1.35, "after_break": False}
+            g["slip_multiplier"] = 1.35
+            gs.append(g)
+            idx += 1
+        for i in range(good_n):
+            bl = [move("blunder", loss=200, budget=1)] if i < good_hits else [move()]
+            g = game(idx, [move()] * 3 + bl, budget=1 if i < good_hits else 0)
+            g["session"] = {"session_index": 100 + i // 4, "game_in_session": (i % 4) + 1, "form_elo": 100,
+                            "slip_multiplier": 0.65, "after_break": False}
+            g["slip_multiplier"] = 0.65
+            gs.append(g)
+            idx += 1
+        # Boundary games right on 1.2 and 0.8 must not enter bad or good buckets
+        for mult in (1.2, 0.8):
+            g = game(idx, [move()] * 4)
+            g["slip_multiplier"] = mult
+            gs.append(g)
+            idx += 1
+        return metrics.analyse(gs, CFG, dict(META, games=len(gs)))
+
+    few = make_batch(4, 8, 2, 12)
+    assert by_id(few)["mood"]["status"] == "na"
+    good_res = make_batch(14, 20, 4, 20)   # 70% vs 20% = 3.5x >= 1.5x
+    mood_card = by_id(good_res)["mood"]
+    assert mood_card["status"] == "pass" and "3.50x" in mood_card["headline"]
+    assert good_res["metrics"]["mood"]["bad_games"] == 20 and good_res["metrics"]["mood"]["good_games"] == 20
+    from moodfish.report import pool
+    good_res["meta"] = dict(META, games=42, run_dirs=["r1"], seeds=[1])
+    good_res["verdict"] = metrics.verdict(good_res["checks"])
+    ivs = pool.compute_pooled_intervals(good_res["games"], good_res, CFG)
+    assert ivs["mood_ratio"]["est"] == pytest.approx(3.5) and ivs["mood_ratio"]["lo"] is not None
+    assert "N3 mood: bad/good blunder ratio" in pool.render_intervals_markdown({**good_res, "metrics": {**good_res["metrics"], "intervals": ivs}})
+    flat_res = make_batch(6, 20, 5, 20)    # 30% vs 25% = 1.2x < 1.5x
+    assert by_id(flat_res)["mood"]["status"] == "fail"
+
+
+def test_y3_autocorr_counts_only_across_session_boundaries():
+    # Sessions of 6 games: strong within-session N3 clustering (100% blundering in even sessions, 0% in odd, except
+    # balanced across boundaries) produces high all-games autocorr, while cross-session pairs stay near 0.
+    gs = []
+    idx = 1
+    # Cycle session types across 40 sessions so consecutive sessions follow (0,0,1,1) -> 0 boundary corr
+    sess_types = [0, 0, 1, 1] * 10
+    for s_idx, is_bad in enumerate(sess_types, 1):
+        for g_in in range(1, 7):
+            ms = [move()] * 3 + ([move("blunder", loss=200, budget=1)] if is_bad else [move()])
+            g = game(idx, ms, budget=1 if is_bad else 0)
+            g["session"] = {"session_index": s_idx, "game_in_session": g_in, "form_elo": -100 if is_bad else 100,
+                            "after_break": False}
+            gs.append(g)
+            idx += 1
+    res_with_sess = metrics.analyse(gs, CFG, dict(META, games=len(gs)))
+    c_with = by_id(res_with_sess)["autocorr"]
+    had_row = res_with_sess["metrics"]["autocorr"]["series"][0]
+    assert had_row["pairs"] == 39 and abs(had_row["r1"]) < 0.1 and c_with["status"] == "pass"
+    # Without session labels, all 239 adjacent pairs count and strong within-session links trigger fail
+    no_sess = [{k: v for k, v in g.items() if k != "session"} for g in gs]
+    assert by_id(metrics.analyse(no_sess, CFG, dict(META, games=len(no_sess))))["autocorr"]["status"] == "fail"
+
+
+def test_y4_f3_judged_on_95pct_interval():
+    # 140 sessions x 5 games = 700 games; beginner clean_game_chance=0.2 (target 80%, +/-10pp -> [70%, 90%]).
+    # Observed 485/700 = 69.3% (outside 10pp point estimate), while clustered 95% CI reaches above 70% -> pass!
+    beg_cfg = dict(CFG, blunders=dict(CFG["blunders"], clean_game_chance=0.2, max=4))
+    gs = []
+    idx = 1
+    for s_idx in range(1, 141):
+        k_bl = 5 if s_idx <= 70 else 2 if s_idx <= 115 else 3 if s_idx <= 130 else 0
+        for g_in in range(1, 6):
+            has_bl = g_in <= k_bl
+            ms = [move()] * 3 + ([move("blunder", loss=200, budget=1)] if has_bl else [move()])
+            g = game(idx, ms, budget=1 if has_bl else 0)
+            g["session"] = {"session_index": s_idx, "game_in_session": g_in, "form_elo": 0, "after_break": False}
+            gs.append(g)
+            idx += 1
+    res = metrics.analyse(gs, beg_cfg, dict(META, games=len(gs)))
+    assert by_id(res)["clean"]["status"] == "pass"
+    # Far below target even with 95% CI (200/700 = 28.6%) -> fail
+    far = []
+    for idx_f, g in enumerate(gs, 1):
+        gf = dict(g, moves=[move()] * 4 if idx_f > 200 else g["moves"])
+        far.append(gf)
+    assert by_id(metrics.analyse(far, beg_cfg, dict(META, games=len(far))))["clean"]["status"] == "fail"

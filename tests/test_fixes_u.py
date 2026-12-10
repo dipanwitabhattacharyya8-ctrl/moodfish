@@ -124,6 +124,52 @@ def test_x1_x2_banded_fit_region_fallback_and_p999_start_cap(cfg, tmp_path):
     assert statistics.pstdev(ts_half) < statistics.pstdev(ts_full) * 0.7
 
 
+def test_y5_no_think_exceeds_40pct_of_starting_clock_in_any_class(cfg, tmp_path):
+    from moodfish.timing import think_cap_ms
+    data = {
+        "measure": "entropy",
+        "cuts": [1.0, 1.6],
+        "cells": {"middlegame-mid": {"mu": -1.0, "sigma": 1.2}},
+        "cells_by_class": {"classical": {"middlegame-mid": {"mu": -0.5, "sigma": 1.2, "n": 500}}},
+        "class_shift": {"classical": {"mu_shift": 0.0}},
+        "think_cap": {"classical": {"p99_clock_share": 0.58569, "n": 5000}},
+        "bands": {
+            "1700": {
+                "aim": 1700,
+                "class_sides": {"classical": 447},
+                "cells_by_class": {"classical": {"middlegame-mid": {"mu": -0.5, "sigma": 1.2, "n": 500}}},
+                "class_shift": {"classical": {"mu_shift": 0.0}},
+                "think_cap": {"classical": {"p999_start_share": 0.82573, "n": 14308, "sides": 447}},
+            },
+            "1100": {
+                "aim": 1100,
+                "class_sides": {"classical": 72},   # < 300 sides -> falls back to region p99_clock_share 0.58569
+                "think_cap": {"classical": {"p999_start_share": 0.90, "n": 500, "sides": 72}},
+            },
+        },
+    }
+    (tmp_path / "tt.json").write_text(json.dumps(data), encoding="utf-8")
+    start_ms = 5_400_000   # 90+30 classical
+    cap_40 = 0.40 * start_ms
+
+    # 1700 classical (fitted 82.6%) capped at 40% of start_ms even when clock_ms >= start_ms
+    d_cfg = dict(cfg, maia=dict(cfg["maia"], base_elo=1600), timing=dict(cfg["timing"], file="tt.json", long_think_probability=1.0))
+    d_fit = load_fit(d_cfg, tmp_path)
+    assert think_cap_ms(d_cfg["timing"], d_fit, start_ms, start_ms, "classical", 30_000) == pytest.approx(cap_40)
+    assert think_cap_ms(d_cfg["timing"], d_fit, start_ms + 300_000, start_ms, "classical", 30_000) == pytest.approx(cap_40)
+    thinks = [think_ms_for(d_cfg, d_fit, "middlegame-mid", start_ms, 30_000, False, random.Random(i), True, "classical", start_ms=start_ms)
+              for i in range(200)]
+    assert max(t.ms for t in thinks) <= cap_40 + 1
+
+    # 1100 classical (region fallback p99_clock_share=0.58569) also capped at 40% of start_ms
+    b_cfg = dict(cfg, maia=dict(cfg["maia"], base_elo=1000), timing=dict(cfg["timing"], file="tt.json"))
+    b_fit = load_fit(b_cfg, tmp_path)
+    assert think_cap_ms(b_cfg["timing"], b_fit, start_ms, start_ms, "classical", 30_000) == pytest.approx(cap_40)
+
+    # No fit at all also capped at 40% of start_ms (not 50% max_clock_share)
+    assert think_cap_ms(cfg["timing"], load_fit(cfg, None), 600_000, 600_000, "rapid", 0) == pytest.approx(240_000)
+
+
 # ----- U2 -----------------------------------------------------------------------------------------------
 
 def test_findability_engines_follow_the_main_search_and_free_memory(monkeypatch):

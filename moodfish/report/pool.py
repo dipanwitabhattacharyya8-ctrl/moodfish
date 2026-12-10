@@ -116,6 +116,7 @@ def compute_pooled_intervals(pooled_games: list[dict], results: dict, cfg: dict)
     clk = rt.get("clock") or {}
     lt10 = rt.get("think_over_10pct") or {}
     sess = m.get("sessions") or {}
+    mood = m.get("mood") or {}
 
     f3_item = _ci_item(blundering / n_games if n_games else None,
                        f3_sess_ci if f3_sess_ci is not None else wilson_interval(blundering, n_games),
@@ -155,6 +156,11 @@ def compute_pooled_intervals(pooled_games: list[dict], results: dict, cfg: dict)
         "session_boundary_r": _ci_item(sess.get("boundary_r"), sess.get("boundary_interval"), n=sess.get("across_pairs")),
         "session_means_r": _ci_item(sess.get("means_r"), sess.get("means_interval"), n=sess.get("across_pairs")),
         "form_r": _ci_item(m.get("form_r"), metrics.fisher_interval(m.get("form_r"), n_games), n=n_games),
+        "mood_bad_share": _ci_item(mood.get("bad_rate"), mood.get("bad_ci"),
+                                   n=mood.get("bad_games"), k=mood.get("bad_blunder_games")),
+        "mood_good_share": _ci_item(mood.get("good_rate"), mood.get("good_ci"),
+                                    n=mood.get("good_games"), k=mood.get("good_blunder_games")),
+        "mood_ratio": _ci_item(mood.get("ratio"), mood.get("ratio_ci")),
         "draws_all": _ci_item(t.get("draw_share"), wilson_interval(t.get("draws", 0), n_games),
                               n=n_games, k=t.get("draws")),
         "draws_vs_maia": _ci_item(t.get("maia_draw_share"), wilson_interval(t.get("maia_draws", 0), len(maia_games)),
@@ -379,6 +385,9 @@ def render_intervals_markdown(results: dict) -> str:
     row_pct("Q1: judged 150+ cp rate outside zeitnot", "q1_other_150_rate")
     row_num("Session within-r (adjusted loss)", "session_within_r")
     row_num("Form vs loss r", "form_r")
+    row_pct("N3 mood: bad-day (>1.2x) blunder share", "mood_bad_share")
+    row_pct("N3 mood: good-day (<0.8x) blunder share", "mood_good_share")
+    row_num("N3 mood: bad/good blunder ratio", "mood_ratio")
     row_pct("Draws (all games)", "draws_all")
     row_pct("Draws vs Maia (as played)", "draws_vs_maia")
     row_pct("Draws vs Maia (S1 opponent resign, 0.85)", "draws_vs_maia_adj")

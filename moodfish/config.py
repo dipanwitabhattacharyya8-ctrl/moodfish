@@ -68,6 +68,7 @@ DEFAULTS: dict[str, Any] = {
         "long_think_probability": 0.04,
         "min_think_ms": 100,
         "max_clock_share": 0.5,          # never more than this share of the clock on one move
+        "max_start_share": 0.4,          # Y5: never more than this share of the starting clock on one move
         "cells": {
             "book": {"mu": -5.5, "sigma": 1.0},
             "exit": {"mu": -3.3, "sigma": 1.2},
@@ -349,6 +350,8 @@ def validate(cfg: dict) -> None:
         problems.append("misclick.chance_per_move must be between 0 and 1, fast_multiplier and max_per_game not negative")
     if cfg["timing"]["complexity_measure"] not in ("top", "entropy"):
         problems.append("timing.complexity_measure must be 'top' or 'entropy'")
+    if not 0.0 < cfg["timing"]["max_clock_share"] <= 1.0 or not 0.0 < cfg["timing"]["max_start_share"] <= 1.0:
+        problems.append("timing.max_clock_share and timing.max_start_share must be above 0 and at most 1")
     if cfg["selection"]["candidate_set_size"] < 1:
         problems.append("selection.candidate_set_size must be at least 1")
     if cfg["maia"]["threads"] < 1:

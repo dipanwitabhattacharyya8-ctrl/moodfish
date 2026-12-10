@@ -196,18 +196,18 @@ def think_cap_share(t: dict, fit: dict, tc_class: str | None, inc_ms: float) -> 
 
 
 def think_cap_ms(t: dict, fit: dict, clock_ms: float, start_ms: float | None, tc_class: str | None, inc_ms: float) -> float:
-    """X2 / U1: cap think time by the band's 99.9th-percentile start share (when fitted) and always <= max_clock_share * clock_ms.
-    Falls back to region U1 p99_clock_share * clock_ms when only U1 cap is present (e.g. classes < 300 sides)."""
+    """Y5 / X2 / U1: cap think time at max_start_share (0.40) of start_ms and max_clock_share (0.50) of clock_ms,
+    plus the band's 99.9th-percentile start share (when fitted) or region U1 p99_clock_share * clock_ms."""
     caps_start = fit.get("think_cap_start") or {}
     caps = fit.get("think_cap") or {}
-    max_curr = t["max_clock_share"] * clock_ms
     base_start = float(start_ms) if start_ms is not None and start_ms > 0 else clock_ms
+    cap = min(t["max_clock_share"] * clock_ms, t.get("max_start_share", 0.4) * base_start)
     for cls in ([f"{tc_class}-sd"] if inc_ms == 0 else []) + [tc_class or "", "all"]:
         if cls in caps_start:
-            return min(max_curr, float(caps_start[cls]) * base_start)
+            return min(cap, float(caps_start[cls]) * base_start)
         if cls in caps:
-            return min(t["max_clock_share"], float(caps[cls])) * clock_ms
-    return max_curr
+            return min(cap, float(caps[cls]) * clock_ms)
+    return cap
 
 
 def think_ms_for(cfg: dict, fit: dict, cell: str, clock_ms: float, inc_ms: float, zeitnot: bool,
@@ -215,7 +215,7 @@ def think_ms_for(cfg: dict, fit: dict, cell: str, clock_ms: float, inc_ms: float
                  start_ms: float | None = None) -> Think:
     """A4: think_ms = share x time left (incl. increments to come), the share drawn from the cell's log-normal.
     Long think (A4): with `long_think_probability`, the share comes from the top decile instead.
-    Cap (X2 / U1): at most the band's 99.9th-percentile share of start_ms (X2) and `max_clock_share` of clock_ms.
+    Cap (Y5 / X2 / U1): at most max_start_share (0.40) and the band's 99.9th-pct share of start_ms, plus max_clock_share of clock_ms.
     Time trouble (A3): at most `zeitnot_cap_share` of the clock, and the jitter shrinks by `zeitnot_jitter`."""
     t, k = cfg["timing"], cfg["clock"]
     by_class = fit.get("cells_by_class") or {}

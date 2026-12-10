@@ -80,6 +80,9 @@ def test_extends_loop_and_bad_values(tmp_path):
     (tmp_path / "bad.toml").write_text("[blunders]\nmin = 3\nmax = 1\n")
     with pytest.raises(ConfigError):
         load_config(tmp_path / "bad.toml", required=True)
+    (tmp_path / "bad_cap.toml").write_text("[timing]\nmax_start_share = 0.0\n")
+    with pytest.raises(ConfigError):
+        load_config(tmp_path / "bad_cap.toml", required=True)
 
 # ----- mood ---------------------------------------------------------------
 
