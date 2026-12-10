@@ -1,0 +1,1085 @@
+"""Addendum W3-W4: human baselines from rated Lichess games (CC0) on Hugging Face.
+
+    python tools/lichess_baseline.py [--dest X:\\moodfish-downloads\\lichess] [--max-mb 470] [--sample 300]
+
+Source: huggingface.co/datasets/Lichess/standard-chess-games (newest month, spread across the month).
+When whole shards fit inside the download cap, whole parquet files are fetched; when the newest month's shards
+exceed the cap (in 2025-09 every shard is ~950-1020 MB > 500 MB), contiguous row-group slices are fetched via
+HTTP Range requests across evenly spaced shards of the month so total HTTP bytes stay strictly under the cap.
+Game data stays outside git in X:\\moodfish-downloads\\lichess; only aggregates go into reports\\human-baseline.json + .md.
+
+`pyarrow` is imported lazily only when reading/writing parquet files; all metric logic runs without it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import math
+import random
+import re
+import struct
+import sys
+import time
+import urllib.request
+from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import chess
+import chess.engine
+import chess.pgn
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+
+from moodfish.config import load_config  # noqa: E402
+from moodfish.grader import find_stockfish  # noqa: E402
+from moodfish.report.cli import lower_priority  # noqa: E402
+from moodfish.report.metrics import mean_interval, wilson_interval  # noqa: E402
+from moodfish.report.runner import _cp, _popen, judge_move  # noqa: E402
+from moodfish.report.tells import win_pct  # noqa: E402
+from moodfish.timing import zeitnot_threshold_ms  # noqa: E402
+from tools.region_resign_baseline import JUDGE_DEPTH, eval_hopeless_tail  # noqa: E402
+
+HF_DATASET = "Lichess/standard-chess-games"
+HF_API = f"https://huggingface.co/api/datasets/{HF_DATASET}/tree/main"
+HF_RESOLVE = f"https://huggingface.co/datasets/{HF_DATASET}/resolve/main"
+USER_AGENT = "moodfish-lichess-baseline/1.0"
+
+BANDS = {"beginner": 1100, "default": 1700, "strong": 2300}
+BAND_HALF = 100
+OPP_HALF = 200
+TARGET_SIDES = 3000
+DEFAULT_MAX_BYTES = 470_000_000   # strictly below 500 MB (500,000,000 B) including metadata checks
+NEEDED_COLS = ["Event", "Result", "WhiteElo", "BlackElo", "UTCDate", "Termination", "TimeControl", "movetext"]
+
+THINK_TCS = {
+    "600+0": ("10+0", 600.0, 0.0),
+    "180+2": ("3+2", 180.0, 2.0),
+    "300+0": ("5+0", 300.0, 0.0),
+    "900+10": ("15+10", 900.0, 10.0),
+}
+PLY_BINS = ("<=60", "61-90", "91-120", ">120")
+DRAW_KINDS = ("repetition", "stalemate", "insufficient_material", "50_moves", "agreement")
+
+_TOK_RE = re.compile(r"\{([^}]*)\}|(\S+)")
+_CLK_RE = re.compile(r"\[%clk\s+(\d+):(\d+):(\d+(?:\.\d+)?)\]")
+_MOVE_NUM_RE = re.compile(r"^\d+\.+$")
+_RESULT_TOKS = {"1-0", "0-1", "1/2-1/2", "*"}
+_SAN_RE = re.compile(r"^(?:O-O-O|O-O|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?$")
+
+
+def default_dest() -> Path:
+    return Path(REPO.anchor) / "moodfish-downloads" / "lichess" if sys.platform == "win32" else Path.home() / "moodfish-downloads" / "lichess"
+
+
+def _require_pyarrow():
+    try:
+        import pyarrow.parquet as pq  # noqa: PLC0415
+        return pq
+    except ImportError as exc:
+        raise RuntimeError(
+            "pyarrow is required to read/download Lichess parquet files (optional extra: pip install -e .[lichess])."
+        ) from exc
+
+
+# ---------------------------------------------------------------------------------------------------- parsing & helpers
+
+def parse_clk_seconds(comment: str) -> float | None:
+    m = _CLK_RE.search(comment)
+    if not m:
+        return None
+    h, mins, sec = int(m.group(1)), int(m.group(2)), float(m.group(3))
+    return h * 3600.0 + mins * 60.0 + sec
+
+
+def parse_movetext(movetext: str) -> tuple[list[str], list[float | None]]:
+    """Extract SAN move list and per-ply clock seconds from Lichess PGN movetext."""
+    if not movetext:
+        return [], []
+    if "(" in movetext or ";" in movetext:
+        return _parse_movetext_pgn(movetext)
+    sans: list[str] = []
+    clocks: list[float | None] = []
+    for m in _TOK_RE.finditer(movetext):
+        comment, tok = m.group(1), m.group(2)
+        if comment is not None:
+            if clocks:
+                clk = parse_clk_seconds(comment)
+                if clk is not None and clocks[-1] is None:
+                    clocks[-1] = clk
+            continue
+        if tok in _RESULT_TOKS or _MOVE_NUM_RE.match(tok) or tok.startswith("$"):
+            continue
+        clean = tok.rstrip("!?")
+        if not clean:
+            continue
+        if _SAN_RE.match(clean):
+            sans.append(clean)
+            clocks.append(None)
+        else:
+            return _parse_movetext_pgn(movetext)
+    return sans, clocks
+
+
+def _parse_movetext_pgn(movetext: str) -> tuple[list[str], list[float | None]]:
+    game = chess.pgn.read_game(io.StringIO(movetext))
+    if game is None:
+        return [], []
+    sans: list[str] = []
+    clocks: list[float | None] = []
+    board = game.board()
+    for node in game.mainline():
+        sans.append(board.san(node.move))
+        clocks.append(node.clock())
+        board.push(node.move)
+    return sans, clocks
+
+
+def replay_sans(sans: list[str]) -> tuple[chess.Board, list[chess.Move]]:
+    board = chess.Board()
+    moves: list[chess.Move] = []
+    for san in sans:
+        mv = board.push_san(san)
+        moves.append(mv)
+    return board, moves
+
+
+def classify_draw(board: chess.Board) -> str:
+    """Classify a drawn game from its final position (repetition, stalemate, insufficient_material, 50_moves, agreement)."""
+    if board.is_stalemate():
+        return "stalemate"
+    if board.is_insufficient_material():
+        return "insufficient_material"
+    if board.is_repetition(3) or board.can_claim_threefold_repetition():
+        return "repetition"
+    if board.is_fifty_moves() or board.can_claim_fifty_moves():
+        return "50_moves"
+    return "agreement"
+
+
+def ply_bin(plies: int) -> str:
+    if plies <= 60:
+        return "<=60"
+    if plies <= 90:
+        return "61-90"
+    if plies <= 120:
+        return "91-120"
+    return ">120"
+
+
+def quantile(sorted_xs: list[float], q: float) -> float | None:
+    if not sorted_xs:
+        return None
+    pos = q * (len(sorted_xs) - 1)
+    lo = int(pos)
+    hi = min(lo + 1, len(sorted_xs) - 1)
+    return sorted_xs[lo] + (sorted_xs[hi] - sorted_xs[lo]) * (pos - lo)
+
+
+def ratio_ci(k1: int, n1: int, k2: int, n2: int, z: float = 1.96) -> tuple[float, float] | None:
+    """95% Katz log relative-risk CI for (k1/n1) / (k2/n2)."""
+    if min(k1, k2, n1, n2) <= 0:
+        return None
+    p1, p2 = k1 / n1, k2 / n2
+    se = math.sqrt(max(0.0, (1.0 - p1) / k1 + (1.0 - p2) / k2))
+    log_rr = math.log(p1 / p2)
+    return math.exp(log_rr - z * se), math.exp(log_rr + z * se)
+
+
+def is_rated_valid(row: dict) -> bool:
+    """Rated standard game with Termination Normal or Time forfeit and valid Elo tags."""
+    term = row.get("Termination")
+    res = row.get("Result")
+    we, be = row.get("WhiteElo"), row.get("BlackElo")
+    ev = str(row.get("Event") or "").lower()
+    if term not in ("Normal", "Time forfeit"):
+        return False
+    if res not in ("1-0", "0-1", "1/2-1/2"):
+        return False
+    if not isinstance(we, int) or not isinstance(be, int) or we <= 0 or be <= 0:
+        return False
+    if "casual" in ev or "unrated" in ev:
+        return False
+    return True
+
+
+def matching_bands(me_elo: int, opp_elo: int) -> list[str]:
+    """Bands where measured side is within +-100 of aim and opponent is within +-200 of measured side."""
+    if abs(opp_elo - me_elo) > OPP_HALF:
+        return []
+    return [name for name, aim in BANDS.items() if abs(me_elo - aim) <= BAND_HALF]
+
+
+def side_clocks(clocks: list[float | None], is_white: bool) -> list[float | None]:
+    return clocks[0::2] if is_white else clocks[1::2]
+
+
+def is_berserk(own_clocks: list[float | None], initial_s: float) -> bool:
+    first = next((c for c in own_clocks if c is not None), None)
+    return first is not None and first < 0.75 * initial_s
+
+
+def extract_thinks(own_clocks: list[float | None], initial_s: float, inc_s: float) -> list[float] | None:
+    """Think times in seconds for moves k >= 1 from %clk. Returns None if clocks are missing or berserked."""
+    if len(own_clocks) < 2 or is_berserk(own_clocks, initial_s):
+        return None
+    if any(c is None for c in own_clocks):
+        return None
+    thinks: list[float] = []
+    for k in range(1, len(own_clocks)):
+        prev, cur = own_clocks[k - 1], own_clocks[k]
+        t = prev - cur + inc_s
+        if t < -2.0 or t > prev + inc_s + 2.0:
+            return None
+        thinks.append(max(0.0, t))
+    return thinks
+
+
+def end_clock_share(own_clocks: list[float | None], initial_s: float, lost_on_time: bool) -> float | None:
+    """Clock left at game end as a share of initial_s (0.0 when flagged; last %clk otherwise)."""
+    if not own_clocks or is_berserk(own_clocks, initial_s) or initial_s <= 0:
+        return None
+    if lost_on_time:
+        return 0.0
+    last = next((c for c in reversed(own_clocks) if c is not None), None)
+    if last is None:
+        return None
+    return min(1.0, max(0.0, last / initial_s))
+
+
+# ---------------------------------------------------------------------------------------------------- aggregation (pure Python)
+
+def _summarize_values(xs: list[float]) -> dict:
+    n = len(xs)
+    if not n:
+        return {"n": 0, "mean": None, "sd": None, "ci": None}
+    mu = sum(xs) / n
+    sd = math.sqrt(sum((x - mu) ** 2 for x in xs) / (n - 1)) if n > 1 else 0.0
+    ci = mean_interval(xs)
+    return {"n": n, "mean": mu, "sd": sd, "ci": list(ci) if ci else None}
+
+
+def _summarize_thinks(think_shares: list[float], side_max_shares: list[float], initial_s: float) -> dict:
+    s = sorted(think_shares)
+    p99 = quantile(s, 0.99)
+    p999 = quantile(s, 0.999)
+    n_sides = len(side_max_shares)
+    over_sides = sum(1 for m in side_max_shares if m > 0.10)
+    n_moves = len(s)
+    over_moves = sum(1 for x in s if x > 0.10)
+    ci = wilson_interval(over_sides, n_sides)
+    return {
+        "sides": n_sides,
+        "moves": n_moves,
+        "p99_share": p99,
+        "p999_share": p999,
+        "p99_s": (p99 * initial_s) if p99 is not None else None,
+        "p999_s": (p999 * initial_s) if p999 is not None else None,
+        "sides_over_10pct": over_sides,
+        "side_over_10pct_share": (over_sides / n_sides) if n_sides else None,
+        "side_over_10pct_ci": list(ci) if ci else None,
+        "moves_over_10pct": over_moves,
+        "move_over_10pct_share": (over_moves / n_moves) if n_moves else None,
+    }
+
+
+def _process_game_record(row: dict, idx: int, bands_acc: dict, thinks_acc: dict,
+                         loss_pools: dict, side_pools: dict) -> None:
+    """Process one filtered game row into band aggregates, think-time lists, and judge pools."""
+    tc = row.get("TimeControl")
+    if tc not in THINK_TCS or not is_rated_valid(row):
+        return
+    tc_label, initial_s, inc_s = THINK_TCS[tc]
+    sans, clocks = parse_movetext(row.get("movetext") or "")
+    plies = len(sans)
+    if plies < 2:
+        return
+
+    res = row["Result"]
+    term = row["Termination"]
+    we, be = row["WhiteElo"], row["BlackElo"]
+    sides = [
+        ("white", we, be, "win" if res == "1-0" else "loss" if res == "0-1" else "draw"),
+        ("black", be, we, "win" if res == "0-1" else "loss" if res == "1-0" else "draw"),
+    ]
+
+    # Think-time stats across all 4 target time controls (overall and per band).
+    for color, me_elo, opp_elo, _ in sides:
+        own = side_clocks(clocks, color == "white")
+        ts = extract_thinks(own, initial_s, inc_s)
+        if ts:
+            shares = [t / initial_s for t in ts]
+            max_share = max(shares)
+            thinks_acc[tc_label]["overall"]["moves"].extend(shares)
+            thinks_acc[tc_label]["overall"]["side_max"].append(max_share)
+            for bname in matching_bands(me_elo, opp_elo):
+                thinks_acc[tc_label]["by_preset"][bname]["moves"].extend(shares)
+                thinks_acc[tc_label]["by_preset"][bname]["side_max"].append(max_share)
+
+    if tc != "600+0":
+        return
+
+    # 10+0 per-band aggregates: check which bands either side hits before replaying board.
+    side_bands = [(color, me_elo, opp_elo, outcome, matching_bands(me_elo, opp_elo))
+                  for color, me_elo, opp_elo, outcome in sides]
+    if not any(b for _, _, _, _, b in side_bands):
+        return
+
+    board: chess.Board | None = None
+    try:
+        board, _ = replay_sans(sans)
+    except Exception:
+        return
+    mated = (term == "Normal") and board.is_checkmate()
+    draw_kind = classify_draw(board) if res == "1/2-1/2" else None
+    pbin = ply_bin(plies)
+
+    for color, me_elo, opp_elo, outcome, matched in side_bands:
+        if not matched:
+            continue
+        own = side_clocks(clocks, color == "white")
+        end_share = end_clock_share(own, initial_s, outcome == "loss" and term == "Time forfeit")
+        loss_kind = None
+        if outcome == "loss":
+            loss_kind = "time" if term == "Time forfeit" else ("mate" if mated else "resignation")
+
+        for bname in matched:
+            acc = bands_acc[bname]
+            acc["sides"] += 1
+            acc["results"][outcome] += 1
+            acc["plies"][pbin] += 1
+            if outcome == "loss":
+                acc["losses_by_kind"][loss_kind] += 1
+                loss_pools[bname].append({
+                    "idx": idx,
+                    "loser": color,
+                    "loss_kind": loss_kind,
+                    "sans": sans,
+                })
+            elif outcome == "draw" and draw_kind:
+                acc["draws_by_kind"][draw_kind] += 1
+
+            if end_share is not None:
+                acc["clock_all"].append(end_share)
+                acc["clock_by_result"][outcome].append(end_share)
+                acc["clock_by_plies"][pbin].append(end_share)
+
+            if (len(own) == (plies + 1) // 2) if color == "white" else (len(own) == plies // 2):
+                if not is_berserk(own, initial_s) and all(c is not None for c in own):
+                    side_pools[bname].append({
+                        "idx": idx,
+                        "color": color,
+                        "sans": sans,
+                        "own_clocks": own,
+                        "initial_s": initial_s,
+                        "inc_s": inc_s,
+                    })
+
+
+def aggregate_rows(rows_iter, sample: int = 300, seed: int = 20261210, target_sides: int = TARGET_SIDES) -> dict:
+    """Aggregate game rows (dicts) into per-band 10+0 stats, think stats, and sampled judge pools."""
+    bands_acc = {
+        b: {
+            "sides": 0,
+            "results": Counter(),
+            "plies": Counter(),
+            "losses_by_kind": Counter(),
+            "draws_by_kind": Counter(),
+            "clock_all": [],
+            "clock_by_result": defaultdict(list),
+            "clock_by_plies": defaultdict(list),
+        }
+        for b in BANDS
+    }
+    thinks_acc = {
+        label: {
+            "overall": {"moves": [], "side_max": []},
+            "by_preset": {b: {"moves": [], "side_max": []} for b in BANDS},
+        }
+        for _, (label, _, _) in THINK_TCS.items()
+    }
+    loss_pools: dict[str, list[dict]] = {b: [] for b in BANDS}
+    side_pools: dict[str, list[dict]] = {b: [] for b in BANDS}
+
+    total = 0
+    for idx, row in enumerate(rows_iter):
+        total += 1
+        _process_game_record(row, idx, bands_acc, thinks_acc, loss_pools, side_pools)
+
+    rng = random.Random(seed)
+    sampled_losses = {
+        b: (pool if len(pool) <= sample else rng.sample(pool, sample))
+        for b, pool in loss_pools.items()
+    }
+    sampled_sides = {
+        b: (pool if len(pool) <= sample else rng.sample(pool, sample))
+        for b, pool in side_pools.items()
+    }
+
+    presets = {}
+    for b, aim in BANDS.items():
+        acc = bands_acc[b]
+        n_sides = acc["sides"]
+        wins = acc["results"]["win"]
+        draws = acc["results"]["draw"]
+        losses = acc["results"]["loss"]
+        lk = acc["losses_by_kind"]
+        l_mate, l_resign, l_time = lk["mate"], lk["resignation"], lk["time"]
+        l_not_time = losses - l_time
+        dk = {k: acc["draws_by_kind"][k] for k in DRAW_KINDS}
+
+        clock_total_n = len(acc["clock_all"])
+        by_plies = {}
+        for pbin in PLY_BINS:
+            s = _summarize_values(acc["clock_by_plies"][pbin])
+            s["share_of_sides"] = (s["n"] / clock_total_n) if clock_total_n else None
+            by_plies[pbin] = s
+
+        resign_all_ci = wilson_interval(l_resign, losses)
+        resign_nt_ci = wilson_interval(l_resign, l_not_time)
+        time_ci = wilson_interval(l_time, losses)
+        draw_ci = wilson_interval(draws, n_sides)
+        th_band = thinks_acc["10+0"]["by_preset"][b]
+
+        presets[b] = {
+            "aim": aim,
+            "tc": "10+0",
+            "tc_raw": "600+0",
+            "sides": n_sides,
+            "thin_note": (f"reached {n_sides} of {target_sides} target sides before hitting the download cap"
+                          if n_sides < target_sides else None),
+            "wins": wins,
+            "draws": draws,
+            "losses": losses,
+            "plies_counts": {k: acc["plies"][k] for k in PLY_BINS},
+            "losses_by_kind": {"mate": l_mate, "resignation": l_resign, "time": l_time},
+            "resign_share_all_losses": (l_resign / losses) if losses else None,
+            "resign_share_all_losses_ci": list(resign_all_ci) if resign_all_ci else None,
+            "resign_share_not_time": (l_resign / l_not_time) if l_not_time else None,
+            "resign_share_not_time_ci": list(resign_nt_ci) if resign_nt_ci else None,
+            "mate_share_of_losses": (l_mate / losses) if losses else None,
+            "time_loss_share_of_losses": (l_time / losses) if losses else None,
+            "time_loss_share_ci": list(time_ci) if time_ci else None,
+            "draw_share": (draws / n_sides) if n_sides else None,
+            "draw_share_ci": list(draw_ci) if draw_ci else None,
+            "draws_by_kind": dk,
+            "draw_shares_by_kind": {k: (dk[k] / draws) if draws else None for k in DRAW_KINDS},
+            "clock_left": {
+                "sides": clock_total_n,
+                "overall": _summarize_values(acc["clock_all"]),
+                "by_result": {r: _summarize_values(acc["clock_by_result"][r]) for r in ("win", "draw", "loss")},
+                "by_plies": by_plies,
+            },
+            "thinks": _summarize_thinks(th_band["moves"], th_band["side_max"], 600.0),
+        }
+
+    thinks_by_tc = {}
+    for _, (label, initial_s, _) in THINK_TCS.items():
+        ov = thinks_acc[label]["overall"]
+        thinks_by_tc[label] = {
+            "overall": _summarize_thinks(ov["moves"], ov["side_max"], initial_s),
+            "by_preset": {
+                b: _summarize_thinks(thinks_acc[label]["by_preset"][b]["moves"],
+                                     thinks_acc[label]["by_preset"][b]["side_max"], initial_s)
+                for b in BANDS
+            },
+        }
+
+    return {
+        "games_scanned": total,
+        "presets": presets,
+        "thinks_by_tc": thinks_by_tc,
+        "sampled_losses": sampled_losses,
+        "sampled_sides": sampled_sides,
+    }
+
+
+# ---------------------------------------------------------------------------------------------------- Stockfish judging
+
+_JUDGE = None
+
+
+_ZEITNOT_SHARE = load_config(REPO / "config.toml", required=False)["clock"]["zeitnot_share"]
+
+
+def _init_judge_worker() -> None:
+    global _JUDGE
+    lower_priority("below_normal")
+    _JUDGE = _popen(str(find_stockfish(None)))
+    _JUDGE.configure({"Threads": 1, "Hash": 64})
+
+
+def _judge_lost_game(item: dict) -> dict:
+    """Hopeless trailing moves (same logic as region_resign_baseline.py) + S1 resign eval when resigned."""
+    loser = chess.WHITE if item["loser"] == "white" else chess.BLACK
+    board = chess.Board()
+    positions: list[chess.Board] = []
+    for san in item["sans"]:
+        if board.turn == loser:
+            positions.append(board.copy(stack=False))
+        board.push_san(san)
+    tail = eval_hopeless_tail(_JUDGE, positions, loser, JUDGE_DEPTH)
+    resign_eval_cp = None
+    resign_wp = None
+    if item["loss_kind"] == "resignation":
+        resign_eval_cp = _cp(_JUDGE.analyse(board, chess.engine.Limit(depth=JUDGE_DEPTH))["score"], loser)
+        resign_wp = win_pct(resign_eval_cp)
+    return {
+        "loss_kind": item["loss_kind"],
+        "tail": tail,
+        "resign_eval_cp": resign_eval_cp,
+        "resign_win_pct": resign_wp,
+    }
+
+
+def _judge_side_moves(item: dict) -> dict:
+    """Judge all non-forced moves of a game side (depth 12, depth 20 on 100+ cp loss) and split by zeitnot."""
+    color = chess.WHITE if item["color"] == "white" else chess.BLACK
+    thresh_s = _ZEITNOT_SHARE * (item["initial_s"] + 40.0 * item["inc_s"])
+    board = chess.Board()
+    own_idx = 0
+    zt_losses: list[int] = []
+    other_losses: list[int] = []
+    for san in item["sans"]:
+        mv = board.parse_san(san)
+        if board.turn == color:
+            clock_before = item["initial_s"] if own_idx == 0 else item["own_clocks"][own_idx - 1]
+            in_zt = clock_before < thresh_s
+            own_idx += 1
+            if board.legal_moves.count() > 1:
+                best_cp, played_cp, _, _, _ = judge_move(_JUDGE, board, mv, color, JUDGE_DEPTH)
+                loss = max(0, best_cp - played_cp)
+                if in_zt:
+                    zt_losses.append(loss)
+                else:
+                    other_losses.append(loss)
+        board.push(mv)
+    return {"zt_losses": zt_losses, "other_losses": other_losses}
+
+
+def _judge_chunk_worker(args: tuple[str, list[dict]]) -> list[dict]:
+    kind, chunk = args
+    fn = _judge_lost_game if kind == "loss" else _judge_side_moves
+    _init_judge_worker()
+    try:
+        return [fn(it) for it in chunk]
+    finally:
+        global _JUDGE
+        if _JUDGE is not None:
+            _JUDGE.quit()
+            _JUDGE = None
+
+
+def _run_judge_pool(items: list[dict], kind: str, workers: int) -> list[dict]:
+    if not items:
+        return []
+    if workers <= 1:
+        return _judge_chunk_worker((kind, items))
+    chunks = [(kind, items[k::workers]) for k in range(workers) if items[k::workers]]
+    out: list[dict] = []
+    with ProcessPoolExecutor(max_workers=len(chunks)) as pool:
+        for part in pool.map(_judge_chunk_worker, chunks):
+            out.extend(part)
+    return out
+
+
+def summarize_judged_losses(results: list[dict]) -> dict:
+    tails_all = [r["tail"] for r in results]
+    tails_res = [r["tail"] for r in results if r["loss_kind"] == "resignation"]
+    tails_mate = [r["tail"] for r in results if r["loss_kind"] == "mate"]
+    tails_time = [r["tail"] for r in results if r["loss_kind"] == "time"]
+    wps = [r["resign_win_pct"] for r in results if r["resign_win_pct"] is not None]
+    n_res = len(wps)
+    over10 = sum(1 for w in wps if w >= 10.0)
+    ci_10 = wilson_interval(over10, n_res)
+    s_all = _summarize_values(tails_all)
+    s_res = _summarize_values(tails_res)
+    s_mate = _summarize_values(tails_mate)
+    s_time = _summarize_values(tails_time)
+    return {
+        "sample_n": len(results),
+        "resigned_n": len(tails_res),
+        "mated_n": len(tails_mate),
+        "time_n": len(tails_time),
+        "hopeless_moves_mean": s_all["mean"],
+        "hopeless_moves_ci": s_all["ci"],
+        "hopeless_moves_resigned_mean": s_res["mean"],
+        "hopeless_moves_resigned_ci": s_res["ci"],
+        "hopeless_moves_mated_mean": s_mate["mean"],
+        "hopeless_moves_mated_ci": s_mate["ci"],
+        "hopeless_moves_time_mean": s_time["mean"],
+        "resign_10pct_count": over10,
+        "resign_10pct_share": (over10 / n_res) if n_res else None,
+        "resign_10pct_ci": list(ci_10) if ci_10 else None,
+        "resign_judge_win_pct_max": max(wps) if wps else None,
+        "resign_judge_win_pct_mean": (sum(wps) / n_res) if n_res else None,
+    }
+
+
+def summarize_judged_zeitnot(results: list[dict]) -> dict:
+    zt = [x for r in results for x in r["zt_losses"]]
+    other = [x for r in results for x in r["other_losses"]]
+    all_m = zt + other
+
+    def bucket(xs: list[int]) -> dict:
+        n = len(xs)
+        big = sum(1 for x in xs if x >= 150)
+        ci = wilson_interval(big, n)
+        return {
+            "moves": n,
+            "big_150_count": big,
+            "big_150_rate": (big / n) if n else None,
+            "big_150_ci": list(ci) if ci else None,
+            "mean_loss": (sum(xs) / n) if n else None,
+        }
+
+    bz, bo, ba = bucket(zt), bucket(other), bucket(all_m)
+    rr = (bz["big_150_rate"] / bo["big_150_rate"]) if (bz["big_150_rate"] is not None and bo["big_150_rate"]) else None
+    rr_ci = ratio_ci(bz["big_150_count"], bz["moves"], bo["big_150_count"], bo["moves"])
+    return {
+        "sides_judged": len(results),
+        "zeitnot": bz,
+        "other": bo,
+        "all": ba,
+        "ratio": rr,
+        "ratio_ci": list(rr_ci) if rr_ci else None,
+    }
+
+
+# ---------------------------------------------------------------------------------------------------- HuggingFace download + parquet I/O
+
+def _hf_json(url: str) -> list[dict] | dict:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _resolve_head(url: str) -> tuple[str, int]:
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.geturl(), int(r.headers["Content-Length"])
+
+
+def _fetch_range(url: str, start: int, end: int) -> bytes:
+    req = urllib.request.Request(url, headers={"Range": f"bytes={start}-{end}", "User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return r.read()
+
+
+class _PartialParquetFile(io.RawIOBase):
+    """Seekable file view over an HTTP-fetched prefix and Parquet footer."""
+
+    def __init__(self, total: int, head: bytes, fstart: int, fbytes: bytes):
+        self.total, self.head, self.fstart, self.fbytes, self.pos = total, head, fstart, fbytes, 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        if whence == io.SEEK_SET:
+            self.pos = offset
+        elif whence == io.SEEK_CUR:
+            self.pos += offset
+        elif whence == io.SEEK_END:
+            self.pos = self.total + offset
+        return self.pos
+
+    def tell(self) -> int:
+        return self.pos
+
+    def read(self, n: int = -1) -> bytes:
+        if self.pos >= self.total:
+            return b""
+        if self.pos < len(self.head):
+            end = len(self.head) if n < 0 else min(len(self.head), self.pos + n)
+            data = self.head[self.pos:end]
+            self.pos += len(data)
+            return data
+        if self.pos >= self.fstart:
+            off = self.pos - self.fstart
+            data = self.fbytes[off:] if n < 0 else self.fbytes[off:off + n]
+            self.pos += len(data)
+            return data
+        raise RuntimeError(f"Requested byte offset {self.pos} outside fetched prefix/footer")
+
+    def readinto(self, b) -> int:
+        data = self.read(len(b))
+        b[:len(data)] = data
+        return len(data)
+
+
+def _spread_indices(total: int, count: int) -> list[int]:
+    if count >= total:
+        return list(range(total))
+    if count <= 1:
+        return [0]
+    return sorted({round(i * (total - 1) / (count - 1)) for i in range(count)})
+
+
+def _count_10_0_sides(table) -> dict[str, int]:
+    counts = {b: 0 for b in BANDS}
+    for ev, res, we, be, term, tc in zip(
+        table["Event"].to_pylist(), table["Result"].to_pylist(),
+        table["WhiteElo"].to_pylist(), table["BlackElo"].to_pylist(),
+        table["Termination"].to_pylist(), table["TimeControl"].to_pylist(),
+    ):
+        if tc != "600+0":
+            continue
+        if not is_rated_valid({"Event": ev, "Result": res, "WhiteElo": we, "BlackElo": be, "Termination": term}):
+            continue
+        for b in matching_bands(we, be):
+            counts[b] += 1
+        for b in matching_bands(be, we):
+            counts[b] += 1
+    return counts
+
+
+def ensure_lichess_parquets(dest: Path, max_bytes: int = DEFAULT_MAX_BYTES, target_sides: int = TARGET_SIDES,
+                            slices: int = 8, refresh: bool = False) -> tuple[list[Path], dict]:
+    """Download newest-month Lichess parquet data (whole files if they fit, else evenly spread row-group slices <= max_bytes)."""
+    pq = _require_pyarrow()
+    manifest_path = dest / "manifest.json"
+    existing = sorted(dest.rglob("*.parquet"))
+    if existing and manifest_path.exists() and not refresh:
+        return existing, json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    years = sorted([x["path"] for x in _hf_json(f"{HF_API}/data") if x["type"] == "directory"])
+    newest_year = years[-1]
+    months = sorted([x["path"] for x in _hf_json(f"{HF_API}/{newest_year}") if x["type"] == "directory"])
+    newest_month = months[-1]
+    month_label = newest_month.replace("data/year=", "").replace("/month=", "-")
+    files = sorted([x for x in _hf_json(f"{HF_API}/{newest_month}") if x["path"].endswith(".parquet")],
+                   key=lambda x: x["path"])
+
+    month_dir = dest / month_label
+    month_dir.mkdir(parents=True, exist_ok=True)
+    if refresh:
+        for old in month_dir.glob("*.parquet"):
+            old.unlink()
+
+    bytes_used = 0
+    saved_paths: list[Path] = []
+    file_records: list[dict] = []
+    cum_sides = {b: 0 for b in BANDS}
+
+    smallest = min(f["size"] for f in files)
+    if smallest <= max_bytes:
+        # Whole files fit within cap: pick evenly spread files across the month.
+        mode = "whole_files"
+        note = f"Whole parquet files spread across {month_label}, stopping at {max_bytes:,} B or {target_sides} sides/band."
+        # Spread order: interleaved midpoint traversal so stopping at any count stays spread across the month.
+        order = _spread_indices(len(files), min(len(files), max(2, max_bytes // smallest + 1)))
+        for idx in order:
+            finfo = files[idx]
+            if bytes_used + finfo["size"] > max_bytes:
+                continue
+            url = f"{HF_RESOLVE}/{finfo['path']}"
+            final_url, size = _resolve_head(url)
+            out_path = month_dir / Path(finfo["path"]).name
+            with urllib.request.urlopen(urllib.request.Request(final_url, headers={"User-Agent": USER_AGENT}), timeout=300) as r:
+                data = r.read()
+            out_path.write_bytes(data)
+            bytes_used += len(data)
+            table = pq.read_table(out_path, columns=NEEDED_COLS)
+            c = _count_10_0_sides(table)
+            for b in BANDS:
+                cum_sides[b] += c[b]
+            saved_paths.append(out_path)
+            file_records.append({"source": finfo["path"], "local": str(out_path), "http_bytes": len(data), "rows": table.num_rows})
+            print(f"  downloaded {out_path.name} ({len(data) / 1e6:.1f} MB, {table.num_rows:,} rows); 10+0 sides={cum_sides}", flush=True)
+            if all(v >= target_sides for v in cum_sides.values()):
+                break
+    else:
+        # Shards exceed the 500 MB cap (in 2025-09 each shard is ~950-1020 MB): fetch initial contiguous row groups
+        # across `slices` evenly spaced shards of the month so total HTTP bytes stay strictly <= max_bytes.
+        mode = "row_group_slices"
+        note = (f"Each whole parquet file in {month_label} is {smallest / 1e6:.0f}-{max(f['size'] for f in files) / 1e6:.0f} MB "
+                f"(above the {max_bytes / 1e6:.0f} MB cap), so contiguous initial row groups were sliced across {slices} evenly "
+                f"spaced shards of {month_label} via HTTP Range requests.")
+        chosen = _spread_indices(len(files), slices)
+        per_slice_budget = max_bytes // len(chosen)
+        for pos_i, idx in enumerate(chosen):
+            if bytes_used >= max_bytes:
+                break
+            remaining_budget = min(per_slice_budget if pos_i < len(chosen) - 1 else (max_bytes - bytes_used),
+                                   max_bytes - bytes_used)
+            finfo = files[idx]
+            url = f"{HF_RESOLVE}/{finfo['path']}"
+            final_url, total_size = _resolve_head(url)
+            tail = _fetch_range(final_url, total_size - 8, total_size - 1)
+            flen, _ = struct.unpack("<I4s", tail)
+            fstart = total_size - 8 - flen
+            fbytes = _fetch_range(final_url, fstart, total_size - 1)
+            http_this = 8 + len(fbytes)
+            if bytes_used + http_this >= max_bytes:
+                bytes_used += http_this
+                break
+
+            pf_meta = pq.ParquetFile(_PartialParquetFile(total_size, b"PAR1", fstart, fbytes)).metadata
+            data_budget = min(remaining_budget - http_this, max_bytes - bytes_used - http_this)
+            if data_budget <= 100_000:
+                bytes_used += http_this
+                break
+
+            rgs: list[int] = []
+            end_byte = 4
+            for rg_i in range(pf_meta.num_row_groups):
+                rg = pf_meta.row_group(rg_i)
+                rg_end = max(
+                    (rg.column(c).dictionary_page_offset or rg.column(c).data_page_offset) + rg.column(c).total_compressed_size
+                    for c in range(rg.num_columns)
+                )
+                if rg_end <= data_budget:
+                    rgs.append(rg_i)
+                    end_byte = rg_end
+                else:
+                    break
+            if not rgs:
+                bytes_used += http_this
+                continue
+
+            head_bytes = _fetch_range(final_url, 0, end_byte - 1)
+            http_this += len(head_bytes)
+            bytes_used += http_this
+            pf = pq.ParquetFile(_PartialParquetFile(total_size, head_bytes, fstart, fbytes))
+            table = pf.read_row_groups(rgs, columns=NEEDED_COLS)
+            out_name = f"slice-{Path(finfo['path']).stem}.parquet"
+            out_path = month_dir / out_name
+            pq.write_table(table, out_path, compression="zstd")
+            c = _count_10_0_sides(table)
+            for b in BANDS:
+                cum_sides[b] += c[b]
+            saved_paths.append(out_path)
+            dates = [d for d in table["UTCDate"].to_pylist() if d is not None]
+            file_records.append({
+                "source": finfo["path"], "local": str(out_path),
+                "http_bytes": http_this, "row_groups": len(rgs), "rows": table.num_rows,
+                "date_min": str(min(dates)) if dates else None, "date_max": str(max(dates)) if dates else None,
+            })
+            print(f"  fetched {out_name}: {len(rgs)} row groups ({table.num_rows:,} rows, {http_this / 1e6:.1f} MB HTTP, "
+                  f"dates {file_records[-1]['date_min']}..{file_records[-1]['date_max']}); 10+0 sides={cum_sides}", flush=True)
+            if all(v >= target_sides for v in cum_sides.values()):
+                break
+
+    manifest = {
+        "source": f"huggingface.co/datasets/{HF_DATASET}",
+        "licence": "CC0-1.0",
+        "month": month_label,
+        "download_mode": mode,
+        "download_note": note,
+        "http_bytes_downloaded": bytes_used,
+        "max_bytes": max_bytes,
+        "files": file_records,
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    return saved_paths, manifest
+
+
+def iter_parquet_rows(paths: list[Path]):
+    pq = _require_pyarrow()
+    for p in paths:
+        pf = pq.ParquetFile(p)
+        for batch in pf.iter_batches(batch_size=8192, columns=NEEDED_COLS):
+            cols = batch.to_pydict()
+            n = len(cols["Result"])
+            for i in range(n):
+                yield {k: cols[k][i] for k in NEEDED_COLS}
+
+
+# ---------------------------------------------------------------------------------------------------- markdown formatting
+
+def _fmt_pct(x: float | None, digits: int = 1) -> str:
+    return "n/a" if x is None else f"{100 * x:.{digits}f}%"
+
+
+def _fmt_ci_pct(ci: list[float] | None, digits: int = 1) -> str:
+    if not ci:
+        return "n/a"
+    return f"{100 * ci[0]:.{digits}f}% to {100 * ci[1]:.{digits}f}%"
+
+
+def _fmt_num(x: float | None, digits: int = 2) -> str:
+    return "n/a" if x is None else f"{x:.{digits}f}"
+
+
+def _fmt_ci_num(ci: list[float] | None, digits: int = 2) -> str:
+    if not ci:
+        return "n/a"
+    return f"{ci[0]:.{digits}f} to {ci[1]:.{digits}f}"
+
+
+def render_markdown(data: dict) -> str:
+    m = data["meta"]
+    lines = [
+        "# Lichess Human Baseline (Addendum W3-W4)",
+        "",
+        f"- **Source:** `{m['source']}` ({m['licence']}), month `{m['month']}`, `{m['games_scanned']:,}` games scanned.",
+        f"- **Download:** `{m['download_mode']}`, {m['http_bytes_downloaded'] / 1e6:.1f} MB HTTP transferred into `{m['dest']}` (outside git). {m['download_note']}",
+        f"- **Filter:** rated games with `Termination` in `{{Normal, Time forfeit}}`; measured side within ±{BAND_HALF} of aim, opponent within ±{OPP_HALF} of measured side.",
+        f"- **Judge:** Stockfish depth {m['judge_depth']} (re-judged at depth {m['recheck_depth']} on {m['recheck_loss_cp']}+ cp loss), matching `moodfish.report`.",
+        "",
+    ]
+    for preset in ("beginner", "default", "strong"):
+        p = data["presets"][preset]
+        jl = p.get("judged_losses") or {}
+        jz = p.get("judged_zeitnot") or {}
+        lines += [f"## {preset.capitalize()} (aim {p['aim']}, 10+0)", ""]
+        if p.get("thin_note"):
+            lines.append(f"- *Note:* {p['thin_note']} ({p['sides']:,} sides).")
+        lines += [
+            f"- Game sides at 10+0: **{p['sides']:,}** (wins {p['wins']:,}, draws {p['draws']:,}, losses {p['losses']:,}).",
+            f"- Losses ({p['losses']:,}): mate {p['losses_by_kind']['mate']:,} ({_fmt_pct(p['mate_share_of_losses'])}), "
+            f"resignation {p['losses_by_kind']['resignation']:,} ({_fmt_pct(p['resign_share_all_losses'])} of all losses; "
+            f"**{_fmt_pct(p['resign_share_not_time'])}** of non-time losses, 95% CI {_fmt_ci_pct(p['resign_share_not_time_ci'])}), "
+            f"time {p['losses_by_kind']['time']:,} ({_fmt_pct(p['time_loss_share_of_losses'])}, 95% CI {_fmt_ci_pct(p['time_loss_share_ci'])}).",
+            f"- Draws ({p['draws']:,}, **{_fmt_pct(p['draw_share'])}**, 95% CI {_fmt_ci_pct(p['draw_share_ci'])}): "
+            + ", ".join(f"{k} {p['draws_by_kind'][k]:,} ({_fmt_pct(p['draw_shares_by_kind'][k])})" for k in DRAW_KINDS) + ".",
+            "",
+            "| Clock left at end (share of 10 min) | Sides | Mean | 95% CI | Mix |",
+            "|---|---:|---:|---:|---:|",
+        ]
+        cl = p["clock_left"]
+        ov = cl["overall"]
+        lines.append(f"| Overall | {ov['n']:,} | {_fmt_pct(ov['mean'])} | {_fmt_ci_pct(ov['ci'])} | 100.0% |")
+        for r in ("win", "draw", "loss"):
+            v = cl["by_result"][r]
+            lines.append(f"| Result: {r} | {v['n']:,} | {_fmt_pct(v['mean'])} | {_fmt_ci_pct(v['ci'])} | - |")
+        for b in PLY_BINS:
+            v = cl["by_plies"][b]
+            lines.append(f"| Plies {b} | {v['n']:,} | {_fmt_pct(v['mean'])} | {_fmt_ci_pct(v['ci'])} | {_fmt_pct(v['share_of_sides'])} |")
+        lines.append("")
+        if jl:
+            lines += [
+                f"- **Judged lost games ({jl['sample_n']}):** hopeless moves at end = **{_fmt_num(jl['hopeless_moves_mean'])}** "
+                f"(95% CI {_fmt_ci_num(jl['hopeless_moves_ci'])}); resigned = {_fmt_num(jl['hopeless_moves_resigned_mean'])} ({jl['resigned_n']}), "
+                f"mated = {_fmt_num(jl['hopeless_moves_mated_mean'])} ({jl['mated_n']})"
+                + (f", time = {_fmt_num(jl['hopeless_moves_time_mean'])} ({jl['time_n']})" if jl.get("hopeless_moves_time_mean") is not None else "") + ".",
+                f"- **Premature resignations (judge >= 10% win):** {jl['resign_10pct_count']} of {jl['resigned_n']} "
+                f"(**{_fmt_pct(jl['resign_10pct_share'])}**, 95% CI {_fmt_ci_pct(jl['resign_10pct_ci'])}).",
+            ]
+        if jz:
+            zt, ot = jz["zeitnot"], jz["other"]
+            lines.append(
+                f"- **Time trouble 150+ cp loss rate ({jz['sides_judged']} sides):** in time trouble (<60 s) "
+                f"{zt['big_150_count']}/{zt['moves']:,} (**{_fmt_pct(zt['big_150_rate'])}**, 95% CI {_fmt_ci_pct(zt['big_150_ci'])}) vs "
+                f"other moves {ot['big_150_count']}/{ot['moves']:,} (**{_fmt_pct(ot['big_150_rate'])}**, 95% CI {_fmt_ci_pct(ot['big_150_ci'])}); "
+                + (f"ratio **{jz['ratio']:.2f}x** (95% CI {_fmt_ci_num(jz['ratio_ci'])})" if jz["ratio"] is not None else "ratio n/a") + "."
+            )
+        lines.append("")
+
+    lines += [
+        "## Think times across time controls (share of starting clock)",
+        "",
+        "| Time control | Slice | Sides | Moves | 99th pct | 99.9th pct | Sides with think > 10% | 95% CI |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for tc in ("10+0", "3+2", "5+0", "15+10"):
+        block = data["thinks_by_tc"][tc]
+        for label, st in [("All ratings", block["overall"])] + [(f"{b} ({BANDS[b]})", block["by_preset"][b]) for b in ("beginner", "default", "strong")]:
+            lines.append(
+                f"| {tc} | {label} | {st['sides']:,} | {st['moves']:,} | "
+                f"{_fmt_pct(st['p99_share'])} | {_fmt_pct(st['p999_share'])} | "
+                f"{_fmt_pct(st['side_over_10pct_share'])} | {_fmt_ci_pct(st['side_over_10pct_ci'])} |"
+            )
+    lines.append("")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------------------------------- CLI
+
+def _keep_awake(on: bool) -> None:
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--dest", default=str(default_dest()), help="folder outside git for downloaded Lichess parquet slices")
+    ap.add_argument("--max-mb", type=float, default=470.0, help="maximum HTTP download size in MB (1 MB = 1,000,000 B)")
+    ap.add_argument("--target-sides", type=int, default=TARGET_SIDES, help="target 10+0 game sides per band")
+    ap.add_argument("--slices", type=int, default=8, help="number of shards evenly spaced across the month when files exceed --max-mb")
+    ap.add_argument("--sample", type=int, default=300, help="random lost games & random game sides per band to judge")
+    ap.add_argument("--seed", type=int, default=20261210)
+    ap.add_argument("--workers", type=int, default=9)
+    ap.add_argument("--refresh", action="store_true", help="re-download even if parquet files already exist in --dest")
+    ap.add_argument("--no-download", action="store_true", help="only read existing parquet files from --dest")
+    ap.add_argument("--no-judge", action="store_true", help="skip Stockfish judging (fast structural aggregate only)")
+    ap.add_argument("--out-json", default=str(REPO / "reports" / "human-baseline.json"))
+    ap.add_argument("--out-md", default=str(REPO / "reports" / "human-baseline.md"))
+    args = ap.parse_args(argv)
+
+    started = time.time()
+    dest = Path(args.dest)
+    if args.no_download:
+        paths = sorted(dest.rglob("*.parquet"))
+        if not paths:
+            raise SystemExit(f"No parquet files found under {dest}")
+        manifest = json.loads((dest / "manifest.json").read_text(encoding="utf-8")) if (dest / "manifest.json").exists() else {
+            "source": f"huggingface.co/datasets/{HF_DATASET}", "licence": "CC0-1.0", "month": "local",
+            "download_mode": "local", "download_note": "Read local parquet files.", "http_bytes_downloaded": 0, "files": [],
+        }
+    else:
+        print(f"Fetching Lichess parquet data into {dest} (cap {args.max_mb:.0f} MB) ...", flush=True)
+        paths, manifest = ensure_lichess_parquets(dest, int(args.max_mb * 1_000_000), args.target_sides, args.slices, args.refresh)
+
+    print(f"Scanning {len(paths)} parquet file(s) ...", flush=True)
+    agg = aggregate_rows(iter_parquet_rows(paths), sample=args.sample, seed=args.seed, target_sides=args.target_sides)
+    for b in ("beginner", "default", "strong"):
+        p = agg["presets"][b]
+        print(f"  {b} ({p['aim']}): {p['sides']:,} sides at 10+0 (draws {p['draws']:,}, losses {p['losses']:,})", flush=True)
+
+    if not args.no_judge:
+        _keep_awake(True)
+        try:
+            for b in ("beginner", "default", "strong"):
+                lp = agg["sampled_losses"][b]
+                sp = agg["sampled_sides"][b]
+                print(f"Judging {b}: {len(lp)} lost games + {len(sp)} game sides ({args.workers} workers) ...", flush=True)
+                lost_res = _run_judge_pool(lp, "loss", args.workers)
+                side_res = _run_judge_pool(sp, "side", args.workers)
+                agg["presets"][b]["judged_losses"] = summarize_judged_losses(lost_res)
+                agg["presets"][b]["judged_zeitnot"] = summarize_judged_zeitnot(side_res)
+        finally:
+            _keep_awake(False)
+
+    out = {
+        "meta": {
+            "source": manifest.get("source", f"huggingface.co/datasets/{HF_DATASET}"),
+            "licence": manifest.get("licence", "CC0-1.0"),
+            "month": manifest.get("month"),
+            "download_mode": manifest.get("download_mode"),
+            "download_note": manifest.get("download_note"),
+            "http_bytes_downloaded": manifest.get("http_bytes_downloaded", 0),
+            "dest": str(dest),
+            "files": manifest.get("files", []),
+            "games_scanned": agg["games_scanned"],
+            "target_sides_per_band": args.target_sides,
+            "band_rule": f"measured side within +-{BAND_HALF} of aim, opponent within +-{OPP_HALF} of measured side",
+            "sample": args.sample,
+            "seed": args.seed,
+            "judge_depth": JUDGE_DEPTH,
+            "recheck_loss_cp": 100,
+            "recheck_depth": 20,
+            "zeitnot_rule": "clock_before < 0.1 * (initial + 40 * inc)",
+            "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "duration_s": round(time.time() - started, 1),
+        },
+        "presets": agg["presets"],
+        "thinks_by_tc": agg["thinks_by_tc"],
+    }
+    Path(args.out_json).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out_json).write_text(json.dumps(out, indent=1), encoding="utf-8")
+    Path(args.out_md).write_text(render_markdown(out), encoding="utf-8")
+    print(f"Wrote {args.out_json} and {args.out_md} in {out['meta']['duration_s']} s", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

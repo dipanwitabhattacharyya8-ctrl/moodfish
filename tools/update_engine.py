@@ -284,8 +284,46 @@ def _count_entries(path: Path) -> int:
     return total
 
 
+def _rmtree_onerror(func, p, _exc):
+    os.chmod(p, stat.S_IWRITE)
+    func(p)
+
+
+def leftover_removals(root: Path) -> list[Path]:
+    """Leftover .removing-* staging folders under `root` from an earlier failed or interrupted deletion."""
+    if not root.is_dir():
+        return []
+    return sorted(p for p in root.iterdir() if p.is_dir() and p.name.startswith(".removing-"))
+
+
+def cleanup_leftover_removals(root: Path, procs: list[dict] | None = None) -> list[dict] | None:
+    """Delete leftover .removing-* folders under `root` that no running process uses, logging what happened."""
+    leftovers = leftover_removals(root)
+    if not leftovers:
+        return procs
+    if procs is None:
+        procs = list_processes()
+    root_res = root.resolve()
+    for d in leftovers:
+        if d.resolve().parent != root_res:
+            continue
+        user = version_in_use_by_process(d, procs)
+        if user is not None:
+            say(f"  kept leftover {d.name} for now (process {user.get('pid')} is using it; will try again at the next update)")
+            continue
+        before = _count_entries(d)
+        try:
+            shutil.rmtree(d, onerror=_rmtree_onerror)
+            say(f"  removed leftover {d.name} from an earlier update")
+        except (OSError, UpdateError) as exc:
+            remaining = _count_entries(d) if d.exists() else 0
+            state = "partially deleted" if remaining < before else "still staged"
+            say(f"  could not finish removing leftover {d.name} ({exc}); {state} ({remaining} of {before} entries left; will try again at the next update)")
+    return procs
+
+
 def remove_tree(path: Path, root: Path) -> None:
-    """Delete a folder directly under the engine root, leaving it whole if it cannot be removed completely."""
+    """Delete a folder directly under the engine root, leaving it whole if nothing was deleted before failure."""
     path, root = path.resolve(), root.resolve()
     if path.parent != root or path.name == "" or path == root:
         raise UpdateError(f"refusing to delete {path}: it is not a folder directly under {root}")
@@ -296,12 +334,8 @@ def remove_tree(path: Path, root: Path) -> None:
     path.rename(staging)
     before = _count_entries(staging)
 
-    def onerror(func, p, _exc):
-        os.chmod(p, stat.S_IWRITE)
-        func(p)
-
     try:
-        shutil.rmtree(staging, onerror=onerror)
+        shutil.rmtree(staging, onerror=_rmtree_onerror)
     except BaseException:
         if staging.exists() and not path.exists() and _count_entries(staging) == before:
             try:
@@ -327,7 +361,15 @@ def prune_old_versions(root: Path, protect: tuple[Path, ...] = (), procs: list[d
             remove_tree(old, root)
             say(f"  removed the oldest version {old.name} (the {KEEP_VERSIONS} newest are kept)")
         except (OSError, UpdateError) as exc:
-            say(f"  could not remove {old.name} completely ({exc}); left it whole and will try again at the next update")
+            if old.exists():
+                say(f"  could not remove {old.name} completely ({exc}); left it whole and will try again at the next update")
+            else:
+                staged = [p for p in leftover_removals(root) if p.name.startswith(f".removing-{old.name}-")]
+                if staged:
+                    s = staged[-1]
+                    say(f"  could not finish removing {old.name} ({exc}); partially removed and left staged as {s.name} (will clean up at the next update)")
+                else:
+                    say(f"  could not finish removing {old.name} ({exc}); folder is no longer whole")
 
 
 # ---------------------------------------------------------------------------------------------------- building a version
@@ -677,10 +719,11 @@ def cmd_update(args) -> int:
     st = read_status(existing)
     if st and st.get("status") == "passed":
         write_current(root, existing)
-        if to_prune(root, KEEP_VERSIONS, protect=(existing,)):
+        if to_prune(root, KEEP_VERSIONS, protect=(existing,)) or leftover_removals(root):
             say(f"{name} is already built and tested; current.txt names it.")
             with Lock(root):
-                prune_old_versions(root, protect=(existing,))
+                procs = cleanup_leftover_removals(root)
+                prune_old_versions(root, protect=(existing,), procs=procs)
         else:
             say(f"{name} is already built and tested; current.txt names it. Nothing else to do.")
         return 0
@@ -688,6 +731,7 @@ def cmd_update(args) -> int:
     wait_until_clear(args.wait_minutes, os.getpid())
     with Lock(root):
         wait_until_clear(0, os.getpid())     # asked again right before the heavy part
+        cleanup_leftover_removals(root)
         folder, result = build_version(repo, root, info, today, maia_python=repo / ".venv-maia" / "Scripts" / "python.exe",
                                        maia_checkpoint=repo / "models" / "maia3-23m.pt")
         if not result["passed"]:

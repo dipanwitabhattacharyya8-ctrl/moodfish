@@ -93,6 +93,20 @@ def judge_chunk(items: list) -> list[dict]:
         _JUDGE.quit()
 
 
+def eval_hopeless_tail(judge, positions: list[chess.Board], loser: chess.Color, depth: int = JUDGE_DEPTH) -> int:
+    """The loser's trailing moves played at the judge's floor, counted back from the last one."""
+    tail = 0
+    for pos in reversed(positions):
+        if pos.legal_moves.count() == 1:
+            cp = HOPELESS_CP if tail else None   # a forced move keeps the run going but never starts it
+        else:
+            cp = _cp(judge.analyse(pos, chess.engine.Limit(depth=depth))["score"], loser)
+        if cp is None or cp > HOPELESS_CP:
+            break
+        tail += 1
+    return tail
+
+
 def hopeless_tail(item) -> dict:
     """The loser's trailing moves played at the judge's floor, counted back from the last one."""
     gid, res, moves, src = item
@@ -105,15 +119,7 @@ def hopeless_tail(item) -> dict:
         if b.turn == loser:
             positions.append(b.copy(stack=False))
         b.push_uci(u)
-    tail = 0
-    for pos in reversed(positions):
-        if pos.legal_moves.count() == 1:
-            cp = HOPELESS_CP if tail else None   # a forced move keeps the run going but never starts it
-        else:
-            cp = _cp(_JUDGE.analyse(pos, chess.engine.Limit(depth=JUDGE_DEPTH))["score"], loser)
-        if cp is None or cp > HOPELESS_CP:
-            break
-        tail += 1
+    tail = eval_hopeless_tail(_JUDGE, positions, loser, JUDGE_DEPTH)
     return {"id": gid, "mated": mated, "tail": tail, "src": src}
 
 

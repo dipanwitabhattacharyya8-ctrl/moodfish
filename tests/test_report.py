@@ -357,6 +357,18 @@ def test_mate_check_compares_with_the_expected_miss_rate():
     old = check([move("mate", "endgame", 0, mate_pos=True, mate_kept=True, saw_mate=True) for _ in range(30)])
     assert old["status"] == "na" and "not a pass" in old["headline"]
     assert check([spot() for _ in range(5)])["status"] == "na"
+    # W5: slips (no find roll, not a blunder) stay out of the base and are listed by kind in the seen-mate table.
+    with_slips = ([spot() for _ in range(70)] + [spot("mate_miss", False, mate_miss_source="maia_top") for _ in range(30)]
+                  + [move("slip", "endgame", 200, mate_pos=True, mate_kept=False, saw_mate=True, mate_find_roll=None) for _ in range(25)])
+    res_w5 = metrics.analyse([game(1, with_slips)], dict(CFG, mate=dict(CFG["mate"], find_mate_probability=0.70)), dict(META, games=1))
+    c_w5 = by_id(res_w5)["mates"]
+    m_w5 = res_w5["metrics"]["mates"]
+    assert c_w5["status"] == "pass" and "100 in W5 base" in c_w5["headline"] and "slip 25" in c_w5["headline"]
+    assert m_w5["base"] == 100 and m_w5["roll_miss_rate"] == pytest.approx(0.30) and m_w5["other_seen"] == {"slip": 25}
+    assert any(r["kind"] == "slip" and r["roll"] is None and not r["in_base"] and r["count"] == 25 for r in m_w5["table"])
+    res_w5["meta"], res_w5["verdict"] = dict(META, games=1), metrics.verdict(res_w5["checks"])
+    assert "Forced mates seen by Moodfish (F1)" in page.render(res_w5, [], None)
+    assert "FORCED MATES SEEN (F1, W5)" in summary.plain_summary(res_w5)
 
 
 def test_blunder_counts_follow_f3():
@@ -571,3 +583,75 @@ def test_q1_slips_are_counted_apart_from_the_per_game_blunders():
     assert z["slips"] == 10 and z["blunder_rate"] == pytest.approx(10 / 200)
     card = by_id(res)["a11_zeitnot"]
     assert card["status"] == "pass" and "slips" in card["headline"]
+
+
+def test_w3_w4_clock_reweighting_long_think_card_and_pooling(tmp_path):
+    from moodfish.report import pool
+    # Build two 10+0 runs with different game lengths and long thinks (> 60s) + zeitnot 150+ cp moves
+    human_base = {
+        "presets": {
+            "default": {
+                "aim": 1700, "tc": "10+0", "resign_share_not_time": 0.72, "draw_share": 0.05,
+                "time_loss_share_of_losses": 0.11,
+                "clock_left": {
+                    "sides": 1000,
+                    "overall": {"n": 1000, "mean": 0.50},
+                    "by_plies": {
+                        "<=60": {"n": 500, "share_of_sides": 0.5, "mean": 0.70},
+                        "61-90": {"n": 500, "share_of_sides": 0.5, "mean": 0.30},
+                        "91-120": {"n": 0, "share_of_sides": 0.0, "mean": None},
+                        ">120": {"n": 0, "share_of_sides": 0.0, "mean": None},
+                    },
+                },
+                "judged_losses": {"resign_10pct_share": 0.16, "resign_10pct_ci": [0.11, 0.22], "hopeless_moves_mean": 0.34},
+                "judged_zeitnot": {"zeitnot": {"moves": 100, "big_150_count": 10, "big_150_rate": 0.10},
+                                   "other": {"moves": 1000, "big_150_count": 120, "big_150_rate": 0.12}, "ratio": 0.83},
+            }
+        },
+        "thinks_by_tc": {
+            "10+0": {"overall": {"sides": 1000, "side_over_10pct_share": 0.16, "side_over_10pct_ci": [0.14, 0.19],
+                                 "p99_share": 0.085, "p999_share": 0.17}}
+        },
+    }
+    clock_spec = {"initial_ms": 600_000.0, "inc_ms": 0.0, "label": "10+0", "class": "rapid"}
+    run_dirs = []
+    for r_i, seed in enumerate((20261210, 20261211), 1):
+        gs = []
+        # 2 short games (plies 40, clock end 70% = 420s) + 6 longer games (plies 80, clock end 30% = 180s) -> raw 40%, reweighted 50%!
+        for i in range(1, 9):
+            short = i <= 2
+            ms = [move(zeitnot_active=False, think_ms=70_000 if i == 1 else 5_000, loss=200 if (i == 1 and m_i == 0) else 10)
+                  for m_i in range(18)]
+            ms += [move(zeitnot_active=True, think_ms=2_000, loss=200 if i % 2 == 0 else 10) for _ in range(2)]
+            g = game(i, ms, result="win", opp=1700)
+            g["plies"] = 40 if short else 80
+            g["clock"] = {"initial_ms": 600_000.0, "inc_ms": 0.0, "end_ms": 420_000.0 if short else 180_000.0, "flagged": False}
+            g["session"] = {"session_index": 1, "game_in_session": i, "form_elo": 0, "after_break": False}
+            gs.append(g)
+        res = metrics.analyse(gs, CFG, dict(META, games=8, seed=seed, clock=clock_spec, config="config.toml"), human_baseline=human_base)
+        res["meta"] = dict(META, games=8, seed=seed, clock=clock_spec, config="config.toml")
+        res["verdict"] = metrics.verdict(res["checks"])
+        c = by_id(res)
+        assert c["a11_clock"]["status"] == "pass"
+        assert res["metrics"]["rt"]["clock"]["reweighted_fraction"] == pytest.approx(0.50)
+        assert res["metrics"]["rt"]["clock"]["fraction"] == pytest.approx(0.40)
+        assert c["w6_long_think"]["status"] == "pass"   # 1/8 = 12.5% near 16%
+        assert res["metrics"]["rt"]["zeitnot"]["judged_150"]["ratio"] is not None
+
+        rd = tmp_path / f"run{r_i}"
+        rd.mkdir()
+        (rd / "results.json").write_text(json.dumps(res), encoding="utf-8")
+        with open(rd / "moves.jsonl", "w", encoding="utf-8") as fh:
+            for g in gs:
+                for mv in g["moves"]:
+                    fh.write(json.dumps({"game": g["index"], **mv}) + "\n")
+        run_dirs.append(rd)
+
+    pooled, pgames = pool.pool_runs(run_dirs, label="pooled-test", cfg=CFG, human_baseline=human_base)
+    assert len(pgames) == 16 and len({g["index"] for g in pgames}) == 16
+    assert len({g["session"]["session_index"] for g in pgames}) == 2   # sessions from run 1 & run 2 kept distinct!
+    ivs = pooled["metrics"]["intervals"]
+    assert ivs["clock_left_reweighted"]["est"] == pytest.approx(0.50)
+    assert ivs["thinks_over_10pct_sides"]["est"] == pytest.approx(2 / 16)
+    assert ivs["q1_judged_150_ratio"]["lo"] is not None
+    assert "Pooled Report: pooled-test" in pool.render_intervals_markdown(pooled)

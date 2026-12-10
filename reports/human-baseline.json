@@ -1,0 +1,1041 @@
+{
+ "meta": {
+  "source": "huggingface.co/datasets/Lichess/standard-chess-games",
+  "licence": "CC0-1.0",
+  "month": "2025-09",
+  "download_mode": "row_group_slices",
+  "download_note": "Each whole parquet file in 2025-09 is 949-1021 MB (above the 470 MB cap), so contiguous initial row groups were sliced across 8 evenly spaced shards of 2025-09 via HTTP Range requests.",
+  "http_bytes_downloaded": 469561529,
+  "dest": "X:\\moodfish-downloads\\lichess",
+  "files": [
+   {
+    "source": "data/year=2025/month=09/train-00000-of-00062.parquet",
+    "local": "X:\\moodfish-downloads\\lichess\\2025-09\\slice-train-00000-of-00062.parquet",
+    "http_bytes": 58326581,
+    "row_groups": 73,
+    "rows": 73000,
+    "date_min": "2025-09-01",
+    "date_max": "2025-09-01"
+   },
+   {
+    "source": "data/year=2025/month=09/train-00009-of-00062.parquet",
+    "local": "X:\\moodfish-downloads\\lichess\\2025-09\\slice-train-00009-of-00062.parquet",
+    "http_bytes": 58695398,
+    "row_groups": 75,
+    "rows": 75000,
+    "date_min": "2025-09-05",
+    "date_max": "2025-09-05"
+   },
+   {
+    "source": "data/year=2025/month=09/train-00017-of-00062.parquet",
+    "local": "X:\\moodfish-downloads\\lichess\\2025-09\\slice-train-00017-of-00062.parquet",
+    "http_bytes": 58558934,
+    "row_groups": 75,
+    "rows": 75000,
+    "date_min": "2025-09-09",
+    "date_max": "2025-09-09"
+   },
+   {
+    "source": "data/year=2025/month=09/train-00026-of-00062.parquet",
+    "local": "X:\\moodfish-downloads\\lichess\\2025-09\\slice-train-00026-of-00062.parquet",
+    "http_bytes": 58331659,
+    "row_groups": 74,
+    "rows": 74000,
+    "date_min": "2025-09-13",
+    "date_max": "2025-09-13"
+   },
+   {
+    "source": "data/year=2025/month=09/train-00035-of-00062.parquet",
+    "local": "X:\\moodfish-downloads\\lichess\\2025-09\\slice-train-00035-of-00062.parquet",
+    "http_bytes": 58477925,
+    "row_groups": 74,
+    "rows": 74000,
+    "date_min": "2025-09-17",
+    "date_max": "2025-09-17"
+   },
+   {
+    "source": "data/year=2025/month=09/train-00044-of-00062.parquet",
+    "local": "X:\\moodfish-downloads\\lichess\\2025-09\\slice-train-00044-of-00062.parquet",
+    "http_bytes": 58262507,
+    "row_groups": 74,
+    "rows": 74000,
+    "date_min": "2025-09-22",
+    "date_max": "2025-09-22"
+   },
+   {
+    "source": "data/year=2025/month=09/train-00052-of-00062.parquet",
+    "local": "X:\\moodfish-downloads\\lichess\\2025-09\\slice-train-00052-of-00062.parquet",
+    "http_bytes": 58066571,
+    "row_groups": 74,
+    "rows": 74000,
+    "date_min": "2025-09-26",
+    "date_max": "2025-09-26"
+   },
+   {
+    "source": "data/year=2025/month=09/train-00061-of-00062.parquet",
+    "local": "X:\\moodfish-downloads\\lichess\\2025-09\\slice-train-00061-of-00062.parquet",
+    "http_bytes": 60841954,
+    "row_groups": 84,
+    "rows": 84000,
+    "date_min": "2025-09-30",
+    "date_max": "2025-09-30"
+   }
+  ],
+  "games_scanned": 603000,
+  "target_sides_per_band": 3000,
+  "band_rule": "measured side within +-100 of aim, opponent within +-200 of measured side",
+  "sample": 300,
+  "seed": 20261210,
+  "judge_depth": 12,
+  "recheck_loss_cp": 100,
+  "recheck_depth": 20,
+  "zeitnot_rule": "clock_before < 0.1 * (initial + 40 * inc)",
+  "generated_at": "2026-12-10T01:24:56",
+  "duration_s": 1387.3
+ },
+ "presets": {
+  "beginner": {
+   "aim": 1100,
+   "tc": "10+0",
+   "tc_raw": "600+0",
+   "sides": 14523,
+   "thin_note": null,
+   "wins": 6919,
+   "draws": 610,
+   "losses": 6994,
+   "plies_counts": {
+    "<=60": 8727,
+    "61-90": 3372,
+    "91-120": 1613,
+    ">120": 811
+   },
+   "losses_by_kind": {
+    "mate": 2662,
+    "resignation": 3489,
+    "time": 843
+   },
+   "resign_share_all_losses": 0.49885616242493563,
+   "resign_share_all_losses_ci": [
+    0.48714177435872563,
+    0.5105718063545045
+   ],
+   "resign_share_not_time": 0.5672248414891887,
+   "resign_share_not_time_ci": [
+    0.5548046421954227,
+    0.5795611227984319
+   ],
+   "mate_share_of_losses": 0.38061195310265944,
+   "time_loss_share_of_losses": 0.12053188447240491,
+   "time_loss_share_ci": [
+    0.11310892919360321,
+    0.1283714724205173
+   ],
+   "draw_share": 0.042002341114094885,
+   "draw_share_ci": [
+    0.03885916894421302,
+    0.04538774677902307
+   ],
+   "draws_by_kind": {
+    "repetition": 195,
+    "stalemate": 201,
+    "insufficient_material": 87,
+    "50_moves": 4,
+    "agreement": 123
+   },
+   "draw_shares_by_kind": {
+    "repetition": 0.319672131147541,
+    "stalemate": 0.3295081967213115,
+    "insufficient_material": 0.14262295081967213,
+    "50_moves": 0.006557377049180328,
+    "agreement": 0.20163934426229507
+   },
+   "clock_left": {
+    "sides": 14491,
+    "overall": {
+     "n": 14491,
+     "mean": 0.5849620454074943,
+     "sd": 0.27848506933116934,
+     "ci": [
+      0.5804277604591056,
+      0.589496330355883
+     ]
+    },
+    "by_result": {
+     "win": {
+      "n": 6904,
+      "mean": 0.6316932213209734,
+      "sd": 0.2415858081024849,
+      "ci": [
+       0.6259945042177508,
+       0.637391938424196
+      ]
+     },
+     "draw": {
+      "n": 607,
+      "mean": 0.4373805601317957,
+      "sd": 0.26459750235026297,
+      "ci": [
+       0.41633078473664065,
+       0.4584303355269508
+      ]
+     },
+     "loss": {
+      "n": 6980,
+      "mean": 0.551573782234957,
+      "sd": 0.30338538280606003,
+      "ci": [
+       0.5444563553812346,
+       0.5586912090886794
+      ]
+     }
+    },
+    "by_plies": {
+     "<=60": {
+      "n": 8708,
+      "mean": 0.7024663145000766,
+      "sd": 0.24577725846705317,
+      "ci": [
+       0.6973040701606013,
+       0.7076285588395519
+      ],
+      "share_of_sides": 0.6009247118901387
+     },
+     "61-90": {
+      "n": 3362,
+      "mean": 0.45970503668451324,
+      "sd": 0.22098208861532198,
+      "ci": [
+       0.4522351452350963,
+       0.4671749281339302
+      ],
+      "share_of_sides": 0.23200607273480092
+     },
+     "91-120": {
+      "n": 1612,
+      "mean": 0.3636383374689826,
+      "sd": 0.21678279613274426,
+      "ci": [
+       0.35305559162320416,
+       0.37422108331476106
+      ],
+      "share_of_sides": 0.11124146021668622
+     },
+     ">120": {
+      "n": 809,
+      "mean": 0.28169962917181707,
+      "sd": 0.19780704088777984,
+      "ci": [
+       0.26806875977424055,
+       0.2953304985693936
+      ],
+      "share_of_sides": 0.05582775515837416
+     }
+    }
+   },
+   "thinks": {
+    "sides": 14391,
+    "moves": 407666,
+    "p99_share": 0.08166666666666667,
+    "p999_share": 0.17,
+    "p99_s": 49.0,
+    "p999_s": 102.00000000000001,
+    "sides_over_10pct": 1717,
+    "side_over_10pct_share": 0.11931068028629004,
+    "side_over_10pct_ci": [
+     0.11411584212517102,
+     0.12470871013666139
+    ],
+    "moves_over_10pct": 2137,
+    "move_over_10pct_share": 0.00524203637291312
+   },
+   "judged_losses": {
+    "sample_n": 300,
+    "resigned_n": 148,
+    "mated_n": 122,
+    "time_n": 30,
+    "hopeless_moves_mean": 1.0266666666666666,
+    "hopeless_moves_ci": [
+     0.7242269759177182,
+     1.329106357415615
+    ],
+    "hopeless_moves_resigned_mean": 0.7635135135135135,
+    "hopeless_moves_resigned_ci": [
+     0.4147838979412056,
+     1.1122431290858215
+    ],
+    "hopeless_moves_mated_mean": 1.5737704918032787,
+    "hopeless_moves_mated_ci": [
+     0.9767107772259321,
+     2.170830206380625
+    ],
+    "hopeless_moves_time_mean": 0.1,
+    "resign_10pct_count": 18,
+    "resign_10pct_share": 0.12162162162162163,
+    "resign_10pct_ci": [
+     0.07833213636461986,
+     0.18405709030317077
+    ],
+    "resign_judge_win_pct_max": 91.2867996687703,
+    "resign_judge_win_pct_mean": 8.322990755911897
+   },
+   "judged_zeitnot": {
+    "sides_judged": 300,
+    "zeitnot": {
+     "moves": 168,
+     "big_150_count": 18,
+     "big_150_rate": 0.10714285714285714,
+     "big_150_ci": [
+      0.06885382433747694,
+      0.16299690330937924
+     ],
+     "mean_loss": 82.875
+    },
+    "other": {
+     "moves": 8464,
+     "big_150_count": 1309,
+     "big_150_rate": 0.15465500945179583,
+     "big_150_ci": [
+      0.1471087058760133,
+      0.1625146578864832
+     ],
+     "mean_loss": 88.08376654064273
+    },
+    "all": {
+     "moves": 8632,
+     "big_150_count": 1327,
+     "big_150_rate": 0.15373030583873956,
+     "big_150_ci": [
+      0.1462753539683236,
+      0.16149332951470827
+     ],
+     "mean_loss": 87.98239110287302
+    },
+    "ratio": 0.6927862053912474,
+    "ratio_ci": [
+     0.44646558579118806,
+     1.0750049760943445
+    ]
+   }
+  },
+  "default": {
+   "aim": 1700,
+   "tc": "10+0",
+   "tc_raw": "600+0",
+   "sides": 24510,
+   "thin_note": null,
+   "wins": 11688,
+   "draws": 1115,
+   "losses": 11707,
+   "plies_counts": {
+    "<=60": 11427,
+    "61-90": 7294,
+    "91-120": 3698,
+    ">120": 2091
+   },
+   "losses_by_kind": {
+    "mate": 2882,
+    "resignation": 7543,
+    "time": 1282
+   },
+   "resign_share_all_losses": 0.6443153668745195,
+   "resign_share_all_losses_ci": [
+    0.6355974032854589,
+    0.6529386486409884
+   ],
+   "resign_share_not_time": 0.7235491606714628,
+   "resign_share_not_time_ci": [
+    0.7148825902897722,
+    0.7320510365475554
+   ],
+   "mate_share_of_losses": 0.24617750064064234,
+   "time_loss_share_of_losses": 0.10950713248483814,
+   "time_loss_share_ci": [
+    0.1039779212336948,
+    0.11529253666405355
+   ],
+   "draw_share": 0.045491636066911464,
+   "draw_share_ci": [
+    0.04295329927376094,
+    0.04817242620208614
+   ],
+   "draws_by_kind": {
+    "repetition": 494,
+    "stalemate": 152,
+    "insufficient_material": 272,
+    "50_moves": 6,
+    "agreement": 191
+   },
+   "draw_shares_by_kind": {
+    "repetition": 0.4430493273542601,
+    "stalemate": 0.13632286995515694,
+    "insufficient_material": 0.24394618834080717,
+    "50_moves": 0.0053811659192825115,
+    "agreement": 0.17130044843049327
+   },
+   "clock_left": {
+    "sides": 24438,
+    "overall": {
+     "n": 24438,
+     "mean": 0.5422480017459148,
+     "sd": 0.27360982003949147,
+     "ci": [
+      0.5388175215099396,
+      0.5456784819818901
+     ]
+    },
+    "by_result": {
+     "win": {
+      "n": 11654,
+      "mean": 0.5818176877752989,
+      "sd": 0.24679036665017487,
+      "ci": [
+       0.5773369784849287,
+       0.586298397065669
+      ]
+     },
+     "draw": {
+      "n": 1114,
+      "mean": 0.38131208856971877,
+      "sd": 0.24099676636235484,
+      "ci": [
+       0.36715986465559247,
+       0.39546431248384506
+      ]
+     },
+     "loss": {
+      "n": 11670,
+      "mean": 0.5180952584975722,
+      "sd": 0.29290590802945254,
+      "ci": [
+       0.512780925364682,
+       0.5234095916304624
+      ]
+     }
+    },
+    "by_plies": {
+     "<=60": {
+      "n": 11398,
+      "mean": 0.7058855354740597,
+      "sd": 0.21831978827825588,
+      "ci": [
+       0.7018774696385724,
+       0.709893601309547
+      ],
+      "share_of_sides": 0.4664047794418529
+     },
+     "61-90": {
+      "n": 7272,
+      "mean": 0.4669740099009901,
+      "sd": 0.22284953571194505,
+      "ci": [
+       0.46185199461939724,
+       0.4720960251825829
+      ],
+      "share_of_sides": 0.2975693591946968
+     },
+     "91-120": {
+      "n": 3686,
+      "mean": 0.34710028938325194,
+      "sd": 0.2215283716781701,
+      "ci": [
+       0.33994861453167563,
+       0.35425196423482824
+      ],
+      "share_of_sides": 0.15083067354120633
+     },
+     ">120": {
+      "n": 2082,
+      "mean": 0.25481588216458534,
+      "sd": 0.20265422877518482,
+      "ci": [
+       0.24611082997208225,
+       0.2635209343570884
+      ],
+      "share_of_sides": 0.08519518782224404
+     }
+    }
+   },
+   "thinks": {
+    "sides": 24369,
+    "moves": 818440,
+    "p99_share": 0.085,
+    "p999_share": 0.17333333333333334,
+    "p99_s": 51.00000000000001,
+    "p999_s": 104.0,
+    "sides_over_10pct": 3996,
+    "side_over_10pct_share": 0.1639788255570602,
+    "side_over_10pct_ci": [
+     0.15938306522489795,
+     0.16868051190022473
+    ],
+    "moves_over_10pct": 4970,
+    "move_over_10pct_share": 0.006072528224426959
+   },
+   "judged_losses": {
+    "sample_n": 300,
+    "resigned_n": 198,
+    "mated_n": 61,
+    "time_n": 41,
+    "hopeless_moves_mean": 0.33666666666666667,
+    "hopeless_moves_ci": [
+     0.2102767797769729,
+     0.46305655355636044
+    ],
+    "hopeless_moves_resigned_mean": 0.3333333333333333,
+    "hopeless_moves_resigned_ci": [
+     0.1625929631535577,
+     0.5040737035131089
+    ],
+    "hopeless_moves_mated_mean": 0.5737704918032787,
+    "hopeless_moves_mated_ci": [
+     0.3048140411701225,
+     0.8427269424364348
+    ],
+    "hopeless_moves_time_mean": 0.0,
+    "resign_10pct_count": 32,
+    "resign_10pct_share": 0.16161616161616163,
+    "resign_10pct_ci": [
+     0.11686721404138584,
+     0.21924585680228564
+    ],
+    "resign_judge_win_pct_max": 93.86830333890032,
+    "resign_judge_win_pct_mean": 7.857873599198087
+   },
+   "judged_zeitnot": {
+    "sides_judged": 300,
+    "zeitnot": {
+     "moves": 289,
+     "big_150_count": 24,
+     "big_150_rate": 0.08304498269896193,
+     "big_150_ci": [
+      0.05643887504113051,
+      0.12059061803635573
+     ],
+     "mean_loss": 51.667820069204154
+    },
+    "other": {
+     "moves": 10375,
+     "big_150_count": 1210,
+     "big_150_rate": 0.11662650602409638,
+     "big_150_ci": [
+      0.11059155669130065,
+      0.12294525728223567
+     ],
+     "mean_loss": 64.39325301204819
+    },
+    "all": {
+     "moves": 10664,
+     "big_150_count": 1234,
+     "big_150_rate": 0.11571642910727682,
+     "big_150_ci": [
+      0.10978292346867885,
+      0.12192670371588679
+     ],
+     "mean_loss": 64.04838709677419
+    },
+    "ratio": 0.7120592524807686,
+    "ratio_ci": [
+     0.48367214245000323,
+     1.0482893980107242
+    ]
+   }
+  },
+  "strong": {
+   "aim": 2300,
+   "tc": "10+0",
+   "tc_raw": "600+0",
+   "sides": 1653,
+   "thin_note": "reached 1653 of 3000 target sides before hitting the download cap",
+   "wins": 786,
+   "draws": 160,
+   "losses": 707,
+   "plies_counts": {
+    "<=60": 628,
+    "61-90": 531,
+    "91-120": 301,
+    ">120": 193
+   },
+   "losses_by_kind": {
+    "mate": 107,
+    "resignation": 505,
+    "time": 95
+   },
+   "resign_share_all_losses": 0.7142857142857143,
+   "resign_share_all_losses_ci": [
+    0.6798972558898834,
+    0.7463580448691044
+   ],
+   "resign_share_not_time": 0.8251633986928104,
+   "resign_share_not_time_ci": [
+    0.7930674805227532,
+    0.8532025993159583
+   ],
+   "mate_share_of_losses": 0.15134370579915135,
+   "time_loss_share_of_losses": 0.13437057991513437,
+   "time_loss_share_ci": [
+    0.1111968764899111,
+    0.16149622419524856
+   ],
+   "draw_share": 0.09679370840895342,
+   "draw_share_ci": [
+    0.08346046962151141,
+    0.11199671831968949
+   ],
+   "draws_by_kind": {
+    "repetition": 75,
+    "stalemate": 5,
+    "insufficient_material": 29,
+    "50_moves": 0,
+    "agreement": 51
+   },
+   "draw_shares_by_kind": {
+    "repetition": 0.46875,
+    "stalemate": 0.03125,
+    "insufficient_material": 0.18125,
+    "50_moves": 0.0,
+    "agreement": 0.31875
+   },
+   "clock_left": {
+    "sides": 1652,
+    "overall": {
+     "n": 1652,
+     "mean": 0.42850282485875707,
+     "sd": 0.2831968024013091,
+     "ci": [
+      0.41484632529252163,
+      0.4421593244249925
+     ]
+    },
+    "by_result": {
+     "win": {
+      "n": 786,
+      "mean": 0.47840118744698895,
+      "sd": 0.2622094772674401,
+      "ci": [
+       0.4600698909012222,
+       0.4967324839927557
+      ]
+     },
+     "draw": {
+      "n": 159,
+      "mean": 0.3473480083857442,
+      "sd": 0.26541049157456237,
+      "ci": [
+       0.3060931029886942,
+       0.3886029137827942
+      ]
+     },
+     "loss": {
+      "n": 707,
+      "mean": 0.39128005657708625,
+      "sd": 0.29949304005558175,
+      "ci": [
+       0.3692034103267965,
+       0.413356702827376
+      ]
+     }
+    },
+    "by_plies": {
+     "<=60": {
+      "n": 628,
+      "mean": 0.6466135881104034,
+      "sd": 0.2306011660052239,
+      "ci": [
+       0.6285776910294958,
+       0.664649485191311
+      ],
+      "share_of_sides": 0.3801452784503632
+     },
+     "61-90": {
+      "n": 530,
+      "mean": 0.3798301886792453,
+      "sd": 0.21569025905169154,
+      "ci": [
+       0.36146697581222487,
+       0.3981934015462657
+      ],
+      "share_of_sides": 0.32082324455205813
+     },
+     "91-120": {
+      "n": 301,
+      "mean": 0.23290697674418606,
+      "sd": 0.19567985244056882,
+      "ci": [
+       0.21080053033481966,
+       0.25501342315355247
+      ],
+      "share_of_sides": 0.18220338983050846
+     },
+     ">120": {
+      "n": 193,
+      "mean": 0.1575043177892919,
+      "sd": 0.17898724255182516,
+      "ci": [
+       0.13225210186040326,
+       0.1827565337181805
+      ],
+      "share_of_sides": 0.11682808716707022
+     }
+    }
+   },
+   "thinks": {
+    "sides": 1649,
+    "moves": 61004,
+    "p99_share": 0.11333333333333333,
+    "p999_share": 0.23999500000000504,
+    "p99_s": 68.0,
+    "p999_s": 143.99700000000303,
+    "sides_over_10pct": 613,
+    "side_over_10pct_share": 0.37174044875682233,
+    "side_over_10pct_ci": [
+     0.34873804292092714,
+     0.39533906646450945
+    ],
+    "moves_over_10pct": 854,
+    "move_over_10pct_share": 0.013999082027408039
+   },
+   "judged_losses": {
+    "sample_n": 300,
+    "resigned_n": 211,
+    "mated_n": 53,
+    "time_n": 36,
+    "hopeless_moves_mean": 0.63,
+    "hopeless_moves_ci": [
+     0.33602330824463444,
+     0.9239766917553656
+    ],
+    "hopeless_moves_resigned_mean": 0.17061611374407584,
+    "hopeless_moves_resigned_ci": [
+     0.08137535310613243,
+     0.25985687438201927
+    ],
+    "hopeless_moves_mated_mean": 2.7735849056603774,
+    "hopeless_moves_mated_ci": [
+     1.2721397327879616,
+     4.275030078532794
+    ],
+    "hopeless_moves_time_mean": 0.16666666666666666,
+    "resign_10pct_count": 57,
+    "resign_10pct_share": 0.27014218009478674,
+    "resign_10pct_ci": [
+     0.21473402776753903,
+     0.3337705449036754
+    ],
+    "resign_judge_win_pct_max": 90.00879120702844,
+    "resign_judge_win_pct_mean": 9.754550768655148
+   },
+   "judged_zeitnot": {
+    "sides_judged": 300,
+    "zeitnot": {
+     "moves": 645,
+     "big_150_count": 57,
+     "big_150_rate": 0.08837209302325581,
+     "big_150_ci": [
+      0.06883363816921445,
+      0.11278480306513303
+     ],
+     "mean_loss": 54.87596899224806
+    },
+    "other": {
+     "moves": 10810,
+     "big_150_count": 766,
+     "big_150_rate": 0.07086031452358926,
+     "big_150_ci": [
+      0.06617412049696894,
+      0.07585141092934675
+     ],
+     "mean_loss": 40.364569842738206
+    },
+    "all": {
+     "moves": 11455,
+     "big_150_count": 823,
+     "big_150_rate": 0.07184635530336098,
+     "big_150_ci": [
+      0.06725949263978649,
+      0.07672029673089471
+     ],
+     "mean_loss": 41.18166739415103
+    },
+    "ratio": 1.2471309733438583,
+    "ratio_ci": [
+     0.9643952317025187,
+     1.6127575225852677
+    ]
+   }
+  }
+ },
+ "thinks_by_tc": {
+  "10+0": {
+   "overall": {
+    "sides": 124879,
+    "moves": 3951648,
+    "p99_share": 0.08666666666666667,
+    "p999_share": 0.18,
+    "p99_s": 52.0,
+    "p999_s": 108.0,
+    "sides_over_10pct": 20153,
+    "side_over_10pct_share": 0.16138021604913555,
+    "side_over_10pct_ci": [
+     0.1593502197301021,
+     0.16343104536244363
+    ],
+    "moves_over_10pct": 25450,
+    "move_over_10pct_share": 0.006440350962433901
+   },
+   "by_preset": {
+    "beginner": {
+     "sides": 14391,
+     "moves": 407666,
+     "p99_share": 0.08166666666666667,
+     "p999_share": 0.17,
+     "p99_s": 49.0,
+     "p999_s": 102.00000000000001,
+     "sides_over_10pct": 1717,
+     "side_over_10pct_share": 0.11931068028629004,
+     "side_over_10pct_ci": [
+      0.11411584212517102,
+      0.12470871013666139
+     ],
+     "moves_over_10pct": 2137,
+     "move_over_10pct_share": 0.00524203637291312
+    },
+    "default": {
+     "sides": 24369,
+     "moves": 818440,
+     "p99_share": 0.085,
+     "p999_share": 0.17333333333333334,
+     "p99_s": 51.00000000000001,
+     "p999_s": 104.0,
+     "sides_over_10pct": 3996,
+     "side_over_10pct_share": 0.1639788255570602,
+     "side_over_10pct_ci": [
+      0.15938306522489795,
+      0.16868051190022473
+     ],
+     "moves_over_10pct": 4970,
+     "move_over_10pct_share": 0.006072528224426959
+    },
+    "strong": {
+     "sides": 1649,
+     "moves": 61004,
+     "p99_share": 0.11333333333333333,
+     "p999_share": 0.23999500000000504,
+     "p99_s": 68.0,
+     "p999_s": 143.99700000000303,
+     "sides_over_10pct": 613,
+     "side_over_10pct_share": 0.37174044875682233,
+     "side_over_10pct_ci": [
+      0.34873804292092714,
+      0.39533906646450945
+     ],
+     "moves_over_10pct": 854,
+     "move_over_10pct_share": 0.013999082027408039
+    }
+   }
+  },
+  "3+2": {
+   "overall": {
+    "sides": 103056,
+    "moves": 3329514,
+    "p99_share": 0.17777777777777778,
+    "p999_share": 0.3333333333333333,
+    "p99_s": 32.0,
+    "p999_s": 60.0,
+    "sides_over_10pct": 69633,
+    "side_over_10pct_share": 0.6756811830461108,
+    "side_over_10pct_ci": [
+     0.6728165868260004,
+     0.6785326820826371
+    ],
+    "moves_over_10pct": 144886,
+    "move_over_10pct_share": 0.04351566024350701
+   },
+   "by_preset": {
+    "beginner": {
+     "sides": 8792,
+     "moves": 252608,
+     "p99_share": 0.16666666666666666,
+     "p999_share": 0.3055555555555556,
+     "p99_s": 30.0,
+     "p999_s": 55.00000000000001,
+     "sides_over_10pct": 5279,
+     "side_over_10pct_share": 0.6004322111010009,
+     "side_over_10pct_ci": [
+      0.5901519156324364,
+      0.6106247786636501
+     ],
+     "moves_over_10pct": 10264,
+     "move_over_10pct_share": 0.04063212566506207
+    },
+    "default": {
+     "sides": 20388,
+     "moves": 672627,
+     "p99_share": 0.17777777777777778,
+     "p999_share": 0.3333333333333333,
+     "p99_s": 32.0,
+     "p999_s": 60.0,
+     "sides_over_10pct": 13879,
+     "side_over_10pct_share": 0.680743574651756,
+     "side_over_10pct_ci": [
+      0.6743107678776336,
+      0.6871082811993267
+     ],
+     "moves_over_10pct": 28740,
+     "move_over_10pct_share": 0.0427279904018126
+    },
+    "strong": {
+     "sides": 4573,
+     "moves": 165996,
+     "p99_share": 0.20555555555555555,
+     "p999_share": 0.3888888888888889,
+     "p99_s": 37.0,
+     "p999_s": 70.0,
+     "sides_over_10pct": 3770,
+     "side_over_10pct_share": 0.8244041110868139,
+     "side_over_10pct_ci": [
+      0.8131054435149575,
+      0.8351581975077075
+     ],
+     "moves_over_10pct": 8903,
+     "move_over_10pct_share": 0.05363382250174703
+    }
+   }
+  },
+  "5+0": {
+   "overall": {
+    "sides": 154825,
+    "moves": 5134383,
+    "p99_share": 0.1,
+    "p999_share": 0.19333333333333333,
+    "p99_s": 30.0,
+    "p999_s": 58.0,
+    "sides_over_10pct": 38596,
+    "side_over_10pct_share": 0.24928790569998385,
+    "side_over_10pct_ci": [
+     0.24713926535469097,
+     0.25144898733943755
+    ],
+    "moves_over_10pct": 50179,
+    "move_over_10pct_share": 0.009773131455132974
+   },
+   "by_preset": {
+    "beginner": {
+     "sides": 16914,
+     "moves": 507822,
+     "p99_share": 0.1,
+     "p999_share": 0.19333333333333333,
+     "p99_s": 30.0,
+     "p999_s": 58.0,
+     "sides_over_10pct": 3810,
+     "side_over_10pct_share": 0.22525718339836823,
+     "side_over_10pct_ci": [
+      0.21902417474398023,
+      0.23161496588965713
+     ],
+     "moves_over_10pct": 4979,
+     "move_over_10pct_share": 0.00980461657824986
+    },
+    "default": {
+     "sides": 30915,
+     "moves": 1065539,
+     "p99_share": 0.1,
+     "p999_share": 0.19,
+     "p99_s": 30.0,
+     "p999_s": 57.0,
+     "sides_over_10pct": 7543,
+     "side_over_10pct_share": 0.24399158984311822,
+     "side_over_10pct_ci": [
+      0.2392359423789064,
+      0.24881085430315295
+     ],
+     "moves_over_10pct": 9707,
+     "move_over_10pct_share": 0.009109943418307542
+    },
+    "strong": {
+     "sides": 1768,
+     "moves": 69551,
+     "p99_share": 0.11333333333333333,
+     "p999_share": 0.22,
+     "p99_s": 34.0,
+     "p999_s": 66.0,
+     "sides_over_10pct": 691,
+     "side_over_10pct_share": 0.3908371040723982,
+     "side_over_10pct_ci": [
+      0.36835255633006275,
+      0.41379501261740975
+     ],
+     "moves_over_10pct": 910,
+     "move_over_10pct_share": 0.013083924026973013
+    }
+   }
+  },
+  "15+10": {
+   "overall": {
+    "sides": 7108,
+    "moves": 212119,
+    "p99_share": 0.1388888888888889,
+    "p999_share": 0.2833333333333333,
+    "p99_s": 125.0,
+    "p999_s": 255.0,
+    "sides_over_10pct": 2752,
+    "side_over_10pct_share": 0.3871693866066404,
+    "side_over_10pct_ci": [
+     0.37590914480194615,
+     0.39855152372587943
+    ],
+    "moves_over_10pct": 5094,
+    "move_over_10pct_share": 0.02401482186885663
+   },
+   "by_preset": {
+    "beginner": {
+     "sides": 1082,
+     "moves": 29428,
+     "p99_share": 0.12111111111111111,
+     "p999_share": 0.28493111111111324,
+     "p99_s": 109.0,
+     "p999_s": 256.4380000000019,
+     "sides_over_10pct": 304,
+     "side_over_10pct_share": 0.2809611829944547,
+     "side_over_10pct_ci": [
+      0.25499038569762816,
+      0.30848185555744995
+     ],
+     "moves_over_10pct": 481,
+     "move_over_10pct_share": 0.016344977572380046
+    },
+    "default": {
+     "sides": 1109,
+     "moves": 35147,
+     "p99_share": 0.14888888888888888,
+     "p999_share": 0.28078666666666524,
+     "p99_s": 134.0,
+     "p999_s": 252.70799999999872,
+     "sides_over_10pct": 551,
+     "side_over_10pct_share": 0.49684400360685305,
+     "side_over_10pct_ci": [
+      0.46747834916387165,
+      0.5262314474504893
+     ],
+     "moves_over_10pct": 1042,
+     "move_over_10pct_share": 0.029646911542948188
+    },
+    "strong": {
+     "sides": 48,
+     "moves": 1665,
+     "p99_share": 0.19817777777777768,
+     "p999_share": 0.3075022222222227,
+     "p99_s": 178.3599999999999,
+     "p999_s": 276.7520000000004,
+     "sides_over_10pct": 40,
+     "side_over_10pct_share": 0.8333333333333334,
+     "side_over_10pct_ci": [
+      0.7042189996260375,
+      0.9130458996054678
+     ],
+     "moves_over_10pct": 92,
+     "move_over_10pct_share": 0.05525525525525526
+    }
+   }
+  }
+ }
+}

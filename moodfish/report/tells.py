@@ -43,6 +43,38 @@ def _mean(xs):
     return sum(xs) / len(xs) if xs else None
 
 
+def wilson_interval(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
+    """95% Wilson score confidence interval for k successes in n trials."""
+    if n <= 0:
+        return None
+    p = k / n
+    z2 = z * z
+    denom = 1 + z2 / n
+    centre = (p + z2 / (2 * n)) / denom
+    half = z * math.sqrt((p * (1 - p) + z2 / (4 * n)) / n) / denom
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def mean_interval(xs: list[float], z: float = 1.96) -> tuple[float, float] | None:
+    """95% normal confidence interval for a sample mean."""
+    if len(xs) < 2:
+        return None
+    mu = sum(xs) / len(xs)
+    sd = math.sqrt(sum((x - mu) ** 2 for x in xs) / (len(xs) - 1))
+    half = z * sd / math.sqrt(len(xs))
+    return mu - half, mu + half
+
+
+def ratio_ci(k1: int, n1: int, k2: int, n2: int, z: float = 1.96) -> tuple[float, float] | None:
+    """95% Katz log relative-risk CI for (k1/n1) / (k2/n2)."""
+    if min(k1, k2, n1, n2) <= 0:
+        return None
+    p1, p2 = k1 / n1, k2 / n2
+    se = math.sqrt(max(0.0, (1.0 - p1) / k1 + (1.0 - p2) / k2))
+    log_rr = math.log(p1 / p2)
+    return math.exp(log_rr - z * se), math.exp(log_rr + z * se)
+
+
 def hopeless_tail(moves: list[dict]) -> int:
     """Own moves at the end of a game whose pre-move judge score was at the floor (win% 2 or less), counted back."""
     n = 0
@@ -60,6 +92,35 @@ def curve_steps(moves: list[dict]) -> list[float]:
     return [abs(b - a) for a, b in zip(wps, wps[1:])]
 
 
+def opponent_would_resign(g: dict, own_moves: list[dict]) -> bool:
+    """W4: would the opponent have triggered S1's resign rule (judge win% <= 3 for 2 moves in a row, ply >= 12,
+    no forced mate on the board)? Uses `opp_moves` when graded with best_cp, else Moodfish's `-played_cp`."""
+    opp_moves = sorted(g.get("opp_moves") or [], key=lambda m: m.get("ply", 0))
+    if opp_moves and any(m.get("best_cp") is not None for m in opp_moves):
+        streak = 0
+        for om in opp_moves:
+            cp = om.get("best_cp")
+            if cp is None:
+                continue
+            wp = win_pct(cp)
+            streak = streak + 1 if wp is not None and wp <= 3.0 else 0
+            if streak >= 2 and (om.get("ply") or 0) >= 12 and not om.get("is_mate"):
+                return True
+        return False
+
+    # Fallback for older runs whose opp_moves did not record best_cp / is_mate.
+    streak = 0
+    for m in sorted(own_moves, key=lambda r: r.get("ply", 0)):
+        if m.get("played_cp") is None:
+            continue
+        opp_mate = bool(m.get("mate_kept") or m.get("allows_mate"))
+        wp = 0.0 if m.get("mate_kept") else (100.0 if m.get("allows_mate") else win_pct(-m["played_cp"]))
+        streak = streak + 1 if wp is not None and wp <= 3.0 else 0
+        if streak >= 2 and (m.get("ply", 0) + 1) >= 12 and not opp_mate:
+            return True
+    return False
+
+
 def compute(games: list[dict], moves_by_game: dict[int, list[dict]], themes: tuple[str, ...] = THEMES) -> dict:
     """`games` are finished-game summaries (index, result, termination, opp_kind); `moves_by_game` maps a game's index
     to its graded own moves, in order."""
@@ -67,6 +128,8 @@ def compute(games: list[dict], moves_by_game: dict[int, list[dict]], themes: tup
     n = len(done)
     losses = [g for g in done if g["result"] == "loss"]
     resigned = [g for g in losses if g.get("termination") == "resignation"]
+    time_losses = [g for g in losses if g.get("termination") == "time forfeit"]
+    losses_not_time = [g for g in losses if g.get("termination") != "time forfeit"]
     draws = [g for g in done if g["result"] == "draw"]
     repetition = [g for g in draws if "repetition" in str(g.get("termination", ""))]
     tails = [hopeless_tail(moves_by_game.get(g["index"], [])) for g in losses]
@@ -74,6 +137,12 @@ def compute(games: list[dict], moves_by_game: dict[int, list[dict]], themes: tup
     tails_mated = [hopeless_tail(moves_by_game.get(g["index"], [])) for g in losses if g.get("termination") == "checkmate"]
     own = [m for g in done for m in moves_by_game.get(g["index"], [])]
     misclicks = [m for m in own if m.get("kind") == "misclick"]
+
+    maia_games = [g for g in done if g.get("opp_kind") == "maia"]
+    maia_draws = [g for g in maia_games if g["result"] == "draw"]
+    maia_opp_resign_draws = [g for g in maia_draws if opponent_would_resign(g, moves_by_game.get(g["index"], []))]
+    maia_opp_resign_all = [g for g in maia_games if opponent_would_resign(g, moves_by_game.get(g["index"], []))]
+    maia_draws_adj = len(maia_draws) - 0.85 * len(maia_opp_resign_draws)
 
     # S2: blind spots. A game's theme is on every one of its rows (None when the game has none).
     themed_fit, unthemed_chance, themed_games, unthemed_games = [], [], set(), set()
@@ -108,15 +177,27 @@ def compute(games: list[dict], moves_by_game: dict[int, list[dict]], themes: tup
 
     steps = [s for g in done for s in curve_steps(moves_by_game.get(g["index"], []))]
     resign_evals = [win_pct(g.get("resign_eval_cp")) for g in resigned if g.get("resign_eval_cp") is not None]
+    resign_10pct = sum(1 for wp in resign_evals if wp is not None and wp >= 10.0)
     return {
         "games": n, "losses": len(losses), "resigned": len(resigned),
+        "losses_not_time": len(losses_not_time), "time_losses": len(time_losses),
         "resign_share": len(resigned) / len(losses) if losses else None,
+        "resign_share_not_time": len(resigned) / len(losses_not_time) if losses_not_time else None,
+        "time_loss_share": len(time_losses) / len(losses) if losses else None,
         "hopeless_moves_mean": _mean(tails), "hopeless_moves_resigned_mean": _mean(tails_resigned),
         "hopeless_moves_mated_mean": _mean(tails_mated),
+        "resign_evals": len(resign_evals), "resign_10pct_count": resign_10pct,
+        "resign_10pct_share": (resign_10pct / len(resign_evals)) if resign_evals else None,
         "resign_judge_win_pct_max": max(resign_evals) if resign_evals else None,
         "resign_judge_win_pct_mean": _mean(resign_evals),
         "draw_share": len(draws) / n if n else None, "repetition_share": len(repetition) / n if n else None,
         "draws": len(draws), "repetitions": len(repetition),
+        "maia_games": len(maia_games), "maia_draws": len(maia_draws),
+        "maia_opp_resign_games": len(maia_opp_resign_all),
+        "maia_opp_resign_draws": len(maia_opp_resign_draws),
+        "maia_draws_adj": maia_draws_adj if maia_games else None,
+        "maia_draw_share": (len(maia_draws) / len(maia_games)) if maia_games else None,
+        "maia_draw_share_adj": (maia_draws_adj / len(maia_games)) if maia_games else None,
         "own_moves": len(own), "misclicks": len(misclicks),
         "misclicks_per_1000": 1000 * len(misclicks) / len(own) if own else None,
         "misclicks_max_per_game": max(Counter(m.get("game") for m in misclicks).values()) if misclicks else 0,

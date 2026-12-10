@@ -536,9 +536,10 @@ def _grade_opponent(theirs, color, judge, spec) -> list[dict]:
         board = chess.Board(fen)
         if board.legal_moves.count() == 1:
             continue
-        best_cp, played_cp, _, quick, rejudged = judge_move(judge, board, move, color, depth)
+        best_cp, played_cp, best, quick, rejudged = judge_move(judge, board, move, color, depth)
         out.append({"ply": ply, "number": number, "phase": detect_phase(board), "loss": max(0, best_cp - played_cp),
-                    "loss12": quick, "rejudged": rejudged})
+                    "loss12": quick, "rejudged": rejudged, "best_cp": best_cp,
+                    "is_mate": bool(best["score"].is_mate())})
     return out
 
 

@@ -11,6 +11,7 @@ dependencies = ["chess>=1.10"]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+lichess = ["pyarrow>=14"]
 
 [project.scripts]
 moodfish = "moodfish.uci:main"

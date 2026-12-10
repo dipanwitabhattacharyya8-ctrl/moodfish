@@ -6,9 +6,11 @@ in one place. Statuses: pass, warn, fail, na (not enough data to judge).
 
 from __future__ import annotations
 
+import json
 import math
 import statistics
 from collections import Counter
+from pathlib import Path
 
 import chess
 
@@ -16,6 +18,9 @@ from moodfish.book import Book
 from moodfish.config import resolve_path
 from moodfish.report import tells
 from moodfish.report.rt import rt_checks
+from moodfish.report.tells import mean_interval, ratio_ci, wilson_interval
+
+_UNSET = object()
 
 PHASES = ("opening", "middlegame", "endgame")
 # Moves where the engine really had a choice. Book moves, forced moves and
@@ -140,6 +145,41 @@ def fisher_interval(r: float | None, n: int) -> tuple[float, float] | None:
     r = max(-0.999999, min(0.999999, r))
     z, half = math.atanh(r), 1.96 / math.sqrt(n - 3)
     return math.tanh(z - half), math.tanh(z + half)
+
+
+def load_human_baseline(path: Path | None = None) -> dict | None:
+    """Load reports/human-baseline.json if present."""
+    p = path or (Path(__file__).resolve().parent.parent.parent / "reports" / "human-baseline.json")
+    if not p.exists():
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def match_human_baseline(human_baseline: dict | None, cfg: dict, clock: dict | None) -> tuple[str | None, dict | None, dict | None]:
+    """Return (preset_name, 10+0/matching-TC preset baseline, think-time baseline for the run's clock)."""
+    if not human_baseline:
+        return None, None, None
+    aim = cfg["maia"]["base_elo"] + cfg["strength"]["ramp"]["middlegame"]
+    presets = human_baseline.get("presets") or {}
+    best_name, best_p, best_d = None, None, 10**9
+    for name, p in presets.items():
+        d = abs((p.get("aim") or 0) - aim)
+        if d <= 150 and d < best_d:
+            best_name, best_p, best_d = name, p, d
+    tc_label = clock.get("label") if clock else None
+    matched_p = best_p if (best_p and (tc_label is None or best_p.get("tc") == tc_label)) else None
+    thinks = None
+    if tc_label:
+        tc_block = (human_baseline.get("thinks_by_tc") or {}).get(tc_label) or {}
+        by_p = (tc_block.get("by_preset") or {}).get(best_name or "")
+        if by_p and (by_p.get("sides") or 0) >= 100:
+            thinks = by_p
+        else:
+            thinks = tc_block.get("overall")
+    return best_name, matched_p, thinks
 
 
 def interval_status(interval: tuple[float, float] | None) -> str:
@@ -287,70 +327,112 @@ def autocorr_check(ok_games: list[dict]) -> tuple[dict, dict]:
 
 
 def mate_check(ok_games: list[dict], moves: list[dict], cfg: dict) -> tuple[dict, dict]:
-    """F1: the measured mate-miss rate next to the expected one, blunder + (1 - blunder) x (1 - find probability)."""
+    """F1 with W5: find roll on one base (moves that had a roll, plus blunders); other seen-mate moves listed by kind."""
     T = TARGETS
     p = cfg["mate"]["find_mate_probability"]
     spots = [m for m in moves if m.get("mate_pos")]
     seen = [m for m in spots if m.get("saw_mate")]
-    misses = [m for m in seen if not m.get("mate_kept")]
-    deliberate = [m for m in misses if m["kind"] == "mate_miss"]
-    by_blunder = [m for m in misses if m["kind"] == "blunder"]
-    other = [m for m in misses if m["kind"] not in ("mate_miss", "blunder")]
+    blunders_seen = [m for m in seen if m["kind"] == "blunder"]
+    rolled = [m for m in seen if m["kind"] != "blunder" and m.get("mate_find_roll") is not None]
+    base = rolled + blunders_seen
+    other_seen = [m for m in seen if m["kind"] != "blunder" and m.get("mate_find_roll") is None]
+
+    misses_base = [m for m in base if not m.get("mate_kept")]
+    deliberate = [m for m in misses_base if m["kind"] == "mate_miss"]
+    by_blunder = [m for m in misses_base if m["kind"] == "blunder"]
+    other_seen_counts = Counter((m.get("kind") or "unknown") for m in other_seen)
+    other_seen_lost = Counter((m.get("kind") or "unknown") for m in other_seen if not m.get("mate_kept"))
     unseen = [m for m in spots if not m.get("saw_mate") and not m.get("mate_kept") and m["kind"] != "blunder"]
     unsafe = [m for m in spots if m["kind"] == "mate_miss" and m.get("allows_mate")]
     blocked = Counter(m["mate_miss_blocked"] for m in spots if m.get("mate_miss_blocked"))
     deep_rejected = sum(len(m.get("mate_miss_deep_rejected") or []) for m in spots)   # Q2's deeper check
     has_roll = any(m.get("mate_find_roll") is not None for m in moves)
-    b = sum(1 for m in seen if m["kind"] == "blunder") / len(seen) if seen else 0.0
+
+    b = len(blunders_seen) / len(base) if base else 0.0
     expected = b + (1 - b) * (1 - p)
-    measured = len(misses) / len(seen) if seen else None
-    # The find roll itself: what the engine decided. The judge may find that a deliberate miss still keeps a
-    # forced mate at a depth the engine did not search, and F1 counts such a move as finding the mate.
-    rolled = [m for m in seen if m["kind"] != "blunder" and m.get("mate_find_roll") is not None]
-    roll_miss = ((sum(1 for m in rolled if m["mate_find_roll"] is False) + sum(1 for m in seen if m["kind"] == "blunder"))
-                 / len(seen)) if rolled and seen else None
-    deliberate_rows = [m for m in seen if m["kind"] == "mate_miss"]
+    measured = len(misses_base) / len(base) if base else None
+    # The find roll itself: what the engine decided, on the W5 base (moves with a roll, plus blunders).
+    roll_failed = sum(1 for m in rolled if m["mate_find_roll"] is False)
+    roll_failure_rate = (roll_failed / len(rolled)) if rolled else None
+    roll_miss = ((roll_failed + len(blunders_seen)) / len(base)) if rolled and base else None
+    roll_failure_ci = wilson_interval(roll_failed, len(rolled))
+    roll_miss_ci = wilson_interval(roll_failed + len(blunders_seen), len(base))
+    measured_ci = wilson_interval(len(misses_base), len(base))
+    expected_roll_se = math.sqrt(p * (1 - p) / len(rolled)) if rolled else None
+    expected_roll_ci = ((1 - p) - 1.96 * expected_roll_se, (1 - p) + 1.96 * expected_roll_se) if expected_roll_se is not None else None
+
+    deliberate_rows = [m for m in base if m["kind"] == "mate_miss"]
     still_mating = [m for m in deliberate_rows if m.get("mate_kept")]
     labels = Counter(m.get("mate_label") for m in seen if m.get("mate_label"))
-    ones = [m for m in seen if m.get("mate_in") == 1]
-    data = {"positions": len(spots), "seen": len(seen), "misses": len(misses), "miss_rate": measured,
-            "expected": expected, "roll_miss_rate": roll_miss, "deliberate_kept_mate": len(still_mating),
+    ones = [m for m in base if m.get("mate_in") == 1]
+
+    groups: dict[tuple[str, bool | None], list[dict]] = {}
+    for m in seen:
+        groups.setdefault((m.get("kind") or "unknown", m.get("mate_find_roll")), []).append(m)
+    table = []
+    for (kind, roll), rows in sorted(groups.items(), key=lambda kv: (kv[0][0], "" if kv[0][1] is None else str(kv[0][1]))):
+        table.append({
+            "kind": kind,
+            "roll": roll,
+            "in_base": kind == "blunder" or roll is not None,
+            "count": len(rows),
+            "mate_kept": sum(1 for m in rows if m.get("mate_kept")),
+            "mate_lost": sum(1 for m in rows if not m.get("mate_kept")),
+        })
+
+    data = {"positions": len(spots), "seen": len(seen), "base": len(base), "rolled": len(rolled),
+            "roll_failed": roll_failed, "roll_failure_rate": roll_failure_rate, "roll_failure_ci": roll_failure_ci,
+            "expected_roll_fail": 1 - p, "expected_roll_ci": expected_roll_ci,
+            "misses": len(misses_base), "miss_rate": measured, "measured_ci": measured_ci,
+            "expected": expected, "roll_miss_rate": roll_miss, "roll_miss_ci": roll_miss_ci,
+            "deliberate_kept_mate": len(still_mating),
             "find_probability": p, "blunder_share": b, "deliberate": len(deliberate),
-            "by_blunder": len(by_blunder), "other": len(other), "unseen": len(unseen), "unsafe": len(unsafe),
-            "blocked": dict(blocked), "deep_rejected": deep_rejected, "sources": dict(Counter(m.get("mate_miss_source") for m in deliberate)),
+            "by_blunder": len(by_blunder), "other_seen": dict(other_seen_counts),
+            "other_seen_lost": dict(other_seen_lost), "other": sum(other_seen_lost.values()),
+            "unseen": len(unseen), "unsafe": len(unsafe),
+            "blocked": dict(blocked), "deep_rejected": deep_rejected,
+            "sources": dict(Counter(m.get("mate_miss_source") for m in deliberate)),
             "mate_in_1": len(ones), "mate_in_1_missed": sum(1 for m in ones if not m.get("mate_kept")),
-            "has_find_roll": has_roll, "mate_kept": labels["mate_kept"], "mate_lost": labels["mate_lost"]}
-    details = [f"{len(deliberate)} deliberate misses (sources: {data['sources'] or 'none'}), {len(by_blunder)} through blunders, "
-               f"{len(other)} otherwise; {len(unseen)} more moves where only the judge saw a mate.",
+            "has_find_roll": has_roll, "mate_kept": labels["mate_kept"], "mate_lost": labels["mate_lost"],
+            "table": table}
+    other_text = (", ".join(f"{k} {v} ({other_seen_lost[k]} lost mate)" for k, v in sorted(other_seen_counts.items()))
+                  if other_seen_counts else "none")
+    details = [f"{len(deliberate)} deliberate misses (sources: {data['sources'] or 'none'}), {len(by_blunder)} through blunders; "
+               f"{len(unseen)} more moves where only the judge saw a mate.",
+               f"W5 base: {len(base):,} moves ({len(rolled):,} with a find roll, {len(blunders_seen):,} blunders). "
+               f"Other moves where Moodfish saw a mate: {other_text}.",
                f"Blocked misses (the mate was played after all): {dict(blocked) or 'none'}. "
                f"Q2's deeper check (depth {cfg['mate'].get('miss_check_depth', 0)}) turned down {deep_rejected} chosen miss{'es' if deep_rejected != 1 else ''}.",
-               f"The find roll failed on {roll_miss:.1%} of these moves; of the {len(deliberate_rows)} moves played as deliberate misses, "
-               f"the judge found that {len(still_mating)} still kept a forced mate (deeper than Moodfish searched), which F1 counts as finding it."
+               (f"The find roll failed on {roll_failure_rate:.1%} of rolled moves ({roll_failed}/{len(rolled)}, target {1 - p:.1%}); "
+                f"combined with blunders on the W5 base: {roll_miss:.1%}. Of the {len(deliberate_rows)} moves played as deliberate misses, "
+                f"the judge found that {len(still_mating)} still kept a forced mate (deeper than Moodfish searched), which F1 counts as finding it.")
                if roll_miss is not None else "No find-roll data.",
-               f"Mate-in-1: {data['mate_in_1_missed']} of {len(ones)} missed.",
+               f"Mate-in-1 (in base): {data['mate_in_1_missed']} of {len(ones)} missed.",
                f"I5 labels, judged at depth 20 on the move played: mate_kept {labels['mate_kept']}, mate_lost {labels['mate_lost']} "
                f"(every move where Moodfish saw a forced mate; a deliberate miss that is labelled mate_kept still leaves a slower mate only a deeper search finds, as a human's can).",
                "Measured with the judge Stockfish on moves where Moodfish saw the mate itself; a move that keeps a forced mate counts as finding it."]
-    crit = (f"F1: the miss rate should be blunder + (1 - blunder) x (1 - find probability {p:.0%}), within {T['mate_tolerance']:.0%} "
-            f"(warn if only luck for the sample size explains the gap). Judged on the engine's find roll; the judge-confirmed miss rate is shown "
-            f"beside it and is lower when a deliberate miss still keeps a mate. Fail if a deliberate miss lets the opponent mate.")
+    crit = (f"F1 (W5): on the base of moves with a find roll plus blunders, the miss rate should be blunder + (1 - blunder) x (1 - find probability {p:.0%}), "
+            f"within {T['mate_tolerance']:.0%} (warn if only luck for the sample size explains the gap). Other seen-mate moves (such as time-trouble slips) "
+            f"are listed by kind outside the base. Fail if a deliberate miss lets the opponent mate.")
     fix = None
     if not has_roll:
         st = "na"
-        head = (f"This engine version has no find roll (F1), so a mate miss rate is not expected: it missed {len(misses)} of {len(seen)} "
+        head = (f"This engine version has no find roll (F1), so a mate miss rate is not expected: it missed {len(misses_base)} of {len(base)} "
                 f"mates it saw. A 0 here is expected at that stage, not a pass.")
     elif unsafe:
         st, head = "fail", f"{len(unsafe)} deliberate misses let the opponent force mate, which must never happen."
         fix = "Check the unsafe-move filter in decide.deliberate_miss."
-    elif len(seen) < T["min_mate_positions"]:
-        st, head = "na", f"Only {len(seen)} moves with a forced mate Moodfish saw; need {T['min_mate_positions']} to judge."
+    elif len(base) < T["min_mate_positions"]:
+        st, head = "na", f"Only {len(base)} moves in the F1 base (find roll or blunder); need {T['min_mate_positions']} to judge."
     else:
         shown = roll_miss if roll_miss is not None else measured
         gap = abs(shown - expected)
-        se = math.sqrt(expected * (1 - expected) / len(seen))
+        se = math.sqrt(expected * (1 - expected) / len(base))
         st = "pass" if gap <= T["mate_tolerance"] else "warn" if gap <= 2 * se else "fail"
-        head = (f"Moodfish saw a forced mate on {len(seen):,} moves; its find roll failed on {shown:.1%} (expected {expected:.1%}) and "
-                f"the judge confirmed a lost mate on {len(misses)} ({measured:.1%}). Deliberate misses {len(deliberate)}, "
+        other_note = (f" ({len(base):,} in W5 base; {len(other_seen):,} other: "
+                      + ", ".join(f"{k} {v}" for k, v in sorted(other_seen_counts.items())) + ")") if other_seen else ""
+        head = (f"Moodfish saw a forced mate on {len(seen):,} moves{other_note}; its find roll failed on {shown:.1%} (expected {expected:.1%}) and "
+                f"the judge confirmed a lost mate on {len(misses_base)} ({measured:.1%}). Deliberate misses {len(deliberate)}, "
                 f"through blunders {len(by_blunder)}.")
         if st != "pass":
             fix = "Check the find roll; mates only seen by the judge at greater depth are counted separately."
@@ -524,7 +606,7 @@ def tilt_lengths(game_moves: list[dict]) -> list[tuple[int, bool]]:
 
 # ---------------------------------------------------------------- the analysis
 
-def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
+def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET) -> dict:
     ok_games = [g for g in games if g.get("result") in ("win", "draw", "loss")]
     all_moves = [dict(m, game=g["index"]) for g in games for m in g["moves"]]
     n = len(ok_games)
@@ -916,10 +998,14 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
         fit_end = load_fit(cfg, Path(cfg["_base_dir"])).get("end_fraction")
     except Exception:
         fit_end = None
-    rt_cards, metrics["rt"] = rt_checks(ok_games, all_moves, cfg, meta, fit_end)
+    if human_baseline is _UNSET:
+        human_baseline = load_human_baseline()
+    _, human_preset, human_thinks = match_human_baseline(human_baseline, cfg, meta.get("clock"))
+    rt_cards, metrics["rt"] = rt_checks(ok_games, all_moves, cfg, meta, fit_end,
+                                        human_preset=human_preset, human_thinks=human_thinks)
     checks += rt_cards
     metrics["blunder_rolls"] = blunder_rolls(ok_games, all_moves, blunder_moves)
-    s_cards, metrics["tells"] = s_checks(ok_games, cfg)
+    s_cards, metrics["tells"] = s_checks(ok_games, cfg, human_preset=human_preset)
     checks += s_cards
 
     return {"metrics": metrics, "checks": checks, "blunders": blunder_moves,
@@ -927,8 +1013,8 @@ def analyse(games: list[dict], cfg: dict, meta: dict) -> dict:
             "games": [{k: v for k, v in g.items() if k not in ("moves", "pgn")} for g in games]}
 
 
-def s_checks(ok_games: list[dict], cfg: dict) -> tuple[list[dict], dict]:
-    """Addendum S: resigning (S1), blind spots (S2) and misclicks (S3), with the S5 figures behind them."""
+def s_checks(ok_games: list[dict], cfg: dict, human_preset: dict | None = None) -> tuple[list[dict], dict]:
+    """Addendum S with W3-W4: resigning (S1), blind spots (S2) and misclicks (S3), with the S5 figures behind them."""
     by_game = {g["index"]: [dict(m, game=g["index"]) for m in g["moves"]] for g in ok_games}
     f = tells.compute(ok_games, by_game, tuple(cfg["blind_spot"]["themes"]))
     cards = []
@@ -940,16 +1026,52 @@ def s_checks(ok_games: list[dict], cfg: dict) -> tuple[list[dict], dict]:
                          f"No resignations in {f['losses']} lost games (games lost by mate played on for "
                          f"{(f['hopeless_moves_mated_mean'] or 0):.1f} hopeless moves on average)."))
     else:
+        premature = f["resign_10pct_share"]
+        prem_n = f["resign_evals"]
+        prem_k = f["resign_10pct_count"]
+        prem_ci = wilson_interval(prem_k, prem_n)
         worst_wp = f["resign_judge_win_pct_max"]
-        st = "pass" if worst_wp is not None and worst_wp <= 10 else "warn" if worst_wp is not None and worst_wp <= 25 else "fail"
+        jl = (human_preset or {}).get("judged_losses") or {}
+        h_prem = jl.get("resign_10pct_share")
+        h_prem_ci = jl.get("resign_10pct_ci")
+        if premature is None:
+            st = "na"
+        elif h_prem is not None:
+            overlap = prem_ci and h_prem_ci and prem_ci[0] <= h_prem_ci[1]
+            st = "pass" if (premature <= h_prem + 0.05 or overlap) else "warn" if premature <= h_prem + 0.15 else "fail"
+        else:
+            st = "pass" if premature <= 0.05 else "warn" if premature <= 0.15 else "fail"
+
+        nt_share = f["resign_share_not_time"]
+        nt_txt = f"{f['resigned']} of {f['losses_not_time']} non-time losses ({nt_share:.1%})" if nt_share is not None else f"{f['resigned']} of {f['losses']} losses"
+        prem_txt = (f"The judge gave 10%+ to win in {prem_k} of {prem_n} resigned positions ({premature:.1%}"
+                    + (f", 95% CI {prem_ci[0]:.1%} to {prem_ci[1]:.1%}" if prem_ci else "") + ")") if premature is not None else "No resign position evals"
+        h_part = ""
+        if human_preset:
+            h_nt = human_preset.get("resign_share_not_time")
+            h_hm = jl.get("hopeless_moves_mean")
+            h_part = (f" Lichess {human_preset['aim']}: {h_nt:.1%} of non-time losses resigned"
+                      + (f", {h_prem:.1%} with 10%+ to win" if h_prem is not None else "")
+                      + (f", {h_hm:.2f} hopeless moves" if h_hm is not None else "") + ".")
+        details = [
+            f"All losses: {f['resigned']} resigned, {f['time_losses']} lost on time ({f['time_loss_share']:.1%}). "
+            f"Resigned games had {(f['hopeless_moves_resigned_mean'] or 0):.2f} hopeless moves at the end; "
+            f"highest judge win% at resignation: {(worst_wp or 0):.1f}%.",
+            f"Draws overall: {f['draw_share']:.1%} ({f['draws']}/{f['games']}); repetition {f['repetition_share']:.1%}."
+            + (f" Vs Maia: {f['maia_draw_share']:.1%} as played ({f['maia_draws']}/{f['maia_games']}), "
+               f"{f['maia_draw_share_adj']:.1%} with S1 opponent resigning ({f['maia_draws_adj']:.1f}/{f['maia_games']})."
+               if f.get("maia_games") else ""),
+        ]
+        if human_preset and human_preset.get("draw_share") is not None:
+            details.append(f"Lichess {human_preset['aim']} draws: {human_preset['draw_share']:.1%} "
+                           f"(time losses {human_preset.get('time_loss_share_of_losses', 0):.1%}).")
         cards.append(chk(
-            "s1_resign", "Resigning (S1)", st,
-            f"Moodfish resigned {f['resigned']} of {f['losses']} lost games ({f['resign_share']:.0%}). In the positions it resigned, "
-            f"the judge gave it at most {worst_wp:.1f}% to win. Lost games had {f['hopeless_moves_mean']:.1f} hopeless moves "
-            f"(win% 2 or less) at the end on average; resigned games {f['hopeless_moves_resigned_mean']:.1f}.",
-            [f"Draws {f['draw_share']:.0%} of finished games; by repetition {f['repetition_share']:.0%}."],
-            "S1: resign only when the game is lost. Pass if the judge gave Moodfish at most 10% to win in every resigned position, warn up to "
-            "25% (Moodfish's own search is shallower than the judge's), fail above."))
+            "s1_resign", "Resigning (S1, W3-W4)", st,
+            f"Moodfish resigned {nt_txt} (all losses: {f['resign_share']:.1%}). {prem_txt}. "
+            f"Lost games had {(f['hopeless_moves_mean'] or 0):.2f} hopeless moves (win% 2 or less) at the end on average.{h_part}",
+            details,
+            "S1 with W4: resign share is measured over lost games not lost on time; premature-resign check compares the share of resignations "
+            "where the judge gives 10%+ to win against the Lichess human share."))
     themed, unthemed = f["themed_fit_share"], f["unthemed_chance_fit_share"]
     if not f["themed_games"] and not f["unthemed_games"]:
         cards.append(chk("s2_blind_spot", "Blind spots (S2)", "na", "This engine version does not log S2."))

@@ -262,6 +262,59 @@ def test_locked_or_in_use_old_versions_are_left_whole_and_retried_next_update(tm
     assert left == sorted([new, old3.name, old4.name])
 
 
+def test_partial_rmtree_failure_logs_what_happened_and_leftovers_clean_on_next_update(tmp_path, monkeypatch, capsys):
+    repo = git_repo(tmp_path / "repo")
+    root = tmp_path / "engine"
+    old1 = make_version(root, "2026-11-01-1111111", "2026-11-01T10:00:00")
+    (old1 / "a.txt").write_text("gone")
+    (old1 / "b.txt").write_text("stuck")
+    for i, c in ((2, "2"), (3, "3"), (4, "4")):
+        make_version(root, f"2026-11-0{i}-{c * 7}", f"2026-11-0{i}T10:00:00")
+    ue.write_current(root, root / "2026-11-04-4444444")
+
+    stale = make_version(root, ".removing-2026-10-01-0000000-999", "2026-10-01T10:00:00")
+    busy_leftover = make_version(root, ".removing-2026-10-02-0000000-888", "2026-10-02T10:00:00")
+    running = [proc(88, "python.exe", path=str(busy_leftover / ".venv" / "Scripts" / "python.exe"))]
+
+    monkeypatch.setattr(ue, "wait_until_clear", lambda *a, **k: None)
+    monkeypatch.setattr(ue, "make_venv", fake_venv)
+    monkeypatch.setattr(ue, "run_tests", lambda py, folder, log, known: dict(PASS))
+    monkeypatch.setattr(ue, "smoke_test", lambda py, folder: "bestmove e7e5")
+    monkeypatch.setattr(ue.dt, "date", type("D", (dt.date,), {"today": staticmethod(lambda: dt.date(2026, 12, 9))}))
+    monkeypatch.setattr(ue, "list_processes", lambda: list(running))
+
+    real_rmtree = ue.shutil.rmtree
+
+    def partial_fail(path, *a, **kw):
+        if Path(path).name.startswith(".removing-2026-11-01-"):
+            (Path(path) / "a.txt").unlink()
+            raise PermissionError("b.txt is locked")
+        return real_rmtree(path, *a, **kw)
+
+    monkeypatch.setattr(ue.shutil, "rmtree", partial_fail)
+    args = type("A", (), {"root": str(root), "repo": str(repo), "commit": "", "wait_minutes": 0})()
+    assert ue.cmd_update(args) == 0
+    out = capsys.readouterr().out
+    # Leftover cleanup runs first: unused stale .removing-* is gone, in-use one is kept.
+    assert not stale.exists() and busy_leftover.exists()
+    assert "removed leftover .removing-2026-10-01-0000000-999" in out
+    assert "process 88" in out
+    # Partial rmtree failure leaves old1 as .removing-* and never falsely says "left it whole".
+    assert not old1.exists()
+    staged = [p for p in root.iterdir() if p.name.startswith(".removing-2026-11-01-")]
+    assert len(staged) == 1 and not (staged[0] / "a.txt").exists() and (staged[0] / "b.txt").exists()
+    assert "left it whole" not in out and staged[0].name in out
+
+    # Next update (even on the same commit) first deletes all unused .removing-* folders.
+    monkeypatch.setattr(ue.shutil, "rmtree", real_rmtree)
+    running.clear()
+    assert ue.cmd_update(args) == 0
+    out2 = capsys.readouterr().out
+    assert not staged[0].exists() and not busy_leftover.exists()
+    assert f"removed leftover {staged[0].name}" in out2
+    assert f"removed leftover {busy_leftover.name}" in out2
+
+
 def test_remove_tree_only_removes_a_folder_directly_under_the_root(tmp_path):
     d = make_version(tmp_path / "root", "2026-12-01-aaaaaaa", "2026-12-01T10:00:00")
     (d / "ro.txt").write_text("x")

@@ -372,6 +372,24 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
         items = "".join(f"<li>{esc(line)}</li>" for line in roll_lines(rolls, str(meta.get("config"))))
         rolls_html = f"<h2>Blunder rolls (F2)</h2><div class='card small'><ul>{items}</ul></div>"
 
+    mates_data = m.get("mates") or {}
+    mates_table = mates_data.get("table") or []
+    mates_html = ""
+    if mates_table:
+        mrows = ""
+        for r in mates_table:
+            roll_txt = "-" if r["roll"] is None else ("pass" if r["roll"] else "fail")
+            base_txt = "yes" if r["in_base"] else "no"
+            mrows += (f"<tr><td>{esc(r['kind'])}</td><td>{roll_txt}</td><td>{base_txt}</td>"
+                      f"<td class='num'>{r['count']}</td><td class='num'>{r['mate_kept']}</td><td class='num'>{r['mate_lost']}</td></tr>")
+        mates_html = (
+            "<h2>Forced mates seen by Moodfish (F1)</h2>"
+            "<div class='card small'>"
+            "<p class='small'>W5: F1's find roll uses one base (moves with a roll, plus blunders); other seen-mate moves are shown outside it.</p>"
+            f"<table><tr><th>Kind</th><th>Find roll</th><th>In W5 base</th><th class='num'>Moves</th><th class='num'>Judge kept mate</th><th class='num'>Judge lost mate</th></tr>{mrows}</table>"
+            "</div>"
+        )
+
     later = "".join(f"<tr><td>{esc(x['name'])}</td><td>{esc(x['status'])}</td><td>{esc(x['why'])}</td></tr>"
                     for x in results.get("not_built", []))
     not_built = (f"<h2>Not yet built, so not tested</h2><div class='card'><table><tr><th>Check</th><th>Status</th><th>Why</th></tr>{later}</table></div>"
@@ -404,6 +422,8 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
 <div class="card">{blunder_html}</div>
 
 {rolls_html}
+
+{mates_html}
 
 {not_built}
 

@@ -11,8 +11,11 @@ import math
 import statistics
 from collections import Counter, defaultdict
 
+from moodfish.report.tells import mean_interval, ratio_ci, wilson_interval
+
 JUDGED = {"normal", "fallback", "blunder", "slip", "misclick"}
 SELECTED = {"normal", "blunder", "slip"}   # moves chosen from the considered set (A5); fallbacks, mates and book moves are not
+PLY_BINS = ("<=60", "61-90", "91-120", ">120")
 
 
 def card(cid, title, status, headline, details=None, criterion="", fix=None) -> dict:
@@ -57,7 +60,27 @@ def _p(p):
     return "n/a" if p is None else ("< 0.0001" if p < 1e-4 else f"{p:.4f}")
 
 
-def rt_checks(ok_games: list[dict], all_moves: list[dict], cfg: dict, meta: dict, fit_end: dict | None) -> tuple[list[dict], dict]:
+def _ply_bin(plies: int) -> str:
+    if plies <= 60:
+        return "<=60"
+    if plies <= 90:
+        return "61-90"
+    if plies <= 120:
+        return "91-120"
+    return ">120"
+
+
+def _quantile(sorted_xs: list[float], q: float) -> float | None:
+    if not sorted_xs:
+        return None
+    pos = q * (len(sorted_xs) - 1)
+    lo = int(pos)
+    hi = min(lo + 1, len(sorted_xs) - 1)
+    return sorted_xs[lo] + (sorted_xs[hi] - sorted_xs[lo]) * (pos - lo)
+
+
+def rt_checks(ok_games: list[dict], all_moves: list[dict], cfg: dict, meta: dict, fit_end: dict | None,
+              human_preset: dict | None = None, human_thinks: dict | None = None) -> tuple[list[dict], dict]:
     checks, m = [], {}
     clock = meta.get("clock")
     timed = [x for x in all_moves if x.get("think_ms") is not None]
@@ -114,7 +137,7 @@ def rt_checks(ok_games: list[dict], all_moves: list[dict], cfg: dict, meta: dict
             [f"{len(in_loss)} repertoire moves, {len(out_loss)} judged moves out of it."],
             "A11: in-book moves lose less and are faster than out-of-book moves, both significant at p < 0.01 (Mann-Whitney U)."))
 
-    # 3. Clock conservation, and time forfeits
+    # 3. Clock conservation, and time forfeits (W3-W4: Lichess human target, bin-reweighted by game length when available)
     ends = [g["clock"]["end_ms"] for g in ok_games if g.get("clock")]
     flags = sum(1 for g in ok_games if g.get("termination") == "time forfeit")
     m["clock"] = {"games": len(ends), "mean_end_ms": _mean(ends), "flags": flags, "setting": clock}
@@ -122,30 +145,126 @@ def rt_checks(ok_games: list[dict], all_moves: list[dict], cfg: dict, meta: dict
         checks.append(card("a11_clock", "Clock conservation (A11)", "na", "No clock in this run (use --clock, for example 10+0)."))
     else:
         initial = clock["initial_ms"]
+        budget = initial + clock["inc_ms"] * 40
         cls = clock.get("class")
         if not clock["inc_ms"] and (fit_end or {}).get(f"{cls}-sd"):
             cls = f"{cls}-sd"   # the same kind of clock without an increment (sudden death)
         exp = (fit_end or {}).get(cls) or (fit_end or {}).get("all")
-        frac = m["clock"]["mean_end_ms"] / (initial + clock["inc_ms"] * 40)
-        m["clock"].update(fraction=frac, expected=exp)
-        if not exp:
-            st, tail = "na", "There is no fitted human value to compare with (data/think_time.json)."
-        else:
-            st = "pass" if abs(frac - exp["mean"]) <= 0.10 * exp["mean"] else "warn"
-            tail = (f"Region players in {cls} games end with {exp['mean']:.0%} of their time budget on average ({exp['n']:,} game sides), "
-                    f"so the target is {exp['mean'] * 0.9:.0%} to {exp['mean'] * 1.1:.0%}.")
-        checks.append(card(
-            "a11_clock", "Clock conservation (A11)", st,
-            f"With a {clock['label']} clock Moodfish ended its games with {m['clock']['mean_end_ms'] / 1000:.0f} s on average "
-            f"({frac:.0%} of its time). {tail} {flags} game{'s' if flags != 1 else ''} lost on time.",
-            ["Time is simulated in the test report (P4): each move's think time is taken off a simulated clock; the run itself is as fast as before."],
-            "A11: the mean clock left at the end is within 10% of what the human games show for this kind of time control. "
-            "Game length matters: games against engines can be longer or shorter than the region players' games, so a miss is a warn, not a fail."))
+        timed_g = [g for g in ok_games if g.get("clock")]
+        end_shares = [g["clock"]["end_ms"] / budget for g in timed_g]
+        frac = _mean(end_shares)
+        raw_ci = mean_interval(end_shares)
+        by_bin: dict[str, list[float]] = {b: [] for b in PLY_BINS}
+        for g in timed_g:
+            plies = g.get("plies") if g.get("plies") is not None else len(g.get("moves") or []) * 2
+            by_bin[_ply_bin(plies)].append(g["clock"]["end_ms"] / budget)
+        mood_bins = {
+            b: {"n": len(xs), "share": len(xs) / len(timed_g), "mean": _mean(xs),
+                "ci": list(mean_interval(xs)) if mean_interval(xs) else None}
+            for b, xs in by_bin.items()
+        }
+        m["clock"].update(fraction=frac, raw_ci=list(raw_ci) if raw_ci else None, expected=exp, by_plies=mood_bins)
 
-    # 4. Time trouble (A11, with Q1): time-trouble moves blunder (per-game blunders plus Q1's slips) about 1.8 times as
-    # often as an average move. The average move's rate counts only the per-game blunders, over all judged moves.
+        h_clock = (human_preset or {}).get("clock_left") or {}
+        h_bins = h_clock.get("by_plies") or {}
+        pop = [b for b in PLY_BINS if mood_bins[b]["n"] > 0 and (h_bins.get(b) or {}).get("share_of_sides")]
+        if h_bins and pop:
+            w_tot = sum(h_bins[b]["share_of_sides"] for b in pop)
+            rew = sum(h_bins[b]["share_of_sides"] * mood_bins[b]["mean"] for b in pop) / w_tot
+            h_target = sum(h_bins[b]["share_of_sides"] * h_bins[b]["mean"] for b in pop if h_bins[b].get("mean") is not None) / w_tot
+            var = 0.0
+            for b in pop:
+                wb = h_bins[b]["share_of_sides"] / w_tot
+                xs = by_bin[b]
+                if len(xs) > 1:
+                    mu_b = sum(xs) / len(xs)
+                    s2 = sum((x - mu_b) ** 2 for x in xs) / (len(xs) - 1)
+                    var += (wb ** 2) * (s2 / len(xs))
+            half = 1.96 * math.sqrt(var) if var > 0 else None
+            rew_ci = [rew - half, rew + half] if half is not None else None
+            m["clock"].update(reweighted_fraction=rew, reweighted_ci=rew_ci, human_target=h_target,
+                              human_source="lichess", human_sides=h_clock.get("sides"))
+            st = "pass" if abs(rew - h_target) <= 0.10 * h_target else "warn"
+            ci_txt = f" (95% CI {rew_ci[0]:.1%} to {rew_ci[1]:.1%})" if rew_ci else ""
+            head = (f"With a {clock['label']} clock Moodfish ended its games with {m['clock']['mean_end_ms'] / 1000:.0f} s on average "
+                    f"({frac:.1%} raw; {rew:.1%} reweighted to the human game-length mix{ci_txt}). Lichess {human_preset['aim']} players "
+                    f"at {clock['label']} end with {h_target:.1%} ({h_clock.get('sides', 0):,} sides; target {h_target * 0.9:.1%} to {h_target * 1.1:.1%}). "
+                    f"{flags} game{'s' if flags != 1 else ''} lost on time.")
+            details = [
+                "By game length (plies): " + "; ".join(
+                    f"{b}: Moodfish {mood_bins[b]['mean']:.1%} ({mood_bins[b]['n']}, {mood_bins[b]['share']:.0%}) vs "
+                    f"Lichess {h_bins[b]['mean']:.1%} ({h_bins[b]['share_of_sides']:.0%})"
+                    for b in pop
+                ) + ".",
+                "Time is simulated in the test report (P4): each move's think time is taken off a simulated clock; the run itself is as fast as before.",
+            ]
+            if exp:
+                details.append(f"Region OTB reference ({cls}, unadjusted): {exp['mean']:.0%} ({exp['n']:,} game sides).")
+            checks.append(card(
+                "a11_clock", "Clock conservation (A11, W3-W4)", st, head, details,
+                "A11 with W3-W4: clock left at the end compared within game-length bins and reweighted to the Lichess mix; within 10% of the human target."))
+        else:
+            if not exp:
+                st, tail = "na", "There is no fitted human value to compare with (data/think_time.json)."
+            else:
+                st = "pass" if abs(frac - exp["mean"]) <= 0.10 * exp["mean"] else "warn"
+                tail = (f"Region players in {cls} games end with {exp['mean']:.0%} of their time budget on average ({exp['n']:,} game sides), "
+                        f"so the target is {exp['mean'] * 0.9:.0%} to {exp['mean'] * 1.1:.0%}.")
+            checks.append(card(
+                "a11_clock", "Clock conservation (A11)", st,
+                f"With a {clock['label']} clock Moodfish ended its games with {m['clock']['mean_end_ms'] / 1000:.0f} s on average "
+                f"({frac:.0%} of its time). {tail} {flags} game{'s' if flags != 1 else ''} lost on time.",
+                ["Time is simulated in the test report (P4): each move's think time is taken off a simulated clock; the run itself is as fast as before."],
+                "A11: the mean clock left at the end is within 10% of what the human games show for this kind of time control. "
+                "Game length matters: games against engines can be longer or shorter than the region players' games, so a miss is a warn, not a fail."))
+
+    # 3b. Long thinks over 10% of starting clock (Step 5 / W6)
+    timed_games = [g for g in ok_games if g.get("clock") and g.get("moves")]
+    if not clock or not timed_games:
+        m["think_over_10pct"] = {"games": 0}
+        checks.append(card("w6_long_think", "Thinks over 10% of starting time (W6)", "na", "No timed games with moves in this run."))
+    else:
+        start_ms = clock["initial_ms"]
+        limit_ms = 0.10 * start_ms
+        sides_over = sum(1 for g in timed_games if any((x.get("think_ms") or 0) > limit_ms for x in g["moves"]))
+        n_tg = len(timed_games)
+        share_over = sides_over / n_tg
+        ci_over = wilson_interval(sides_over, n_tg)
+        move_shares = sorted(x["think_ms"] / start_ms for x in timed if start_ms > 0)
+        moves_over = sum(1 for s in move_shares if s > 0.10)
+        p99 = _quantile(move_shares, 0.99)
+        p999 = _quantile(move_shares, 0.999)
+        m["think_over_10pct"] = {
+            "games": n_tg, "sides_over": sides_over, "share": share_over,
+            "ci": list(ci_over) if ci_over else None, "moves": len(move_shares), "moves_over": moves_over,
+            "p99_share": p99, "p999_share": p999, "limit_s": limit_ms / 1000.0,
+            "human": human_thinks,
+        }
+        ht_txt = ""
+        if human_thinks and human_thinks.get("side_over_10pct_share") is not None:
+            hs = human_thinks["side_over_10pct_share"]
+            hci = human_thinks.get("side_over_10pct_ci")
+            ht_txt = f" Lichess {clock['label']} humans: {hs:.1%}" + (f" (95% CI {hci[0]:.1%} to {hci[1]:.1%})." if hci else ".")
+            overlap = ci_over and hci and ci_over[0] <= hci[1] and ci_over[1] >= hci[0]
+            st = "pass" if (abs(share_over - hs) <= 0.10 or overlap) else "warn"
+        else:
+            st = "pass" if sides_over == 0 else "warn"
+        ci_txt = f" (95% CI {ci_over[0]:.1%} to {ci_over[1]:.1%})" if ci_over else ""
+        head = (f"{sides_over} of {n_tg} game sides ({share_over:.1%}{ci_txt}) had a think over 10% of the start ({limit_ms / 1000:.0f} s); "
+                f"{moves_over} of {len(move_shares):,} moves.{ht_txt}")
+        det = [f"Think as a share of starting clock: 99th percentile {p99:.1%} ({p99 * start_ms / 1000:.1f} s), "
+               f"99.9th percentile {p999:.1%} ({p999 * start_ms / 1000:.1f} s)." if p99 is not None else ""]
+        if human_thinks and human_thinks.get("p99_share") is not None:
+            det.append(f"Lichess ({human_thinks.get('sides', 0):,} sides): 99th pct {human_thinks['p99_share']:.1%}, "
+                       f"99.9th pct {human_thinks['p999_share']:.1%}.")
+        checks.append(card("w6_long_think", "Thinks over 10% of starting time (W6)", st, head, det,
+                           "W6 / M5a measurement: share of game sides with any think over 10% of the starting clock (60 s at 10+0). W6 caps this to 0% in M5b."))
+
+    # 4. Time trouble (A11, with Q1 and W4): time-trouble moves blunder (per-game blunders plus Q1's slips) about 1.8 times as
+    # often as an average move. W4 also measures the judged 150+ cp loss rate in time trouble vs other moves.
     judged = [x for x in all_moves if x["kind"] in JUDGED]
     zt = [x for x in judged if x.get("zeitnot_active")]
+    other_zt = [x for x in judged if x.get("zeitnot_active") is False]
     bad = lambda xs: sum(1 for x in xs if x["kind"] in ("blunder", "slip"))
     avg = (sum(1 for x in judged if x["kind"] == "blunder") / len(judged)) if judged else None
     slips = [x for x in all_moves if x["kind"] == "slip"]
@@ -154,11 +273,27 @@ def rt_checks(ok_games: list[dict], all_moves: list[dict], cfg: dict, meta: dict
     attempts = [x for x in all_moves if x.get("slip_fired")]
     rolls = [x for x in attempts if not x.get("slip_carried")]
     carried = [x for x in attempts if x.get("slip_carried")]
+
+    zt_150 = sum(1 for x in zt if (x.get("loss") or 0) >= 150)
+    ot_150 = sum(1 for x in other_zt if (x.get("loss") or 0) >= 150)
+    zt_150_rate = (zt_150 / len(zt)) if zt else None
+    ot_150_rate = (ot_150 / len(other_zt)) if other_zt else None
+    ratio_150 = (zt_150_rate / ot_150_rate) if (zt_150_rate is not None and ot_150_rate) else None
+    ratio_150_ci = ratio_ci(zt_150, len(zt), ot_150, len(other_zt))
+    judged_150 = {
+        "zeitnot": {"moves": len(zt), "big_150_count": zt_150, "big_150_rate": zt_150_rate,
+                    "big_150_ci": list(wilson_interval(zt_150, len(zt))) if zt else None},
+        "other": {"moves": len(other_zt), "big_150_count": ot_150, "big_150_rate": ot_150_rate,
+                  "big_150_ci": list(wilson_interval(ot_150, len(other_zt))) if other_zt else None},
+        "ratio": ratio_150, "ratio_ci": list(ratio_150_ci) if ratio_150_ci else None,
+    }
+
     m["zeitnot"] = {"moves": len(zt), "blunder_rate": (bad(zt) / len(zt)) if zt else None, "average_rate": avg,
                     "slips": len(slips), "slip_rolls_fired": len(rolls), "slip_attempts": len(attempts),
                     "slips_carried_over": sum(1 for x in carried if x["kind"] == "slip"),
                     "slip_reasons": dict(Counter(x.get("slip_reason") or "unknown" for x in attempts if x["kind"] != "slip")),
-                    "games_reaching_it": len({x["game"] for x in zt})}
+                    "games_reaching_it": len({x["game"] for x in zt}),
+                    "judged_150": judged_150}
     if len(zt) < 30 or not avg:
         checks.append(card("a11_zeitnot", "Time trouble raises the blunder rate (A11, Q1)", "na",
                            f"Only {len(zt)} judged moves were played in time trouble (needs 30)."
@@ -166,17 +301,31 @@ def rt_checks(ok_games: list[dict], all_moves: list[dict], cfg: dict, meta: dict
     else:
         ratio = m["zeitnot"]["blunder_rate"] / avg
         st = "pass" if ratio > 1.5 else "warn"
+        zt_details = [f"{m['zeitnot']['games_reaching_it']} games reached time trouble."]
+        if ratio_150 is not None:
+            r150_txt = (f"W4 judged 150+ cp loss rate: {zt_150}/{len(zt)} ({zt_150_rate:.1%}) in time trouble vs "
+                        f"{ot_150}/{len(other_zt)} ({ot_150_rate:.1%}) on other moves ({ratio_150:.2f}x"
+                        + (f", 95% CI {ratio_150_ci[0]:.2f} to {ratio_150_ci[1]:.2f}" if ratio_150_ci else "") + ").")
+            hz = (human_preset or {}).get("judged_zeitnot")
+            if hz and hz.get("ratio") is not None:
+                r150_txt += (f" Lichess {human_preset['aim']}: {hz['zeitnot']['big_150_rate']:.1%} "
+                             f"({hz['zeitnot']['big_150_count']}/{hz['zeitnot']['moves']}) vs "
+                             f"{hz['other']['big_150_rate']:.1%} ({hz['other']['big_150_count']}/{hz['other']['moves']}; "
+                             f"{hz['ratio']:.2f}x).")
+            zt_details.append(r150_txt)
+        if m["zeitnot"]["slip_reasons"]:
+            zt_details.append(f"Slip attempts that found no move ({len(attempts)} attempts in all): "
+                              + ", ".join(f"{k} {v}" for k, v in m["zeitnot"]["slip_reasons"].items()))
         checks.append(card(
             "a11_zeitnot", "Time trouble raises the blunder rate (A11, Q1)", st,
             f"In time trouble {m['zeitnot']['blunder_rate']:.1%} of {len(zt)} judged moves were blunders or slips, against {avg:.1%} "
             f"for an average move ({ratio:.1f} times). {len(slips)} time-trouble slips were played ({len(rolls)} slip rolls fired, "
             f"{m['zeitnot']['slips_carried_over']} of the slips after a roll carried over); "
-            "they are counted apart from the per-game blunders, so the F3 checks don't include them.",
-            [f"{m['zeitnot']['games_reaching_it']} games reached time trouble."]
-            + ([f"Slip attempts that found no move ({len(attempts)} attempts in all): " + ", ".join(f"{k} {v}" for k, v in m["zeitnot"]["slip_reasons"].items())]
-               if m["zeitnot"]["slip_reasons"] else []),
-            f"A11 with Q1: the rate in time trouble is more than 1.5 times an average move's (Q1 aims at {cfg['clock']['zeitnot_blunder_multiplier']} times). "
-            "Few moves make this noisy, so a miss is a warn."))
+            "they are counted apart from the per-game blunders, so the F3 checks don't include them."
+            + (f" Judged 150+ cp rate: {zt_150_rate:.1%} vs {ot_150_rate:.1%} ({ratio_150:.2f}x)." if ratio_150 is not None else ""),
+            zt_details,
+            f"A11 with Q1: the logged blunder+slip rate in time trouble is more than 1.5 times an average move's (Q1 aims at {cfg['clock']['zeitnot_blunder_multiplier']} times). "
+            "W4 also reports the judged 150+ cp loss rate in time trouble vs other moves beside the Lichess baseline. Few moves make this noisy, so a miss is a warn."))
 
     # 5. Long think, then a mediocre move
     lt = [x for x in all_moves if x.get("long_think_fired") and x["kind"] in JUDGED and x["kind"] not in ("blunder", "slip")]

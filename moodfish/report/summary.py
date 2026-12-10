@@ -85,6 +85,13 @@ def plain_summary(results: dict, previous: dict | None = None) -> str:
     rolls = (results.get("metrics") or {}).get("blunder_rolls")
     if rolls:
         lines += ["", "BLUNDER ROLLS (F2)"] + [f"  . {line}" for line in roll_lines(rolls, str(meta.get("config", "config.toml")))]
+    mates = (results.get("metrics") or {}).get("mates") or {}
+    if mates.get("table"):
+        lines += ["", "FORCED MATES SEEN (F1, W5)"]
+        for r in mates["table"]:
+            roll_txt = "none" if r["roll"] is None else ("pass" if r["roll"] else "fail")
+            tag = "in base" if r["in_base"] else "outside base"
+            lines.append(f"  . {r['kind']} (roll {roll_txt}, {tag}): {r['count']} (kept {r['mate_kept']}, lost {r['mate_lost']})")
     if results.get("not_built"):
         lines += ["", "NOT YET BUILT (so not tested)"]
         lines += [f"  . {x['name']}: {x['status']} ({x['why']})" for x in results["not_built"]]

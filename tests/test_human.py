@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 import chess
+import pytest
 from chess.engine import Cp, Mate
 
 from conftest import FakeGrader, make_game
@@ -299,6 +300,90 @@ def test_blind_spot_fit_and_s_checks(cfg):
     games = [_game(1, "draw", "move limit (judged)", themed), _game(2, "draw", "stalemate", plain)]
     f = tells.compute(games, {1: themed, 2: plain})
     assert f["themed_fit_share"] == 0.5 and abs(f["unthemed_chance_fit_share"] - 1 / 80) < 1e-9
-    cards, figures = s_checks(games, cfg)
-    status = {c["id"]: c["status"] for c in cards}
-    assert status["s2_blind_spot"] == "pass" and status["s1_resign"] == "na" and status["s3_misclick"] == "warn"
+    cards, figures = s_checks(games, cfg, human_preset=None)
+    status = {c["id"]: c for c in cards}
+    assert status["s2_blind_spot"]["status"] == "pass" and status["s1_resign"]["status"] == "na" and status["s3_misclick"]["status"] == "warn"
+
+
+def test_w4_resign_not_time_premature_and_maia_s1_draw_adjustment(cfg):
+    # Game 1: draw vs Maia where Maia had two consecutive moves at <= 3% win% (no mate) at ply >= 12 -> 0.85 resignation -> 0.15 draw.
+    opp_lost = [
+        {"ply": 11, "best_cp": -980, "is_mate": False},
+        {"ply": 13, "best_cp": -990, "is_mate": False},
+    ]
+    # Game 2: draw vs Maia where opponent had forced mate (not resigned under S1!) -> stays 1.0 draw.
+    opp_mated = [
+        {"ply": 12, "best_cp": -1000, "is_mate": True},
+        {"ply": 14, "best_cp": -1000, "is_mate": True},
+    ]
+    # Game 3: resigned loss at -1200 cp (not premature) + Game 4: resigned loss at -100 cp (premature: >=10% win!) + Game 5: time forfeit loss
+    res_ok = [_move(20, -1200, own_win_pct=1.0), _move(22, -1200, own_win_pct=1.0)]
+    res_prem = [_move(20, -100, own_win_pct=40.0), _move(22, -100, own_win_pct=40.0)]
+    games = [
+        _game(1, "draw", "stalemate", [_move(10, 980)], opp_moves=opp_lost),
+        _game(2, "draw", "threefold repetition", [_move(10, 1000)], opp_moves=opp_mated),
+        _game(3, "loss", "resignation", res_ok, resign_eval_cp=-1200),
+        _game(4, "loss", "resignation", res_prem, resign_eval_cp=-100),
+        _game(5, "loss", "time forfeit", [_move(20, 0, own_win_pct=50.0)]),
+    ]
+    f = tells.compute(games, {g["index"]: g["moves"] for g in games})
+    assert f["losses"] == 3 and f["losses_not_time"] == 2 and f["time_losses"] == 1
+    assert f["resign_share_not_time"] == pytest.approx(1.0) and f["resign_share"] == pytest.approx(2 / 3)
+    assert f["resign_10pct_count"] == 1 and f["resign_10pct_share"] == pytest.approx(0.5)
+    assert f["maia_draws"] == 2 and f["maia_opp_resign_draws"] == 1
+    assert f["maia_draws_adj"] == pytest.approx(1.15)
+    assert f["maia_draw_share_adj"] == pytest.approx(1.15 / 5)
+
+    # S1 check compares 10%+ share against human share instead of single highest figure.
+    human = {"aim": 1700, "resign_share_not_time": 0.72, "draw_share": 0.05,
+             "judged_losses": {"resign_10pct_share": 0.15, "resign_10pct_ci": [0.10, 0.21], "hopeless_moves_mean": 0.34}}
+    cards, _ = s_checks(games, cfg, human_preset=human)
+    s1 = {c["id"]: c for c in cards}["s1_resign"]
+    assert s1["status"] == "pass"
+    many = games + [_game(10 + i, "loss", "resignation", res_prem, resign_eval_cp=-100) for i in range(40)]
+    cards2, _ = s_checks(many, cfg, human_preset=human)
+    assert {c["id"]: c for c in cards2}["s1_resign"]["status"] == "fail"
+
+
+def test_human_tells_adds_lichess_column(tmp_path):
+    import json
+    import sys
+    from conftest import REPO
+    sys.path.insert(0, str(REPO))
+    import tools.human_tells as ht
+
+    res = {
+        "meta": {"label": "smoke"},
+        "metrics": {
+            "strength_maia": {"est": 1705},
+            "rt": {
+                "clock": {"fraction": 0.45, "reweighted_fraction": 0.52},
+                "zeitnot": {"judged_150": {"ratio": 1.4, "zeitnot": {"big_150_rate": 0.14}, "other": {"big_150_rate": 0.10}}},
+                "think_over_10pct": {"share": 0.30},
+            },
+        },
+        "games": [_game(1, "loss", "resignation", [_move(20, -1200)], resign_eval_cp=-1200)],
+    }
+    run_dir = tmp_path / "run_default"
+    run_dir.mkdir()
+    (run_dir / "results.json").write_text(json.dumps(res), encoding="utf-8")
+    (run_dir / "moves.jsonl").write_text(json.dumps({"game": 1, **_move(20, -1200)}) + "\n", encoding="utf-8")
+    lich_path = tmp_path / "lich.json"
+    lich_path.write_text(json.dumps({
+        "presets": {
+            "default": {
+                "aim": 1700, "tc": "10+0", "sides": 24510,
+                "resign_share_not_time": 0.724, "resign_share_all_losses": 0.644, "time_loss_share_of_losses": 0.11,
+                "draw_share": 0.045, "draws_by_kind": {"repetition": 494},
+                "clock_left": {"overall": {"mean": 0.542}},
+                "thinks": {"side_over_10pct_share": 0.164},
+                "judged_losses": {"sample_n": 300, "hopeless_moves_mean": 0.34, "hopeless_moves_resigned_mean": 0.33,
+                                  "hopeless_moves_mated_mean": 0.57, "resign_10pct_share": 0.162},
+                "judged_zeitnot": {"sides_judged": 300, "ratio": 0.71, "zeitnot": {"big_150_rate": 0.083}, "other": {"big_150_rate": 0.117}},
+            }
+        }
+    }), encoding="utf-8")
+    out_md = tmp_path / "ht.md"
+    assert ht.main(["--run", f"default={run_dir}", "--lichess", str(lich_path), "--region", str(tmp_path / "none.json"), "--out", str(out_md)]) == 0
+    md = out_md.read_text(encoding="utf-8")
+    assert "Lichess (10+0)" in md and "72.4%" in md and "Draws vs Maia with S1 opponent resigning (W4)" in md
