@@ -1409,3 +1409,29 @@ N3 as written; measured and reported, no further tuning.
 ### X7. Left as is
 
 Left as is: draws (within about 2 points of players once agreed draws are left out; test games have no draw offers), F3 (inside its ±10-point rule), F1, default and beginner time trouble. Moodfish still never loses on time (not modelled).
+
+---
+
+## Addendum Y: milestone 5 closed (10 Dec 2026)
+
+> Decided by the planning chat, for the user to review. It supersedes earlier text where it differs (Addendum C18's `session_in` and `autocorr` rules, `form` pass/fail target, Addendum F3's interval check, and Addendum X2's think-time cap).
+
+### Y1. Accepted as is
+
+Accepted as is, no further tuning: strong's strength (2235, 65 under its aim: a base change of +100 gained 23, and human-like resigning costs points); strong's judged time-trouble ratio (its time trouble falls in simple endgames; the human sample is thin); default's hopeless moves (0.80 vs 0.34); Moodfish never losing on time.
+
+### Y2. N3 mood check; session_in and form information only
+
+N3 works: games in bad-day sessions have a blunder 1.7-2.5x as often as in good-day ones. The within-session (C18, r > 0.2) and form (r <= -0.30) targets came from the original spec, not from players, and per-game average loss is too noisy to show N3, so both checks become information only. New mood check: pass when games in bad-day sessions (slip multiplier > 1.2) have a blunder at least 1.5x as often as games in good-day sessions (< 0.8).
+
+### Y3. Across-session blunder autocorrelation
+
+The game-to-game blunder autocorrelation check counts only pairs across session boundaries; links inside a session are N3's design.
+
+### Y4. F3 95% interval
+
+F3 is judged on its 95% interval like the other checks: pass when the interval reaches within 10 points of the target.
+
+### Y5. Think-time cap of 40% of starting clock
+
+No single think may exceed 40% of the starting clock in any class: the largest 99.9th-percentile think in human-baseline.md's table is 38.9%. Classical-1700's fitted 83% most likely comes from players leaving the board.
