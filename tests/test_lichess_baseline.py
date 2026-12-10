@@ -40,7 +40,10 @@ def test_bands_and_rated_filter():
     assert lb.matching_bands(1000, 799) == []          # opponent > 200 below measured side
     assert lb.matching_bands(1201, 1100) == []         # measured side > 100 from aim
     assert lb.matching_bands(1750, 1950) == ["default"]
+    assert lb.matching_bands(2000, 1850) == ["2000"]
     assert lb.matching_bands(2250, 2050) == ["strong"]
+    assert lb.matching_bands(2500, 2350) == ["master"]
+    assert lb.matching_bands(2400, 2400) == ["strong", "master"]
 
     base = {"Event": "Rated Rapid game", "Result": "1-0", "WhiteElo": 1700, "BlackElo": 1680, "Termination": "Normal"}
     assert lb.is_rated_valid(base)
@@ -173,3 +176,85 @@ def test_judged_lost_games_and_zeitnot_with_stockfish():
     zsum = lb.summarize_judged_zeitnot(zres)
     assert zsum["other"]["moves"] == 1 and zsum["zeitnot"]["moves"] == 1
     assert zsum["zeitnot"]["big_150_count"] == 1
+
+
+def test_z3_master_extra_tc_pool_and_quality_judging(monkeypatch):
+    # Game with 10+5 time control in master band populates sampled_extra_sides['master'] when 10+0 < 500
+    g1_mt = _pgn_with_clocks([
+        ("e4", "0:10:00", ""), ("e5", "0:10:00", ""),
+        ("Nf3", "0:09:50", ""), ("Nc6", "0:09:50", ""),
+    ])
+    rows = [
+        {"Event": "Rated Rapid game", "Result": "1-0", "WhiteElo": 2500, "BlackElo": 2480,
+         "Termination": "Normal", "TimeControl": "600+5", "movetext": g1_mt},
+    ]
+    agg = lb.aggregate_rows(rows, sample=10, seed=1, master_min_sides=500)
+    assert agg["presets"]["master"]["sides"] == 0   # 10+5 does not count into 10+0 game-level sides
+    assert len(agg["sampled_extra_sides"]["master"]) == 2
+    assert agg["sampled_extra_sides"]["master"][0]["tc_label"] == "10+5"
+
+    # Unit-test Z3 quality judging filters: ply >= 17, non-forced, |eval| <= 400, clock >= 60s vs < 60s, cap 1000, engine-only
+    class _FakeMaia:
+        def probabilities(self, board, self_elo, oppo_elo):
+            moves = list(board.legal_moves)
+            return {m: (0.80 if m.uci() == "a2a3" else 0.02 if m.uci() == "h2h3" else 0.01) for m in moves}
+
+    b = chess.Board()
+    sans = []
+    # Play 16 plies (8 moves each): balanced opening a3/a6 repetitions or legal quiet moves
+    opening = ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6",
+               "O-O", "Be7", "d3", "b5", "Bb3", "d6", "c3", "O-O"]
+    for s in opening:
+        b.push_san(s)
+        sans.append(s)
+    # Ply 16 = White move 9 ('h3'), ply 17 = Black move 9 ('Na5'), ply 18 = White ('a3'), ply 19 = Black ('c5'), ply 20 = White ('Re1')
+    more = ["h3", "Na5", "a3", "c5", "Re1"]
+    sans.extend(more)
+    own_clocks = [500.0] * len(sans[::2])
+    # In own_clocks for White (plies 0,2,...,16,18,20 -> own indices 0..10):
+    # ply 18 is index 9 (clock_before = own_clocks[8] -> 500s calm); ply 20 is index 10 (clock_before = own_clocks[9] -> make 30s zeitnot!)
+    own_clocks[9] = 30.0
+
+    calls = iter([
+        (20, -100, {"pv": [chess.Move.from_uci("a2a3")]}, 120, True),    # ply 18 ('a2a3' -> matches both SF & Maia, loss=120 -> calm)
+        (50, 50, {"pv": [chess.Move.from_uci("h2h3")]}, 0, False),       # would be ply 20 ('h3' -> zeitnot? Note 'Re1' -> 'e1f1'? Wait let's match SF top-1 to f1e1? No! Use a fake board judge!)
+    ])
+    fake_moves = list(chess.Board().legal_moves)
+    monkeypatch.setattr(lb, "_JUDGE", object())
+    monkeypatch.setattr(lb, "_MAIA", _FakeMaia())
+    re1_mv = chess.Move.from_uci("f1e1")
+    a3_mv = chess.Move.from_uci("a2a3")
+
+    def fake_judge(judge, board, mv, color, depth):
+        if board.ply() == 18:
+            return (100, -1100, {"pv": [re1_mv]}, 1200, True)  # loss=1200 -> capped 1000, not SF best ('f1e1' vs 'a2a3'), Maia p('a2a3')=0.80 -> Maia Top-1!
+        return (50, 50, {"pv": [mv]}, 0, False)                 # ply 20 ('Re1'): SF best == mv, Maia gives 0.01 < 0.05 -> engine-only in zeitnot!
+
+    monkeypatch.setattr(lb, "judge_move", fake_judge)
+    monkeypatch.setattr(_FakeMaia, "probabilities", lambda self, board, s, o: {a3_mv: 0.80, re1_mv: 0.01})
+    item = {"color": "white", "aim": 2500, "initial_s": 600.0, "sans": sans, "own_clocks": own_clocks}
+    res = lb._judge_quality_side(item)
+    assert len(res["calm"]) == 1 and len(res["zeitnot"]) == 1   # ply 16 skipped cleanly!
+    qsum = lb.summarize_judged_quality([res])
+    assert qsum["calm"]["mean_loss"]["mean"] == pytest.approx(1000.0)
+    assert qsum["calm"]["loss_300"]["count"] == 1
+    assert qsum["calm"]["maia_top1"]["count"] == 1
+    assert qsum["zeitnot"]["sf_top1"]["count"] == 1 and qsum["zeitnot"]["engine_only"]["count"] == 1
+    md = lb.render_quality_markdown({
+        "meta": {"source": "hf", "licence": "CC0", "month": "2025-09", "games_scanned": 1,
+                 "download_mode": "local", "http_bytes_downloaded": 0, "extra_http_bytes_downloaded": 0,
+                 "dest": "d", "download_note": "", "judge_depth": 12, "recheck_depth": 20, "recheck_loss_cp": 100},
+        "bands": {"2500": {"band": "master", "aim": 2500, "z3": qsum, "z3_10_0": qsum, "z3_inc_extra": qsum,
+                           "sides": 1, "wins": 1, "draws": 0, "losses": 0,
+                           "losses_by_kind": {"mate": 0, "resignation": 0, "time": 0},
+                           "mate_share_of_losses": None, "resign_share_all_losses": None,
+                           "resign_share_not_time": None, "resign_share_not_time_ci": None,
+                           "time_loss_share_of_losses": None, "time_loss_share_ci": None,
+                           "draw_share": 0.0, "draw_share_ci": [0.0, 0.8],
+                           "draws_by_kind": {k: 0 for k in lb.DRAW_KINDS},
+                           "draw_shares_by_kind": {k: None for k in lb.DRAW_KINDS},
+                           "clock_left": {"overall": {"n": 0, "mean": None, "ci": None},
+                                          "by_result": {r: {"n": 0, "mean": None, "ci": None} for r in ("win", "draw", "loss")},
+                                          "by_plies": {p: {"n": 0, "mean": None, "ci": None, "share_of_sides": None} for p in lb.PLY_BINS}}}},
+    })
+    assert "Z3 Quality Measures" in md and "2500 (10+5 + 15+10)" in md

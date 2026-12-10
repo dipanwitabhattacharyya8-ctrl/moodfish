@@ -27,6 +27,7 @@ DEFAULTS: dict[str, Any] = {
         "threads": 1,                    # 1 keeps seeded games reproducible
         "base_elo": 1600,
         "opponent_elo": 0,               # 0 = the same as base_elo
+        "sample_power": 1.0,             # Z6: raise Maia's chances to this power before drawing candidates
         "startup_timeout_s": 60,
         "move_timeout_s": 10,
     },
@@ -356,6 +357,8 @@ def validate(cfg: dict) -> None:
         problems.append("selection.candidate_set_size must be at least 1")
     if cfg["maia"]["threads"] < 1:
         problems.append("maia.threads must be at least 1")
+    if cfg["maia"]["sample_power"] <= 0:
+        problems.append("maia.sample_power must be positive")
     if cfg["veto"]["candidates"] < 1:
         problems.append("veto.candidates must be at least 1")
     s = cfg["session"]

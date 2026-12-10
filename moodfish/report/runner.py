@@ -201,16 +201,49 @@ def set_gap(path: Path, minutes: float) -> None:
     path.write_text(json.dumps(state), encoding="utf-8")
 
 
+def _play_with_watchdog(engine, board: chess.Board, limit: chess.engine.Limit,
+                        game_token: str, label: str = "the engine"):
+    """Run engine.play under MOVE_TIMEOUT_S watchdog, raising EngineError/TimeoutError on hang or failure."""
+    hung = threading.Event()
+
+    def _kill():
+        hung.set()
+        try:
+            engine.transport.kill()
+        except Exception:
+            pass
+
+    watchdog = threading.Timer(MOVE_TIMEOUT_S, _kill)
+    watchdog.start()
+    try:
+        return engine.play(board, limit, game=game_token, info=chess.engine.INFO_ALL)
+    except (chess.engine.EngineError, chess.engine.EngineTerminatedError, TimeoutError) as e:
+        if hung.is_set():
+            moves = " ".join(m.uci() for m in board.move_stack)
+            raise TimeoutError(
+                f"{label} did not answer within {MOVE_TIMEOUT_S:.0f} s (position {board.fen()}, moves {moves})"
+            ) from e
+        raise
+    finally:
+        watchdog.cancel()
+
+
 def play_session(session: dict) -> list[dict]:
     """Play one session's games in order."""
     state = Path(session["state_file"])
     prepare_session_file(state, session["session_index"])
+    opp_state = Path(session["opp_state_file"]) if session.get("opp_state_file") else None
+    if opp_state is not None:
+        prepare_session_file(opp_state, session["session_index"])
     results = []
     maia = None
     try:
         for n, spec in enumerate(session["games"]):
             if n:
-                set_gap(state, session["break_gap_minutes"] if spec["break_before"] else 0.0)
+                gap = session["break_gap_minutes"] if spec["break_before"] else 0.0
+                set_gap(state, gap)
+                if opp_state is not None:
+                    set_gap(opp_state, gap)
             if spec.get("opp_kind") == "maia" and maia is None:
                 maia = MaiaOpponent()
             results.append(play_game(spec, maia))
@@ -281,41 +314,40 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
         if rec["opp_kind"] == "sf":
             opp = _popen(str(sf))
             opp.configure({"Threads": 1, "Hash": 32, "UCI_LimitStrength": True, "UCI_Elo": spec["opp_elo"]})
+        elif rec["opp_kind"] == "moodfish":
+            opp_log_path = out_dir / "logs" / f"opp_game{gid:03d}.jsonl"
+            opp_log_path.unlink(missing_ok=True)
+            opp = _popen([sys.executable, "-m", "moodfish"], timeout=60, cwd=spec.get("engine_dir") or REPO)
+            opp_opts = {"ConfigFile": spec["opp_config"], "Seed": spec["opp_seed"], "LogFile": str(opp_log_path)}
+            if clock and "SimulateTime" in opp.options:
+                opp_opts["SimulateTime"] = True
+            if "SessionFile" in opp.options and spec.get("opp_session_file"):
+                opp_opts["SessionFile"] = spec["opp_session_file"]
+            opp.configure(opp_opts)
+            opp.ping()
         game_token = f"game{gid}"
         limit_me = chess.engine.Limit(time=spec["movetime"])
         limit_opp = chess.engine.Limit(time=spec["opp_movetime"])
+        opp_mf_movetime = spec.get("opp_moodfish_movetime", spec["movetime"])
         my_ms = opp_ms = float(clock["initial_ms"]) if clock else None
         inc_ms = float(clock["inc_ms"]) if clock else 0.0
         log_pos = 0
+        opp_log_pos = 0
         while not board.is_game_over(claim_draw=True) and board.ply() < spec["max_plies"]:
             if board.turn == our_color:
                 fen, number = board.fen(), board.fullmove_number
                 t = time.perf_counter()
-                # A watchdog: an engine that never answers must show up as an error, not hang the whole run.
-                hung = threading.Event()
-
-                def _kill(engine=me, flag=hung):
-                    flag.set()
-                    try:
-                        engine.transport.kill()
-                    except Exception:
-                        pass
-                watchdog = threading.Timer(MOVE_TIMEOUT_S, _kill)
-                watchdog.start()
                 if clock:
                     w, b_ = (my_ms, opp_ms) if our_color == chess.WHITE else (opp_ms, my_ms)
                     limit_me = chess.engine.Limit(time=spec["movetime"], white_clock=w / 1000, black_clock=b_ / 1000,
                                                   white_inc=inc_ms / 1000, black_inc=inc_ms / 1000)
                 try:
-                    res = me.play(board, limit_me, game=game_token, info=chess.engine.INFO_ALL)
+                    res = _play_with_watchdog(me, board, limit_me, game_token, "the engine")
                 except (chess.engine.EngineError, chess.engine.EngineTerminatedError, TimeoutError) as e:
-                    why = (f"the engine did not answer within {MOVE_TIMEOUT_S:.0f} s (position {board.fen()}, moves {' '.join(m.uci() for m in board.move_stack)})"
-                           if hung.is_set() else f"{type(e).__name__}: {e}")
-                    rec["errors"].append(f"ply {board.ply()}: {why}")
+                    rec["errors"].append(f"ply {board.ply()}: {e}" if isinstance(e, TimeoutError)
+                                         else f"ply {board.ply()}: {type(e).__name__}: {e}")
                     rec["termination"] = "engine error"
                     break
-                finally:
-                    watchdog.cancel()
                 dt = time.perf_counter() - t
                 rec["max_move_s"] = max(rec["max_move_s"], dt)
                 note = res.info.get("string") or ""
@@ -345,6 +377,43 @@ def play_game(spec: dict, maia: MaiaOpponent | None = None) -> dict:
                 their_move = maia.move(board, spec["opp_elo"], maia_rng)
                 theirs.append((their_ply, their_fen, their_move, their_number))
                 board.push(their_move)
+            elif rec["opp_kind"] == "moodfish":
+                opp_fen = board.fen()
+                if clock:
+                    w, b_ = (my_ms, opp_ms) if our_color == chess.WHITE else (opp_ms, my_ms)
+                    opp_lim = chess.engine.Limit(time=opp_mf_movetime, white_clock=w / 1000, black_clock=b_ / 1000,
+                                                 white_inc=inc_ms / 1000, black_inc=inc_ms / 1000)
+                else:
+                    opp_lim = chess.engine.Limit(time=opp_mf_movetime)
+                try:
+                    opp_res = _play_with_watchdog(opp, board, opp_lim, game_token, "opponent Moodfish")
+                except (chess.engine.EngineError, chess.engine.EngineTerminatedError, TimeoutError) as e:
+                    rec["errors"].append(f"opp ply {board.ply()}: {e}" if isinstance(e, TimeoutError)
+                                         else f"opp ply {board.ply()}: {type(e).__name__}: {e}")
+                    rec["termination"] = "engine error"
+                    break
+                opp_note = opp_res.info.get("string") or ""
+                if "error" in opp_note.lower():
+                    msg = f"opp: {opp_note}"
+                    if msg not in rec["errors"]:
+                        rec["errors"].append(msg)
+                if opp_note.strip() == "resign":
+                    rec["result"] = "win"
+                    rec["termination"] = "opponent resignation"
+                    break
+                opp_mv = opp_res.move
+                if opp_mv is None or opp_mv not in board.legal_moves:
+                    rec["errors"].append(f"opp ply {board.ply()}: illegal or missing move {opp_mv}")
+                    rec["termination"] = "illegal move"
+                    break
+                board.push(opp_mv)
+                if clock:
+                    opp_row, opp_log_pos = _last_row(opp_log_path, opp_log_pos, opp_fen)
+                    opp_ms = opp_ms - float((opp_row or {}).get("think_ms") or 0) + inc_ms
+                    if opp_ms <= 0:
+                        rec["result"] = "win"
+                        rec["termination"] = "opponent time forfeit"
+                        break
             else:
                 t_opp = time.perf_counter()
                 board.push(opp.play(board, limit_opp, game=game_token).move)
@@ -423,6 +492,9 @@ def _last_row(path: Path, pos: int, fen: str) -> tuple[dict | None, int]:
 def _finish_result(rec, board, our_color, spec, judge) -> None:
     if rec.get("termination") in ("engine error", "illegal move"):
         rec["result"] = "error"
+        return
+    if rec.get("result") in ("win", "draw", "loss"):
+        rec.setdefault("adjudicated", False)
         return
     if rec.get("termination") == "resignation":
         rec["result"], rec["adjudicated"] = "loss", False
@@ -547,7 +619,11 @@ def _grade_opponent(theirs, color, judge, spec) -> list[dict]:
 
 def _pgn(board: chess.Board, rec: dict, spec: dict) -> str:
     game = chess.pgn.Game.from_board(board)
-    me, them = "Moodfish", f"{'Maia' if spec.get('opp_kind') == 'maia' else 'Stockfish'} {spec['opp_elo']}"
+    me = "Moodfish"
+    if spec.get("opp_kind") == "moodfish":
+        them = spec.get("opp_label") or f"Moodfish {spec['opp_elo']}"
+    else:
+        them = f"{'Maia' if spec.get('opp_kind') == 'maia' else 'Stockfish'} {spec['opp_elo']}"
     white, black = (me, them) if spec["color"] == "white" else (them, me)
     score = {"win": 1.0, "draw": 0.5, "loss": 0.0}.get(rec.get("result"))
     if score is None:

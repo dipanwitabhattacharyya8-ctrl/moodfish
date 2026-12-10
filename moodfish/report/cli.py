@@ -21,7 +21,7 @@ from pathlib import Path
 
 from moodfish.config import app_dir, load_config
 from moodfish.maia import MaiaError, sidecar_command
-from moodfish.report import metrics, page, summary
+from moodfish.report import metrics, page, quality, summary
 from moodfish.report.matetest import run_mate_test
 from moodfish.report.runner import play_session
 from moodfish.seeding import stream_rng
@@ -91,11 +91,15 @@ def build_sessions(args, out_dir: Path, config: Path, opponents: list, base_seed
         k = len(sessions) + 1
         length = min(draw_session_length(cfg_session, rng), args.games - i)
         state_file = str(out_dir / "sessions" / f"session{k:03d}.json")
+        opp_cfg = getattr(args, "opp_config", None)
+        opp_state_file = str(out_dir / "sessions" / f"opp_session{k:03d}.json") if opp_cfg else None
+        opp_label = getattr(args, "opp_label", None)
         games = []
         for n in range(length):
-            games.append({
+            okind, oelo = opponents[i % len(opponents)]
+            g_spec = {
                 "index": i + 1,
-                "opp_kind": opponents[i % len(opponents)][0], "opp_elo": opponents[i % len(opponents)][1],
+                "opp_kind": okind, "opp_elo": oelo,
                 "color": "white" if (i // len(opponents)) % 2 == 0 else "black",
                 "seed": _engine_seed(base_seed, i + 1),
                 "session_index": k, "game_in_session": n + 1, "session_length": length,
@@ -104,9 +108,21 @@ def build_sessions(args, out_dir: Path, config: Path, opponents: list, base_seed
                 "config": str(config), "movetime": args.movetime, "opp_movetime": args.opp_movetime,
                 "clock": getattr(args, "clock_spec", None),
                 "judge_depth": args.judge_depth, "max_plies": args.max_plies, "out_dir": str(out_dir),
-            })
+            }
+            if okind == "moodfish" and opp_cfg:
+                g_spec.update({
+                    "opp_config": str(opp_cfg),
+                    "opp_label": opp_label or f"Moodfish {Path(opp_cfg).stem}",
+                    "opp_session_file": opp_state_file,
+                    "opp_seed": _engine_seed(base_seed + 999_983, i + 1),
+                    "opp_moodfish_movetime": args.movetime,
+                })
+            games.append(g_spec)
             i += 1
-        sessions.append({"session_index": k, "state_file": state_file, "break_gap_minutes": gap, "games": games})
+        sess = {"session_index": k, "state_file": state_file, "break_gap_minutes": gap, "games": games}
+        if opp_state_file:
+            sess["opp_state_file"] = opp_state_file
+        sessions.append(sess)
     return sessions
 
 
@@ -134,8 +150,8 @@ def _manifest(meta: dict, sessions: list[dict], games: list[dict]) -> dict:
                          "game_in_session": spec["game_in_session"], "break_before": spec["break_before"],
                          "result": g.get("result"), "engine": info or None})
         out.append({"session_index": s["session_index"], "session_length": len(s["games"]), "games": rows})
-    keep = ("label", "started", "seed", "seed_mode", "config", "commit", "dirty", "levels", "maia_levels", "movetime",
-            "opp_movetime", "judge_depth", "clock")
+    keep = ("label", "started", "seed", "seed_mode", "config", "opp_config", "commit", "dirty", "levels",
+            "maia_levels", "movetime", "opp_movetime", "judge_depth", "clock")
     return {**{k: meta.get(k) for k in keep}, "break_gap_minutes": sessions[0]["break_gap_minutes"] if sessions else None,
             "sessions": out}
 
@@ -154,9 +170,11 @@ def lower_priority(priority: str = "below_normal") -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="moodfish-report", description="Play test games and write the Moodfish test report.")
     ap.add_argument("--games", type=int, default=40, help="number of games (default 40; the brief's acceptance run is 200)")
-    ap.add_argument("--levels", default=DEFAULT_LEVELS, help="Stockfish UCI_Elo opponents, comma separated ('' for none)")
+    ap.add_argument("--levels", default=None, help="Stockfish UCI_Elo opponents, comma separated ('' for none)")
     ap.add_argument("--maia-levels", default=None,
                     help=f"Maia opponents at these ratings (default {DEFAULT_MAIA_LEVELS} when Maia is set up; '' for none)")
+    ap.add_argument("--opp-config", default=None, help="second Moodfish config file for 10+0 head-to-head games (alternating colours)")
+    ap.add_argument("--no-quality-maia", action="store_true", help="skip post-run Maia-3 band annotation for Z3 quality measures")
     ap.add_argument("--no-mate-test", action="store_true", help="skip F1's repeated-trials mate test")
     ap.add_argument("--label", default=None, help="name for this run, e.g. 'milestone 1'")
     ap.add_argument("--config", default=None, help="Moodfish config file (default: config.toml)")
@@ -177,25 +195,34 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--open", action="store_true", help="open the finished report in the default browser")
     args = ap.parse_args(argv)
 
+    opp_config = Path(args.opp_config).resolve() if args.opp_config else None
+    if opp_config and not args.clock:
+        args.clock = "10+0"
     args.clock_spec = parse_clock(args.clock) if args.clock else None
     if args.clock and args.clock_spec is None:
         ap.error("--clock wants minutes+seconds, for example 10+0 or 5+3")
     engine_dir = Path(args.engine_dir).resolve() if args.engine_dir else REPO
     config = Path(args.config).resolve() if args.config else engine_dir / "config.toml"
     cfg = load_config(config, required=bool(args.config))
-    levels = [int(x) for x in args.levels.split(",") if x.strip()]
+    levels_text = args.levels if args.levels is not None else ("" if opp_config else DEFAULT_LEVELS)
+    levels = [int(x) for x in levels_text.split(",") if x.strip()]
     try:
         sidecar_command(load_config(REPO / "config.toml"))
         maia_ready = True
     except MaiaError:
         maia_ready = False
-    maia_text = args.maia_levels if args.maia_levels is not None else (DEFAULT_MAIA_LEVELS if maia_ready else "")
+    maia_text = args.maia_levels if args.maia_levels is not None else ("" if opp_config else (DEFAULT_MAIA_LEVELS if maia_ready else ""))
     maia_levels = [int(x) for x in maia_text.split(",") if x.strip()]
     if maia_levels and not maia_ready:
         ap.error("Maia opponents need Maia: run tools/setup_maia.py, or pass --maia-levels ''")
     opponents = [("sf", x) for x in levels] + [("maia", x) for x in maia_levels]
+    if opp_config:
+        opp_cfg = load_config(opp_config, required=True)
+        args.opp_config = opp_config
+        args.opp_label = f"Moodfish {opp_config.stem}"
+        opponents.append(("moodfish", int(opp_cfg["maia"]["base_elo"])))
     if not opponents:
-        ap.error("no opponents: give --levels or --maia-levels")
+        ap.error("no opponents: give --levels, --maia-levels or --opp-config")
     # Q / P1 (C9): 3 sessions per 8 CPU threads (12 on the 32-thread PC). 8 used a quarter of the CPU; 12 ran a 200-game
     # report about 38% faster with at least 7 GB of memory still free.
     workers = args.workers or max(1, min(args.games, (os.cpu_count() or 4) * 3 // 8))
@@ -218,7 +245,8 @@ def main(argv: list[str] | None = None) -> int:
     sessions = build_sessions(args, out_dir, config, opponents, base_seed, cfg["session"], engine_dir)
     workers = min(workers, len(sessions))
     print(f"Playing {args.games} games in {len(sessions)} sessions, {workers} sessions at a time, "
-          f"vs Stockfish {levels or 'none'}, Maia {maia_levels or 'none'} ...", flush=True)
+          f"vs Stockfish {levels or 'none'}, Maia {maia_levels or 'none'}"
+          + (f", Moodfish {_shown_path(opp_config, engine_dir)}" if opp_config else "") + " ...", flush=True)
     games: list[dict] = []
     with ProcessPoolExecutor(max_workers=workers, initializer=lower_priority, initargs=(args.priority,)) as pool:
         # Longest sessions first, so one long session does not run alone at the end.
@@ -252,9 +280,16 @@ def main(argv: list[str] | None = None) -> int:
         else:
             mate_test = {"skipped": "Maia is not set up"}
 
+    if maia_ready and not args.no_quality_maia and not args.engine_dir and cfg["maia"]["enabled"]:
+        n_ann = quality.annotate_games_band_maia(games, cfg, workers=min(workers, 4))
+        if n_ann:
+            print(f"Scored {n_ann:,} Z3 moves with Maia-3 at band {quality.band_aim_for_config(cfg)}.", flush=True)
+
     meta = {
         "label": label, "started": started_iso, "duration_s": round(time.time() - started, 1),
-        "games": args.games, "levels": levels, "maia_levels": maia_levels, "movetime": args.movetime,
+        "games": args.games, "levels": levels, "maia_levels": maia_levels,
+        "opp_config": _shown_path(opp_config, engine_dir) if opp_config else None,
+        "movetime": args.movetime,
         "opp_movetime": args.opp_movetime, "mate_test": mate_test, "clock": args.clock_spec,
         "judge_depth": args.judge_depth, "workers": workers, "seed": base_seed,
         "seed_mode": "fixed" if args.seed is not None else "entropy",
@@ -264,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
         "dirty": bool(_git("status", "--porcelain", "--", "moodfish", "data", "*.toml", cwd=engine_dir)),
         "branch": _git("rev-parse", "--abbrev-ref", "HEAD", cwd=engine_dir), "tests": tests,
     }
-    results = metrics.analyse(games, cfg, meta)
+    results = metrics.analyse(games, cfg, meta, human_quality=quality.load_human_quality())
     results["meta"] = meta
     results["verdict"] = metrics.verdict(results["checks"])
 

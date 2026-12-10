@@ -59,10 +59,17 @@ def roll_lines(rolls: dict, preset: str) -> list[str]:
 
 def plain_summary(results: dict, previous: dict | None = None) -> str:
     meta, checks, v = results["meta"], results["checks"], results["verdict"]
+    opp_parts = []
+    if meta.get("levels"):
+        opp_parts.append(f"Stockfish at {', '.join(str(x) for x in meta['levels'])}")
+    if meta.get("maia_levels"):
+        opp_parts.append(f"Maia at {', '.join(str(x) for x in meta['maia_levels'])}")
+    if meta.get("opp_config"):
+        opp_parts.append(f"Moodfish ({meta['opp_config']})")
+    opp_str = " and ".join(opp_parts) or "Stockfish at none and Maia at none"
     lines = [
         f"MOODFISH TEST REPORT: {meta['label']}",
-        f"{meta['games']} games ({meta.get('config', 'config.toml')}) against Stockfish at {', '.join(str(x) for x in meta['levels']) or 'none'}"
-        f" and Maia at {', '.join(str(x) for x in meta.get('maia_levels') or []) or 'none'}, "
+        f"{meta['games']} games ({meta.get('config', 'config.toml')}) against {opp_str}, "
         f"{meta['started'][:16].replace('T', ' ')}, took {meta['duration_s'] / 60:.1f} min.",
         "",
         f"Overall: {v['pass']} passed, {v['warn']} warnings, {v['fail']} failed"

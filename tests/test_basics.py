@@ -190,3 +190,15 @@ def test_think_time():
     assert 1.0 < t < 3.0
     low = think_time(parse_go("wtime 60000 btime 1000".split()), chess.BLACK, 50)
     assert 0.01 <= low < 0.2
+
+
+def test_z6_sample_power_and_master_config(tmp_path):
+    base = load_config(REPO / "config.toml", required=True)
+    assert base["maia"]["sample_power"] == 1.0
+    master = load_config(REPO / "config-blended-master.toml", required=True)
+    assert master["maia"]["base_elo"] == 2600
+    for phase in ("opening", "middlegame", "endgame"):
+        assert isinstance(master["veto"]["max_loss_cp"][phase], (int, float))
+    (tmp_path / "bad_pow.toml").write_text("[maia]\nsample_power = 0.0\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="sample_power"):
+        load_config(tmp_path / "bad_pow.toml", required=True)

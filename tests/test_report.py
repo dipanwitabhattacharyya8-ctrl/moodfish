@@ -779,3 +779,116 @@ def test_y4_f3_judged_on_95pct_interval():
         gf = dict(g, moves=[move()] * 4 if idx_f > 200 else g["moves"])
         far.append(gf)
     assert by_id(metrics.analyse(far, beg_cfg, dict(META, games=len(far))))["clean"]["status"] == "fail"
+
+
+def test_z3_quality_measures_interpolation_and_pool_intervals(tmp_path):
+    from moodfish.report import pool, quality
+
+    hq = {
+        "bands": {
+            "1100": {"band": "beginner", "aim": 1100, "z3": {"calm": {"moves": 100, "loss_150": {"share": 0.20}, "mean_loss": {"mean": 90.0}}}},
+            "1700": {"band": "default", "aim": 1700, "z3": {"calm": {"moves": 100, "loss_150": {"share": 0.14}, "mean_loss": {"mean": 60.0}}}},
+            "2000": {"band": "2000", "aim": 2000, "z3": {"calm": {"moves": 100, "loss_150": {"share": 0.10}, "mean_loss": {"mean": 45.0}}}},
+            "2300": {"band": "strong", "aim": 2300, "z3": {"calm": {"moves": 100, "loss_150": {"share": 0.06}, "mean_loss": {"mean": 30.0}}}},
+            "2500": {"band": "master", "aim": 2500, "z3": {"calm": {"moves": 100, "loss_150": {"share": 0.04}, "mean_loss": {"mean": 20.0}}}},
+        }
+    }
+    # Inside 1700..2000 midpoint -> rating 1850, extrapolated=False
+    r_mid = quality.interpolate_quality_rating(0.12, [(1100, 0.20), (1700, 0.14), (2000, 0.10), (2300, 0.06), (2500, 0.04)])
+    assert r_mid["rating"] == pytest.approx(1850.0) and not r_mid["extrapolated"]
+    # Better than 2500 (0.02 vs 0.04, end segment 2300->2500 drops 0.02 per 200 Elo) -> 2700 extrapolated
+    r_hi = quality.interpolate_quality_rating(0.02, [(1100, 0.20), (1700, 0.14), (2000, 0.10), (2300, 0.06), (2500, 0.04)])
+    assert r_hi["rating"] == pytest.approx(2700.0) and r_hi["extrapolated"]
+    # Worse than 1100 -> extrapolated below 1100
+    r_lo = quality.interpolate_quality_rating(0.26, [(1100, 0.20), (1700, 0.14), (2000, 0.10), (2300, 0.06), (2500, 0.04)])
+    assert r_lo["rating"] == pytest.approx(500.0) and r_lo["extrapolated"]
+
+    # Build moves testing Z3 filters: ply < 17 ignored, only ignored, |best_cp| > 400 ignored, < 60s -> zeitnot, loss capped at 1000
+    import chess
+    ms = [
+        move(ply=16, loss=200, judge_best="e2e4", clock_before_ms=300_000, band_maia={"aim": 1700, "p": 0.1, "is_top1": False}),  # ply < 17
+        {"ply": 18, "number": 10, "san": "a4", "uci": "a2a4", "fen": chess.Board().fen(), "best_cp": 20, "played_cp": 20,
+         "loss": 0, "judge_best": None, "kind": "only", "phase": "middlegame", "tilt": 0.0, "clock_before_ms": 300_000},          # forced
+        {"ply": 20, "number": 11, "san": "b4", "uci": "b2b4", "fen": chess.Board().fen(), "best_cp": 450, "played_cp": 450,
+         "loss": 0, "judge_best": "b2b4", "kind": "normal", "phase": "middlegame", "tilt": 0.0, "clock_before_ms": 300_000},        # decided
+        {"ply": 22, "number": 12, "san": "c4", "uci": "c2c4", "fen": chess.Board().fen(), "best_cp": 0, "played_cp": -1000,
+         "loss": 1200, "judge_best": "d2d4", "kind": "normal", "phase": "middlegame", "tilt": 0.0, "clock_before_ms": 120_000,
+         "selection_fallback": "maia_list", "band_maia": {"aim": 1700, "p": 0.40, "is_top1": True}},                              # calm #1 (cap 1000)
+        {"ply": 24, "number": 13, "san": "Nf3", "uci": "g1f3", "fen": chess.Board().fen(), "best_cp": 100, "played_cp": 100,
+         "loss": 0, "judge_best": "g1f3", "kind": "fallback", "phase": "middlegame", "tilt": 0.0, "clock_before_ms": 120_000,
+         "selection_fallback": "stockfish_best", "band_maia": {"aim": 1700, "p": 0.02, "is_top1": False}},                          # calm #2 (SF top1 + engine-only)
+        {"ply": 26, "number": 14, "san": "g4", "uci": "g2g4", "fen": chess.Board().fen(), "best_cp": 50, "played_cp": -150,
+         "loss": 200, "judge_best": "e2e4", "kind": "normal", "phase": "middlegame", "tilt": 0.0, "clock_before_ms": 30_000,
+         "band_maia": {"aim": 1700, "p": 0.10, "is_top1": False}},                                                                # zeitnot
+    ]
+    z3 = quality.summarize_z3_moves(ms, band_aim=1700)
+    assert z3["calm"]["moves"] == 2 and z3["zeitnot"]["moves"] == 1
+    assert z3["calm"]["loss_150"]["share"] == pytest.approx(0.5)
+    assert z3["calm"]["mean_loss"]["mean"] == pytest.approx(500.0)
+    assert z3["calm"]["sf_top1"]["share"] == pytest.approx(0.5)
+    assert z3["calm"]["maia_top1"]["share"] == pytest.approx(0.5)
+    assert z3["calm"]["engine_only"]["share"] == pytest.approx(0.5)
+    assert z3["fallbacks"]["maia_list"]["count"] == 1 and z3["fallbacks"]["stockfish_best"]["count"] == 1
+
+    # Full analyse + pool integration check (override plies directly without game() overwriting ply=n*2)
+    g1 = {"index": 1, "color": "white", "opp_kind": "sf", "opp_elo": 1700, "result": "win", "termination": "checkmate",
+          "errors": [], "slow_moves": 0, "max_move_s": 0.3, "moves": ms * 10, "plies": 60, "budget": 0, "form_elo": 0, "pgn": ""}
+    res = metrics.analyse([g1], CFG, dict(META, games=1, config="config.toml"), human_quality=hq)
+    res["meta"] = dict(META, games=1, config="config.toml")
+    res["verdict"] = metrics.verdict(res["checks"])
+    c = by_id(res)["z3_quality"]
+    assert c["status"] == "pass" and "Quality rating:" in c["headline"]
+    assert res["metrics"]["quality"]["ratings"]["loss_150"]["rating"] < 1100
+    assert res["metrics"]["quality"]["ratings"]["loss_150"]["extrapolated"]
+
+    rd = tmp_path / "run_q"
+    rd.mkdir()
+    (rd / "results.json").write_text(json.dumps(res), encoding="utf-8")
+    (rd / "moves.jsonl").write_text("\n".join(json.dumps({"game": 1, **m}) for m in g1["moves"]) + "\n", encoding="utf-8")
+    pooled, _ = pool.pool_runs([rd], label="pq", cfg=CFG, human_quality=hq)
+    assert pooled["metrics"]["intervals"]["z3_engine_only"]["est"] == pytest.approx(0.5)
+    assert pooled["metrics"]["intervals"]["fallback_stockfish_best"]["k"] == 10
+    assert "Quality rating (150+ share)" in pool.render_intervals_markdown(pooled)
+
+
+def test_moodfish_h2h_build_sessions_and_metrics():
+    class A:
+        games, movetime, opp_movetime, judge_depth, max_plies = 6, 0.25, 0.1, 12, 100
+        opp_config = str(REPO / "config-blended-strong.toml")
+        opp_label = "Moodfish strong"
+        clock_spec = {"initial_ms": 600_000.0, "inc_ms": 0.0, "label": "10+0", "class": "rapid"}
+
+    sessions = build_sessions(A, REPO / "reports" / "x", REPO / "config-blended-master.toml",
+                              [("moodfish", 2300)], 20261221, CFG["session"])
+    specs = [g for s in sessions for g in s["games"]]
+    assert len(specs) == 6
+    assert [g["color"] for g in specs] == ["white", "black", "white", "black", "white", "black"]
+    assert all(g["opp_kind"] == "moodfish" and g["opp_moodfish_movetime"] == 0.25 for g in specs)
+    assert all(g["opp_seed"] != g["seed"] and g["opp_session_file"] != g["session_file"] for g in specs)
+
+    gs = [
+        {"index": i + 1, "color": "white" if i % 2 == 0 else "black", "opp_kind": "moodfish", "opp_elo": 2300,
+         "result": "win" if i < 15 else ("draw" if i < 17 else "loss"), "termination": "checkmate",
+         "errors": [], "slow_moves": 0, "max_move_s": 0.2, "moves": [move()], "plies": 40, "budget": 0, "form_elo": 0, "pgn": ""}
+        for i in range(20)
+    ]
+    res = metrics.analyse(gs, CFG, dict(META, games=20, opp_config="config-blended-strong.toml"))
+    h2h = res["metrics"]["head_to_head"]
+    assert h2h["score"] == pytest.approx((15 + 1.0) / 20)   # 0.80 -> +240.8 Elo -> ~2476 anchored at 2235
+    assert h2h["anchored_elo"] == pytest.approx(2235.0 - 400.0 * (2.0 * 0.3010299956639812 * -1), abs=2.0)
+    assert by_id(res)["strength"]["status"] == "pass" and "2235" in by_id(res)["strength"]["headline"]
+
+
+@requires_stockfish
+def test_moodfish_vs_moodfish_end_to_end(tmp_path):
+    code = main(["--games", "2", "--config", str(REPO / "config.toml"), "--opp-config", str(REPO / "config.toml"),
+                 "--movetime", "0.03", "--judge-depth", "6", "--max-plies", "10", "--workers", "2",
+                 "--no-tests", "--no-mate-test", "--no-quality-maia", "--label", "h2h-e2e", "--seed", "77", "--out", str(tmp_path)])
+    assert code == 0
+    run = next(tmp_path.iterdir())
+    res = json.loads((run / "results.json").read_text(encoding="utf-8"))
+    assert res["meta"]["clock"]["label"] == "10+0" and res["meta"]["opp_config"] == "config.toml"
+    assert res["metrics"]["completed"] == 2 and res["metrics"]["errors"] == 0
+    assert [g["color"] for g in res["games"]] == ["white", "black"]
+    assert all(g["opp_kind"] == "moodfish" for g in res["games"])
+    assert res["metrics"]["head_to_head"] is not None

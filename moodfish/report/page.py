@@ -256,6 +256,8 @@ def opponents_text(meta: dict) -> str:
         parts.append(f"Stockfish limited to {', '.join(str(x) for x in meta['levels'])} (Stockfish's own scale)")
     if meta.get("maia_levels"):
         parts.append(f"Maia playing at {', '.join(str(x) for x in meta['maia_levels'])} (human-like opponents)")
+    if meta.get("opp_config"):
+        parts.append(f"Moodfish ({meta['opp_config']})")
     return " and ".join(parts) or "no opponents"
 
 
@@ -348,7 +350,9 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
         avg = "-" if g.get("avg_loss") is None else "%.0f" % g["avg_loss"]
         sess = g.get("session")
         where = "-" if not sess else f"{sess['session_index']}.{sess['game_in_session']}" + (" *" if sess.get("after_break") else "")
-        grows += (f"<tr><td class='num'>{g['index']}</td><td style='white-space:nowrap'>{where}</td><td>{esc(g['color'])}</td><td>{esc(opponent_label(g.get('opp_kind', 'sf'), g['opp_elo']))}</td><td>{res}</td>"
+        opp_name = opponent_label(g.get("opp_kind", "sf"), g["opp_elo"],
+                                  meta.get("opp_config") if g.get("opp_kind") == "moodfish" else None)
+        grows += (f"<tr><td class='num'>{g['index']}</td><td style='white-space:nowrap'>{where}</td><td>{esc(g['color'])}</td><td>{esc(opp_name)}</td><td>{res}</td>"
                   f"<td>{esc(str(g.get('termination', '')))}</td><td class='num'>{(g.get('plies') or 0) // 2}</td>"
                   f"<td class='num'>{g.get('blunders', 0)} / {g.get('budget', '-')}</td><td class='num'>{g.get('book_moves', 0)}</td>"
                   f"<td class='num'>{avg}</td><td class='num'>{g.get('form_elo', '-')}</td></tr>")

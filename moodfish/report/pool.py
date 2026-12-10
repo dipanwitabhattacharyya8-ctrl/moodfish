@@ -8,11 +8,12 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 
 from moodfish.config import app_dir, load_config
-from moodfish.report import metrics, page, summary, tells
+from moodfish.report import metrics, page, quality, summary, tells
 from moodfish.report.tells import mean_interval, opponent_would_resign, ratio_ci, wilson_interval
 
 REPO = app_dir()
@@ -29,6 +30,21 @@ def resolve_run_dir(name: str | Path) -> Path:
     raise FileNotFoundError(f"Run directory not found: {name}")
 
 
+def _load_pgns_by_round(pgn_path: Path) -> dict[int, str]:
+    """Extract individual game PGNs keyed by Round integer without touching any other files."""
+    if not pgn_path.exists():
+        return {}
+    text = pgn_path.read_text(encoding="utf-8", errors="replace").strip()
+    if not text:
+        return {}
+    out: dict[int, str] = {}
+    for chunk in re.split(r"\n\n+(?=\[Event )", text):
+        m = re.search(r'^\[Round "(\d+)"\]', chunk, flags=re.MULTILINE)
+        if m:
+            out[int(m.group(1))] = chunk
+    return out
+
+
 def load_run_dir(run_dir: Path) -> tuple[dict, list[dict]]:
     res = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
     by_game: dict[int, list[dict]] = {}
@@ -39,10 +55,13 @@ def load_run_dir(run_dir: Path) -> tuple[dict, list[dict]]:
                 continue
             m = json.loads(line)
             by_game.setdefault(m["game"], []).append(m)
+    pgns = _load_pgns_by_round(run_dir / "games.pgn")
     games = []
     for g in res.get("games", []):
         gc = copy.deepcopy(g)
         gc["moves"] = sorted(by_game.get(g["index"], []), key=lambda x: x.get("ply", 0))
+        if not gc.get("pgn") and g["index"] in pgns:
+            gc["pgn"] = pgns[g["index"]]
         games.append(gc)
     return res, games
 
@@ -123,6 +142,21 @@ def compute_pooled_intervals(pooled_games: list[dict], results: dict, cfg: dict)
                        n=n_games, k=blundering)
     if f3_sess_ci is not None:
         f3_item["sessions"] = f3_sessions
+    q = m.get("quality") or {}
+    q_calm = q.get("calm") or {}
+    q_fb = q.get("fallbacks") or {}
+
+    def q_share(key: str) -> dict:
+        s = q_calm.get(key) or {}
+        return _ci_item(s.get("share"), s.get("ci"), n=s.get("n"), k=s.get("count"))
+
+    def q_mean(key: str) -> dict:
+        s = q_calm.get(key) or {}
+        return _ci_item(s.get("mean"), s.get("ci"), n=s.get("n"))
+
+    fb_ml = q_fb.get("maia_list") or {}
+    fb_sf = q_fb.get("stockfish_best") or {}
+
     return {
         "strength_maia": m.get("strength_maia"),
         "strength_sf": m.get("strength"),
@@ -195,6 +229,17 @@ def compute_pooled_intervals(pooled_games: list[dict], results: dict, cfg: dict)
         "curve_mean_step": _ci_item(t.get("curve_mean_step"), mean_interval(steps), n=len(steps)),
         "curve_swing_share": _ci_item(t.get("curve_swing_share"), wilson_interval(swings, len(steps)),
                                       n=len(steps), k=swings),
+        "z3_loss_50": q_share("loss_50"),
+        "z3_loss_100": q_share("loss_100"),
+        "z3_loss_150": q_share("loss_150"),
+        "z3_loss_300": q_share("loss_300"),
+        "z3_mean_loss": q_mean("mean_loss"),
+        "z3_sf_top1": q_share("sf_top1"),
+        "z3_maia_mean_chance": q_mean("maia_mean_chance"),
+        "z3_maia_top1": q_share("maia_top1"),
+        "z3_engine_only": q_share("engine_only"),
+        "fallback_maia_list": _ci_item(fb_ml.get("share"), fb_ml.get("ci"), n=fb_ml.get("n"), k=fb_ml.get("count")),
+        "fallback_stockfish_best": _ci_item(fb_sf.get("share"), fb_sf.get("ci"), n=fb_sf.get("n"), k=fb_sf.get("count")),
     }
 
 
@@ -239,7 +284,8 @@ def _annotate_cards_with_intervals(checks: list[dict], intervals: dict) -> None:
 
 
 def pool_runs(run_dirs: list[Path], label: str | None = None, cfg: dict | None = None,
-              human_baseline=None) -> tuple[dict, list[dict]]:
+              human_baseline=None, human_quality=None, annotate_maia: bool = False,
+              workers: int = 4) -> tuple[dict, list[dict]]:
     """Pool several runs of one preset into one analysed results dict and combined game list."""
     if not run_dirs:
         raise ValueError("Need at least one run directory to pool")
@@ -325,10 +371,14 @@ def pool_runs(run_dirs: list[Path], label: str | None = None, cfg: dict | None =
         "branch": metas[0].get("branch"),
         "tests": tests,
     }
-    if human_baseline is None:
-        results = metrics.analyse(pooled_games, cfg, pooled_meta)
-    else:
-        results = metrics.analyse(pooled_games, cfg, pooled_meta, human_baseline=human_baseline)
+    if annotate_maia:
+        quality.annotate_games_band_maia(pooled_games, cfg, workers=workers)
+    kwargs: dict = {}
+    if human_baseline is not None:
+        kwargs["human_baseline"] = human_baseline
+    if human_quality is not None:
+        kwargs["human_quality"] = human_quality
+    results = metrics.analyse(pooled_games, cfg, pooled_meta, **kwargs)
     results["meta"] = pooled_meta
     intervals = compute_pooled_intervals(pooled_games, results, cfg)
     results["metrics"]["intervals"] = intervals
@@ -399,6 +449,25 @@ def render_intervals_markdown(results: dict) -> str:
     row_pct("Clock left at end (length-reweighted, W4)", "clock_left_reweighted")
     row_pct("Game sides with think > 10% of start (raw)", "thinks_over_10pct_sides")
     row_pct("Game sides with think > 10% of start (length-reweighted, X3)", "thinks_over_10pct_reweighted")
+    row_pct("Z3 (>=60 s): loss 50+ cp", "z3_loss_50")
+    row_pct("Z3 (>=60 s): loss 100+ cp", "z3_loss_100")
+    row_pct("Z3 (>=60 s): loss 150+ cp", "z3_loss_150")
+    row_pct("Z3 (>=60 s): loss 300+ cp", "z3_loss_300")
+    row_num("Z3 (>=60 s): mean loss (cap 1000)", "z3_mean_loss", digits=1)
+    row_pct("Z3 (>=60 s): Stockfish Top-1", "z3_sf_top1")
+    row_pct("Z3 (>=60 s): Maia-3 mean chance", "z3_maia_mean_chance")
+    row_pct("Z3 (>=60 s): Maia-3 Top-1", "z3_maia_top1")
+    row_pct("Z3 (>=60 s): engine-only (<5%)", "z3_engine_only")
+    row_pct("Fallback: Maia list", "fallback_maia_list")
+    row_pct("Fallback: Stockfish best", "fallback_stockfish_best")
+
+    q = results["metrics"].get("quality") or {}
+    rat = q.get("ratings") or {}
+    for k, title in (("loss_150", "Quality rating (150+ share)"), ("mean_loss", "Quality rating (mean loss)")):
+        r = rat.get(k) or {}
+        if r.get("rating") is not None:
+            tag = " (extrapolated)" if r.get("extrapolated") else ""
+            lines.append(f"| {title} | {r['rating']:.0f}{tag} | - | {q.get('band')} ({q.get('aim')}) |")
 
     per_run = results["metrics"].get("per_run") or []
     if per_run:
@@ -425,13 +494,16 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--label", default=None, help="label for the pooled report")
     ap.add_argument("--config", default=None, help="override config file")
+    ap.add_argument("--workers", type=int, default=4, help="workers for band Maia annotation when missing")
+    ap.add_argument("--no-quality-maia", action="store_true", help="skip Maia-3 band scoring when moves lack band_maia")
     ap.add_argument("--out", required=True, help="output folder for pooled results.json, report.html, summary.txt")
     ap.add_argument("runs", nargs="+", help="run folders (under reports/runs or full paths)")
     args = ap.parse_args(argv)
 
     run_dirs = [resolve_run_dir(r) for r in args.runs]
     cfg = load_config(Path(args.config).resolve(), required=True) if args.config else None
-    results, games = pool_runs(run_dirs, label=args.label, cfg=cfg)
+    results, games = pool_runs(run_dirs, label=args.label, cfg=cfg,
+                               annotate_maia=not args.no_quality_maia, workers=args.workers)
 
     out_dir = Path(args.out)
     if not out_dir.is_absolute() and not str(out_dir).startswith(("reports", ".")):

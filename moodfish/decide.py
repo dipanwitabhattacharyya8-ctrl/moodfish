@@ -549,8 +549,13 @@ def _decide(board, game, cfg, grader, book, base_elo, think_time, go_depth, go_n
         level = {c.move for c in cands if not c.score.is_mate() and abs(c.cp) <= oc["draw_level_cp"]}
         details["draw_seek"] = len(level)
 
+    power = cfg["maia"].get("sample_power", 1.0)
+
     def weight(m: chess.Move) -> float:
-        w = (probs.get(m, 0.0) + 1e-6) * style_weight(cfg, board, m, phase)
+        p = probs.get(m, 0.0)
+        if power != 1.0 and p > 0.0:
+            p = p ** power
+        w = (p + 1e-6) * style_weight(cfg, board, m, phase)
         if m in level:
             w *= oc["draw_weight"]
         return w * cfg["veto"]["best_move_weight"] if m == best.move else w

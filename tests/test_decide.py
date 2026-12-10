@@ -577,3 +577,18 @@ def test_l2_every_phase_table_has_a_low_anchor_and_gets_tighter_with_rating():
         limits = [table[str(r)] if str(r) in table else table[r] for r in ratings]
         assert limits == sorted(limits, reverse=True)           # a stronger player is allowed fewer centipawns of loss
         assert veto_limit(real, phase, 600) >= veto_limit(real, phase, 1100) >= veto_limit(real, phase, 2300)
+
+
+def test_z6_sample_power_sharpens_maia_sampling(cfg):
+    maia = fake_maia({"e1g1": 0.65, "a2a3": 0.35}, rest=0.0)
+    c1 = dict(cfg, maia=dict(cfg["maia"], sample_power=1.0),
+              selection=dict(cfg["selection"], candidate_set_size=1))
+    c2 = dict(cfg, maia=dict(cfg["maia"], sample_power=2.0),
+              selection=dict(cfg["selection"], candidate_set_size=1))
+    # Baseline default cfg (without explicit sample_power override vs explicit 1.0) draws identically.
+    assert decide(MID.copy(), make_game(cfg, 7), cfg, FakeGrader(DEEP), maia=maia).move == \
+        decide(MID.copy(), make_game(c1, 7), c1, FakeGrader(DEEP), maia=maia).move
+    n = 300
+    top1 = sum(decide(MID.copy(), make_game(c1, s), c1, FakeGrader(DEEP), maia=maia).move.uci() == "e1g1" for s in range(n))
+    top2 = sum(decide(MID.copy(), make_game(c2, s), c2, FakeGrader(DEEP), maia=maia).move.uci() == "e1g1" for s in range(n))
+    assert top2 / n > top1 / n + 0.08

@@ -16,11 +16,12 @@ import chess
 
 from moodfish.book import Book
 from moodfish.config import resolve_path
-from moodfish.report import tells
+from moodfish.report import quality, tells
 from moodfish.report.rt import rt_checks
 from moodfish.report.tells import mean_interval, ratio_ci, wilson_interval
 
 _UNSET = object()
+STRONG_ANCHOR_ELO = 2235
 
 PHASES = ("opening", "middlegame", "endgame")
 # Moves where the engine really had a choice. Book moves, forced moves and
@@ -87,7 +88,9 @@ def pl(n: int, word: str) -> str:
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
-def opponent_label(kind: str, elo: int) -> str:
+def opponent_label(kind: str, elo: int, opp_config: str | None = None) -> str:
+    if kind == "moodfish":
+        return f"Moodfish {Path(opp_config).stem}" if opp_config else f"Moodfish {elo}"
     return f"{'Maia' if kind == 'maia' else 'Stockfish'} {elo}"
 
 
@@ -733,7 +736,79 @@ def tilt_lengths(game_moves: list[dict]) -> list[tuple[int, bool]]:
 
 # ---------------------------------------------------------------- the analysis
 
-def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET) -> dict:
+def quality_check(q: dict) -> dict:
+    """Addendum Z3 (information only): move-level quality measures, fallback shares and human-curve ratings."""
+    calm = q.get("calm") or {}
+    zt = q.get("zeitnot") or {}
+    fb = q.get("fallbacks") or {}
+    ratings = q.get("ratings") or {}
+    n = calm.get("moves", 0)
+    band = q.get("band") or str(q.get("aim") or "")
+    aim = q.get("aim")
+
+    def pct(st: dict | None, digits: int = 1) -> str:
+        s = (st or {}).get("share")
+        return f"{100 * s:.{digits}f}%" if s is not None else "n/a"
+
+    def mean_s(st: dict | None, digits: int = 1, as_pct: bool = False) -> str:
+        v = (st or {}).get("mean")
+        if v is None:
+            return "n/a"
+        return f"{100 * v:.{digits}f}%" if as_pct else f"{v:.{digits}f}"
+
+    def rate_txt(r: dict | None) -> str:
+        if not r or r.get("rating") is None:
+            return "n/a"
+        return f"{r['rating']:.0f}" + (" (extrapolated)" if r.get("extrapolated") else "")
+
+    fb_ml = fb.get("maia_list") or {}
+    fb_sf = fb.get("stockfish_best") or {}
+    if n < 20:
+        st = "na"
+        head = f"Only {n} qualifying moves from ply 17 on with |eval| <= 400 cp and >= 60 s left (needs 20)."
+    else:
+        st = "pass"
+        head = (
+            f"{n:,} calm qualifying moves (band {band} / {aim}): "
+            f"50+ {pct(calm.get('loss_50'))}, 100+ {pct(calm.get('loss_100'))}, "
+            f"150+ {pct(calm.get('loss_150'))}, 300+ {pct(calm.get('loss_300'))}; "
+            f"mean loss {mean_s(calm.get('mean_loss'))} cp; SF Top-1 {pct(calm.get('sf_top1'))}. "
+            f"Maia-3 at {aim}: mean p {mean_s(calm.get('maia_mean_chance'), as_pct=True)}, "
+            f"Top-1 {pct(calm.get('maia_top1'))}, engine-only {pct(calm.get('engine_only'))}. "
+            f"Quality rating: {rate_txt(ratings.get('loss_150'))} (150+), {rate_txt(ratings.get('mean_loss'))} (mean loss). "
+            f"Fallbacks: Maia list {pct(fb_ml, 2)}, SF best {pct(fb_sf, 2)}."
+        )
+
+    details = [
+        f"Filter: ply >= {quality.QUALITY_MIN_PLY}, non-forced, judged |eval| <= {quality.QUALITY_MAX_EVAL_CP} cp, "
+        f">= {int(quality.QUALITY_MIN_CLOCK_S)} s left (time-trouble shown apart); loss capped at {quality.QUALITY_LOSS_CAP_CP} cp.",
+        f"Fallbacks ({fb.get('total_moves', 0):,} moves, {fb.get('weighed_moves', 0):,} weighed): "
+        f"Maia list {fb_ml.get('count', 0)} ({pct(fb_ml, 2)}), "
+        f"Stockfish best {fb_sf.get('count', 0)} ({pct(fb_sf, 2)}).",
+    ]
+    if zt.get("moves"):
+        details.append(
+            f"Time-trouble (< 60 s, {zt['moves']:,} moves): "
+            f"50+ {pct(zt.get('loss_50'))}, 100+ {pct(zt.get('loss_100'))}, "
+            f"150+ {pct(zt.get('loss_150'))}, 300+ {pct(zt.get('loss_300'))}; "
+            f"mean loss {mean_s(zt.get('mean_loss'))} cp; SF Top-1 {pct(zt.get('sf_top1'))}; "
+            f"engine-only {pct(zt.get('engine_only'))}."
+        )
+    hb = ((q.get("human_band") or {}).get("z3") or {}).get("calm")
+    if hb and hb.get("moves"):
+        details.append(
+            f"Lichess {aim} humans ({hb['moves']:,} moves): "
+            f"50+ {pct(hb.get('loss_50'))}, 100+ {pct(hb.get('loss_100'))}, "
+            f"150+ {pct(hb.get('loss_150'))}, 300+ {pct(hb.get('loss_300'))}; "
+            f"mean loss {mean_s(hb.get('mean_loss'))} cp; SF Top-1 {pct(hb.get('sf_top1'))}; "
+            f"Maia mean p {mean_s(hb.get('maia_mean_chance'), as_pct=True)}, Top-1 {pct(hb.get('maia_top1'))}, "
+            f"engine-only {pct(hb.get('engine_only'))}."
+        )
+    return chk("z3_quality", "Move quality yardstick (Z3)", st, head, details,
+               "Z3 (information only): move-level quality and Maia-3 alignment vs Lichess band, with human-curve quality ratings.")
+
+
+def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET, human_quality=_UNSET) -> dict:
     ok_games = [g for g in games if g.get("result") in ("win", "draw", "loss")]
     all_moves = [dict(m, game=g["index"]) for g in games for m in g["moves"]]
     n = len(ok_games)
@@ -746,18 +821,53 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET) -> 
         g["blunders"] = sum(1 for m in g["moves"] if m["kind"] == "blunder")
         g["book_moves"] = sum(1 for m in g["moves"] if m["kind"] == "book")
 
-    # ---- results by opponent (Stockfish and Maia ratings are different scales, so kept apart)
-    levels = sorted({(g.get("opp_kind", "sf"), g["opp_elo"]) for g in games}, key=lambda k: (k[0] != "sf", k[1]))
+    # ---- results by opponent (Stockfish, Maia and Moodfish H2H ratings kept apart)
+    levels = sorted({(g.get("opp_kind", "sf"), g["opp_elo"]) for g in games},
+                    key=lambda k: ({"sf": 0, "maia": 1, "moodfish": 2}.get(k[0], 3), k[1]))
     by_level = []
     for kind, lv in levels:
         gs = [g for g in ok_games if g.get("opp_kind", "sf") == kind and g["opp_elo"] == lv]
         w, d, l = (sum(1 for g in gs if g["result"] == r) for r in ("win", "draw", "loss"))
-        by_level.append({"opp_kind": kind, "opp_elo": lv, "label": opponent_label(kind, lv), "n": len(gs), "win": w,
+        lbl = opponent_label(kind, lv, meta.get("opp_config") if kind == "moodfish" else None)
+        by_level.append({"opp_kind": kind, "opp_elo": lv, "label": lbl, "n": len(gs), "win": w,
                          "draw": d, "loss": l, "score": (w + d / 2) / len(gs) if gs else None})
     points = {"win": 1.0, "draw": 0.5, "loss": 0.0}
     family = lambda kind: [(g["opp_elo"], points[g["result"]]) for g in ok_games if g.get("opp_kind", "sf") == kind]
     strength = estimate_strength(family("sf"))
     strength_maia = estimate_strength(family("maia"))
+
+    mf_games = [g for g in ok_games if g.get("opp_kind") == "moodfish"]
+    h2h = None
+    if mf_games:
+        scores = [points[g["result"]] for g in mf_games]
+        sc_mean = sum(scores) / len(scores)
+        sc_ci = mean_interval(scores)
+
+        def _elo_diff(p: float | None) -> float | None:
+            if p is None or p <= 0.0 or p >= 1.0:
+                return None
+            return -400.0 * math.log10(1.0 / p - 1.0)
+
+        diff = _elo_diff(sc_mean)
+        diff_lo = _elo_diff(max(0.0, sc_ci[0])) if sc_ci else None
+        diff_hi = _elo_diff(min(1.0, sc_ci[1])) if sc_ci else None
+        h2h = {
+            "opp_config": meta.get("opp_config"),
+            "opp_elo": mf_games[0]["opp_elo"],
+            "anchor_elo": STRONG_ANCHOR_ELO,
+            "n": len(mf_games),
+            "win": sum(1 for g in mf_games if g["result"] == "win"),
+            "draw": sum(1 for g in mf_games if g["result"] == "draw"),
+            "loss": sum(1 for g in mf_games if g["result"] == "loss"),
+            "score": sc_mean,
+            "score_ci": [sc_ci[0], sc_ci[1]] if sc_ci else None,
+            "diff": diff,
+            "diff_ci": [diff_lo, diff_hi] if (diff_lo is not None and diff_hi is not None) else None,
+            "anchored_elo": (STRONG_ANCHOR_ELO + diff) if diff is not None else None,
+            "anchored_ci": ([STRONG_ANCHOR_ELO + diff_lo, STRONG_ANCHOR_ELO + diff_hi]
+                            if (diff_lo is not None and diff_hi is not None) else None),
+            "estimate": estimate_strength([(STRONG_ANCHOR_ELO, sc) for sc in scores]),
+        }
 
     # ---- blunders
     blunder_moves = [m for m in all_moves if m["kind"] == "blunder"]
@@ -816,6 +926,7 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET) -> 
 
     metrics = {
         "games": len(games), "completed": n, "levels": by_level, "strength": strength, "strength_maia": strength_maia,
+        "head_to_head": h2h,
         "plies_avg": _mean([g["plies"] for g in ok_games]),
         "rolled_clean": rolled_clean, "observed_clean": observed_clean,
         "rolled_dist": dict(rolled_dist), "played_dist": dict(played_dist),
@@ -872,7 +983,24 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET) -> 
     primary, scale = (strength_maia, "Maia's human-rating scale") if use_maia else (strength, "Stockfish's own rating scale")
     if primary is None:
         primary, scale = strength_maia, "Maia's human-rating scale"
-    if primary is None:
+    if primary is None and h2h is not None:
+        sc = h2h["score"]
+        sci = h2h["score_ci"]
+        sc_txt = f"{sc:.1%}" + (f" (95% CI {sci[0]:.1%} to {sci[1]:.1%})" if sci else "")
+        if h2h["anchored_elo"] is not None:
+            aci = h2h["anchored_ci"]
+            elo_txt = (f"{h2h['diff']:+.0f} Elo -> {h2h['anchored_elo']:.0f} anchored at {STRONG_ANCHOR_ELO}"
+                       + (f" (95% CI {aci[0]:.0f} to {aci[1]:.0f})" if aci else ""))
+        else:
+            elo_txt = strength_text(h2h["estimate"]) if h2h.get("estimate") else "one-sided"
+        st = "pass" if (h2h["n"] >= 20 and h2h["anchored_elo"] is not None) else "na"
+        checks.append(chk("strength", "Estimated strength", st,
+                          f"Head-to-head vs {opponent_label('moodfish', h2h['opp_elo'], h2h.get('opp_config'))}: "
+                          f"score {sc_txt} over {h2h['n']} games ({h2h['win']} won, {h2h['draw']} drawn, {h2h['loss']} lost); {elo_txt}.",
+                          ["Anchored to strong's M5b measured 2235 per Addendum Z4."],
+                          "Head-to-head score on the same simulated clock (Z4).",
+                          data=h2h))
+    elif primary is None:
         checks.append(chk("strength", "Estimated strength", "na", "No finished games, so no estimate."))
     else:
         if primary["kind"] == "at_least":
@@ -1148,6 +1276,25 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET) -> 
     metrics["blunder_rolls"] = blunder_rolls(ok_games, all_moves, blunder_moves)
     s_cards, metrics["tells"] = s_checks(ok_games, cfg, human_preset=human_preset)
     checks += s_cards
+
+    if human_quality is _UNSET:
+        human_quality = quality.load_human_quality()
+    band_aim = quality.band_aim_for_config(cfg)
+    band_name, human_qband = quality.match_quality_band(human_quality, cfg=cfg, aim=band_aim)
+    ok_moves = [dict(m, game=g["index"]) for g in ok_games for m in g["moves"]]
+    z3 = quality.summarize_z3_moves(ok_moves, band_aim=band_aim)
+    q_ratings = quality.quality_ratings(z3["calm"], human_quality)
+    metrics["quality"] = {
+        "band": band_name,
+        "aim": band_aim,
+        "calm": z3["calm"],
+        "zeitnot": z3["zeitnot"],
+        "fallbacks": z3["fallbacks"],
+        "ratings": q_ratings,
+        "human_band": ({"band": band_name, "aim": human_qband["aim"], "z3": human_qband.get("z3")}
+                       if human_qband else None),
+    }
+    checks.append(quality_check(metrics["quality"]))
 
     return {"metrics": metrics, "checks": checks, "blunders": blunder_moves,
             "not_built": [{"name": n, "why": w, "status": st_} for n, w, st_ in NOT_BUILT],

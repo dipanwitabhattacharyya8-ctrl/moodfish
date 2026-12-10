@@ -1,0 +1,11 @@
+# Master preset candidate (Addendum Z2): extends config-blended-strong.toml with base_elo 2600
+# and scalar per-phase [veto.max_loss_cp] (no rating table). Starting baseline matches M7a variant A (600 cp).
+extends = 'config-blended-strong.toml'
+
+[maia]
+base_elo = 2600
+
+[veto.max_loss_cp]
+opening = 600
+middlegame = 600
+endgame = 600
