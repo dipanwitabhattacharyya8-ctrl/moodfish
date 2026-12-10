@@ -1375,3 +1375,37 @@ Built in M5b: no single think over 10% of the game's starting time (60 s at 10+0
 ### W7. Base strength adjustment
 
 Replaces N2's -100: a preset's base changes only if its pooled strength is more than 50 from its aim (M4).
+
+---
+
+## Addendum X: milestone 5b tuning (10 Dec 2026)
+
+> Decided by the planning chat, for the user to review. It supersedes earlier text where it differs (Addendum U1's and Addendum W6's think-time caps, region think-time fits in `data\think_time.json`, and N3's reporting error range).
+
+### X1. Per-band think times from Lichess
+
+Think times are refitted per band from the Lichess slices (1100, 1700, 2300; W3's band rule; clock classes as in tools\fit_think_time.py), same model, in data\think_time.json keyed by band (the updater's copy list stays the same). Each config uses the band nearest its aim. The region fit stays as the fallback for a class with under 300 sides in a band.
+
+### X2. Think-time cap
+
+Replaces W6 and U1's cap: one think may not exceed the band's 99.9th-percentile think, as a share of the starting clock, for that class (about 100 s at 10+0 for 1100 and 1700); max_clock_share stays. A flat 10% cap would be less human: at 10+0, 12-37% of players' game sides have a think over 10% of the start.
+
+### X3. Think-time calibration targets
+
+Calibration targets per preset at 10+0, length-reweighted like W4's clock card: clock left at the end, and the share of game sides with a think over 10% of the start, each within 5 points of the band's Lichess figure.
+
+### X4. Resigning per preset
+
+Resigning per preset (resign_win_pct, resign_moves, resign_chance) matches the band's non-time resign share, premature share (judge gives 10%+ to win) and hopeless moves: 95% intervals overlapping the human ones, or as close as the three allow together.
+
+### X5. Strong time trouble
+
+Strong's zeitnot_slip_chance is set so its judged 150+ cp time-trouble ratio lies inside the human interval (aim 1.25x). Default and beginner stay.
+
+### X6. N3 as written
+
+N3 as written; measured and reported, no further tuning.
+
+### X7. Left as is
+
+Left as is: draws (within about 2 points of players once agreed draws are left out; test games have no draw offers), F3 (inside its ±10-point rule), F1, default and beginner time trouble. Moodfish still never loses on time (not modelled).
