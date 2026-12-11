@@ -55,7 +55,7 @@ Chess GUI / app ──UCI stdin/stdout──> moodfish (uci.py, Python 3.11+)
 | Package | Role | Entry |
 |---|---|---|
 | `moodfish/report/` | Test report (M1.5 onward): play batches, judge, check, render | `python -m moodfish.report` (`cli.main`); `report.matetest`; `report.pool` |
-| `moodfish/review/` | Game review (M3.6, K/R/T/U): PGN → HTML + JSON | `moodfish-review` (`review/cli.main`) |
+| `moodfish/review/` | Game review (M3.6, K/R/T/U): PGN → HTML + JSON; optional "Why Moodfish lost" from the decision log (`--log`, `whylost.py`) | `moodfish-review` (`review/cli.main`) |
 | `moodfish/corpus/` | Offline data pipeline (M3): corpus → blended book, style | `tools/build_corpus.py` |
 | `tools/` | One-off and maintenance scripts: fits, baselines, probes, downloads, engine updater | see section 8 |
 

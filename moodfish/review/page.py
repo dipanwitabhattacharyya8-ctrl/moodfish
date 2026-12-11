@@ -126,10 +126,28 @@ def _key_card(m: dict, review: dict) -> str:
     if m.get("clock_left_s") is not None:
         facts.append(f"Clock: {fmt_clock(m['clock_left_s'])} left"
                      + (f", took {m['clock_spent_s']:.1f} s" if m.get("clock_spent_s") is not None else ""))
-    return (f"<div class='card'><div class='km'>{board}<div class='txt'><h3>{esc(f['move_label'])} "
+    return (f"<div class='card' id='ply-{m['ply']}'><div class='km'>{board}<div class='txt'><h3>{esc(f['move_label'])} "
             f"<span class='small'>({esc(review['players'][m['colour']]['name'])})</span></h3>{pills}"
             f"<p class='why narr'>{esc(text)}</p><p class='src'>{src}</p>"
             f"<p class='facts'>{'<br>'.join(esc(x) for x in facts)}</p></div></div></div>")
+
+
+def _why_lost(review: dict) -> str:
+    """The optional 'Why Moodfish lost' section; empty unless the review was given Moodfish's decision log."""
+    w = review.get("why_lost")
+    if not w:
+        return ""
+    if not w.get("found"):
+        return f"<h2>Why Moodfish lost</h2><div class='card small'><p>{esc(w.get('note', ''))}</p></div>"
+    rows = []
+    for it in w["items"]:
+        text = esc(it["text"])
+        if it.get("key_moment"):
+            text += f" <a href='#ply-{it['ply']}'>See the key moment</a>"
+        rows.append(f"<li>{text}</li>")
+    body = f"<ul>{''.join(rows)}</ul>" if rows else "<p>Its log shows no dice rolls, slips, misclicks or tilt this game.</p>"
+    notes = "".join(f"<p class='small'>{esc(n)}</p>" for n in w.get("notes", []))
+    return f"<h2>{esc(w['title'])}</h2><div class='card'>{body}{notes}</div>"
 
 
 def _known(value) -> bool:
@@ -226,6 +244,7 @@ def render(review: dict) -> str:
 <div class="card"><div class="legend"><span style="--c:var(--critical)">Blunder</span><span style="--c:var(--s2)">Mistake</span><span style="--c:var(--warning)">Inaccuracy</span></div>{_chart(review)}</div>
 <h2>Summary</h2>
 <div class="card">{table}</div>
+{_why_lost(review)}
 <h2>Key moments</h2>
 {cards}
 <h2>All moves</h2>
