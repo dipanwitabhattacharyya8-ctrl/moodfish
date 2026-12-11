@@ -1,6 +1,6 @@
 """moodfish-review: a finished game's PGN in, a one-page HTML review and its JSON out (milestone 3.6).
 
-    moodfish-review game.pgn [--out folder] [--config config-blended.toml] [--opponent-rating 1500]
+    moodfish-review game.pgn [--out folder] [--config config-blended.toml] [--opponent-rating 1500] [--log moodfish.jsonl]
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from moodfish.book import Book
 from moodfish.config import ConfigError, load_config, resolve_path
 from moodfish.grader import find_stockfish
 from moodfish.review.review import ReviewError, build_review, load_openings
+from moodfish.review.whylost import LogError
 
 
 class Reviewer:
@@ -61,8 +62,13 @@ class Reviewer:
         self.init_s = time.perf_counter() - t0   # U2: loading the book, opening list, Maia and narrator
         self._first = True
 
-    def review(self, pgn_text: str, source: str = "", opponent_rating: int | None = None) -> dict:
+    def review(self, pgn_text: str, source: str = "", opponent_rating: int | None = None,
+               log_path: Path | None = None) -> dict:
         r = self.cfg["review"]
+        records = None
+        if log_path is not None:   # read before the long search, so a bad path fails at once
+            from moodfish.review.whylost import load_decision_log
+            records = load_decision_log(log_path)
         rv = build_review(pgn_text, self.stockfish, maia=self.maia, book=self.book, openings=self.openings,
                           depth=r["depth"], workers=r["workers"] or None,
                           opponent_rating=r["opponent_rating"] if opponent_rating is None else opponent_rating,
@@ -76,6 +82,9 @@ class Reviewer:
             self.narrator.narrate_review(rv)
         else:
             rv["narrator"] = {"used": False, "reason": "the narrator is off"}
+        if records is not None:   # optional: 'Why Moodfish lost' from Moodfish's own decision log (LogFile)
+            from moodfish.review.whylost import build_why_lost
+            rv["why_lost"] = build_why_lost(rv, records)
         return rv
 
     def close(self):
@@ -101,6 +110,8 @@ def main(argv=None) -> int:
     ap.add_argument("--opponent-rating", type=int, default=None, help="R4: the non-Moodfish side's rating on Maia's scale")
     ap.add_argument("--no-maia", action="store_true", help="leave findability out")
     ap.add_argument("--narrator", choices=["on", "off"], default=None)
+    ap.add_argument("--log", type=Path, default=None,
+                    help="Moodfish's decision log (its LogFile) for this game: adds the 'Why Moodfish lost' section")
     args = ap.parse_args(argv)
     try:   # R48: a bad or missing config, or a PGN that cannot be read, is a message, not a traceback
         cfg = load_config(args.config, required=args.config is not None)
@@ -116,10 +127,10 @@ def main(argv=None) -> int:
                             narrator=None if args.narrator is None else args.narrator == "on",
                             log=lambda s: print(s, file=sys.stderr))
         try:
-            rv = reviewer.review(text, source=str(args.pgn), opponent_rating=args.opponent_rating)
+            rv = reviewer.review(text, source=str(args.pgn), opponent_rating=args.opponent_rating, log_path=args.log)
         finally:
             reviewer.close()
-    except ReviewError as e:
+    except (ReviewError, LogError) as e:
         print(f"moodfish-review: {e}", file=sys.stderr)
         return 2
     html_path, json_path = write_review(rv, args.out or args.pgn.parent, args.pgn.stem + "-review")
