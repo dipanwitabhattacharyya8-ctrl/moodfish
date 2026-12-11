@@ -277,3 +277,89 @@ def test_lichess_baseline_worker_closes_its_judge_when_maia_cannot_start(monkeyp
     with pytest.raises(ME):
         lb._judge_chunk_worker(("quality", []))
     assert judges and judges[0].quit_called and lb._JUDGE is None
+
+
+# ----------------------------------------------------------------- R10, R11: the update tool (tools/update_engine.py)
+
+def _ue():
+    import sys
+    if "update_engine" not in sys.modules:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("update_engine", REPO / "tools" / "update_engine.py")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["update_engine"] = mod
+        spec.loader.exec_module(mod)
+    return sys.modules["update_engine"]
+
+
+def _failed_builds(tmp_path):
+    root = tmp_path / "engine"
+    in_use, spare, new = (root / "2026-12-08-aaaaaaa-FAILED", root / "2026-12-09-bbbbbbb-FAILED", root / "2026-12-10-ccccccc")
+    for d in (in_use, spare, new):
+        d.mkdir(parents=True)
+        (d / "x.txt").write_text("x", encoding="utf-8")
+    return root, in_use, spare, new
+
+
+def test_a_failed_build_keeps_an_older_failed_build_that_a_program_is_using(tmp_path, monkeypatch):
+    ue = _ue()
+    monkeypatch.setattr(ue, "say", lambda *_: None)
+    root, in_use, spare, new = _failed_builds(tmp_path)
+    ue._keep_failed(root, new, procs=[{"pid": 7, "path": str(in_use / ".venv" / "python.exe"), "cmd": ""}])
+    assert in_use.exists() and not spare.exists() and (root / (new.name + "-FAILED")).exists()
+
+
+def test_a_failed_build_is_still_kept_when_an_older_one_cannot_be_removed(tmp_path, monkeypatch):
+    ue = _ue()
+    said = []
+    monkeypatch.setattr(ue, "say", said.append)
+
+    def locked(path, root):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(ue, "remove_tree", locked)
+    root, in_use, spare, new = _failed_builds(tmp_path)
+    ue._keep_failed(root, new, procs=[])
+    assert in_use.exists() and spare.exists() and (root / (new.name + "-FAILED")).exists()
+    assert any("could not remove" in s for s in said)
+
+
+def test_older_failed_builds_are_kept_when_the_running_programs_cannot_be_listed(tmp_path, monkeypatch):
+    ue = _ue()
+    monkeypatch.setattr(ue, "say", lambda *_: None)
+
+    def no_list():
+        raise ue.UpdateError("could not list the running processes")
+
+    monkeypatch.setattr(ue, "list_processes", no_list)
+    root, in_use, spare, new = _failed_builds(tmp_path)
+    ue._keep_failed(root, new)
+    assert in_use.exists() and spare.exists() and (root / (new.name + "-FAILED")).exists()
+
+
+def test_update_lock_is_not_taken_while_another_update_is_still_writing_it(tmp_path, monkeypatch):
+    import pytest
+    ue = _ue()
+    monkeypatch.setattr(ue, "_alive", lambda pid: False)
+    (tmp_path / "update.lock").write_text("", encoding="utf-8")       # created a moment ago, pid not written yet
+    with pytest.raises(ue.UpdateError, match="already running"):
+        with ue.Lock(tmp_path):
+            pass
+
+
+def test_update_lock_takes_over_a_stale_lock_and_refuses_a_live_one(tmp_path, monkeypatch):
+    import os
+    import pytest
+    ue = _ue()
+    lock = tmp_path / "update.lock"
+    lock.write_text("424242", encoding="utf-8")
+    monkeypatch.setattr(ue, "_alive", lambda pid: False)                 # its update ended without cleaning up
+    with ue.Lock(tmp_path):
+        assert lock.read_text(encoding="utf-8") == str(os.getpid())
+    assert not lock.exists()
+    lock.write_text("424242", encoding="utf-8")
+    monkeypatch.setattr(ue, "_alive", lambda pid: True)
+    with pytest.raises(ue.UpdateError, match="424242"):
+        with ue.Lock(tmp_path):
+            pass
+    assert lock.read_text(encoding="utf-8") == "424242"                  # the other update's lock is left alone

@@ -619,12 +619,29 @@ def _mark(folder: Path, info: dict, built_at: str, status: str, detail: dict) ->
                                                       "detail": detail}, indent=1), encoding="utf-8")
 
 
-def _keep_failed(root: Path, folder: Path) -> None:
-    """A failed build is kept for a look (as <name>-FAILED), but only the newest one."""
+def _keep_failed(root: Path, folder: Path, procs: list[dict] | None = None) -> None:
+    """A failed build is kept for a look (as <name>-FAILED), but only the newest one.
+
+    R10: an older failed build is removed only when no running program uses it (as pruning does), and one that
+    cannot be removed is left for the next update instead of hiding why this build failed."""
     if not folder.exists():
         return
-    for old in root.glob("*-FAILED"):
-        remove_tree(old, root)
+    olds = sorted(p for p in root.glob("*-FAILED") if p.is_dir())
+    if olds and procs is None:
+        try:
+            procs = list_processes()
+        except (OSError, subprocess.SubprocessError, UpdateError) as exc:
+            say(f"  kept the older failed builds for now: could not check which programs are running ({exc})")
+            olds = []
+    for old in olds:
+        user = version_in_use_by_process(old, procs or [])
+        if user is not None:
+            say(f"  kept the older failed build {old.name} for now (process {user.get('pid')} is using it)")
+            continue
+        try:
+            remove_tree(old, root)
+        except (OSError, UpdateError) as exc:
+            say(f"  could not remove the older failed build {old.name} ({exc}); will try again at the next failed build")
     folder.rename(root / (folder.name + "-FAILED"))
 
 
@@ -634,16 +651,40 @@ class Lock:
         self.path = root / "update.lock"
 
     def __enter__(self):
+        """R11: the lock file is created atomically (O_EXCL), so two updates started together cannot both take it."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        if self.path.exists():
+        for _ in range(3):
             try:
-                pid = int(self.path.read_text().strip())
-            except ValueError:
-                pid = 0
-            if pid and _alive(pid) and pid != os.getpid():
-                raise UpdateError(f"another update is already running (process {pid})")
-        self.path.write_text(str(os.getpid()))
-        return self
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                self._check_existing()
+                continue
+            with os.fdopen(fd, "w") as f:
+                f.write(str(os.getpid()))
+            return self
+        raise UpdateError(f"could not take the update lock {self.path}")
+
+    def _check_existing(self) -> None:
+        """Raise if a running update holds the lock; otherwise remove the stale lock so it can be taken."""
+        try:
+            text = self.path.read_text().strip()
+            age = time.time() - self.path.stat().st_mtime
+        except FileNotFoundError:
+            return   # released meanwhile
+        try:
+            pid = int(text)
+        except ValueError:
+            pid = 0
+        if pid == os.getpid():
+            pass   # our own lock, left by an earlier step of this process
+        elif pid and _alive(pid):
+            raise UpdateError(f"another update is already running (process {pid}); if it is not, delete {self.path}")
+        elif not pid and age < 60:
+            raise UpdateError(f"another update is already running (it is just starting); if it is not, delete {self.path}")
+        try:
+            self.path.unlink()
+        except FileNotFoundError:
+            pass
 
     def __exit__(self, *exc):
         try:
