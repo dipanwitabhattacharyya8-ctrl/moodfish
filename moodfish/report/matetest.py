@@ -59,13 +59,19 @@ def run_mate_test(cfg: dict, trials: int = 400, use_maia: bool = True, positions
         raise RuntimeError("Stockfish not found")
     cfg = dict(cfg, blunders=dict(cfg["blunders"], chance_per_move=0.0))
     engine = Grader(path, threads=1, hash_mb=64)
-    judge = chess.engine.SimpleEngine.popen_uci(str(path), timeout=60)
-    client = None
-    if use_maia:
-        try:
-            client = start_maia(cfg)
-        except MaiaError:
-            client = None
+    judge = client = None
+    try:
+        judge = chess.engine.SimpleEngine.popen_uci(str(path), timeout=60)
+        if use_maia:
+            try:
+                client = start_maia(cfg)
+            except MaiaError:
+                client = None
+    except BaseException:   # R9: a failed start closes what already started
+        engine.close()
+        if judge is not None:
+            judge.quit()
+        raise
     maia_cache: dict = {}
 
     def maia(board, self_elo, oppo_elo):

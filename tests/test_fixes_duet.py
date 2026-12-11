@@ -9,7 +9,11 @@ import chess
 
 from moodfish.maia import MaiaError
 from moodfish.uci import UciEngine
+from conftest import REPO
+from moodfish.config import load_config
 from test_uci import AnyPositionGrader, Output
+
+CFG_FULL = load_config(REPO / "config.toml", required=True)
 
 
 # ----------------------------------------------------------------- R4: Maia is retried once, at the next new game
@@ -213,3 +217,63 @@ def test_grader_closes_both_engines_when_the_glancer_cannot_be_configured(monkey
     with pytest.raises(RuntimeError):
         grader.Grader("sf")
     assert [e.quit_called for e in started] == [True, True]
+
+
+# ----------------------------------------------------------------- R9: other start-ups close what they started
+
+class ClosingFake:
+    def __init__(self, *a, **kw):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+def test_mate_test_closes_its_grader_when_the_judge_cannot_start(monkeypatch):
+    import chess.engine
+    import pytest
+    from moodfish.report import matetest
+    made = []
+    monkeypatch.setattr(matetest, "find_stockfish", lambda _: "sf")
+    monkeypatch.setattr(matetest, "Grader", lambda *a, **kw: made.append(ClosingFake()) or made[-1])
+
+    def no_judge(*a, **kw):
+        raise FileNotFoundError("stockfish vanished")
+
+    monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", no_judge)
+    with pytest.raises(FileNotFoundError):
+        matetest.run_mate_test(CFG_FULL, trials=1, use_maia=False)
+    assert made and made[0].closed
+
+
+def test_review_samples_closes_its_reviewer_when_a_step_fails(monkeypatch, tmp_path):
+    import pytest
+    import tools.review_samples as rs
+    made = []
+    monkeypatch.setattr(rs, "Reviewer", lambda *a, **kw: made.append(ClosingFake()) or made[-1])
+
+    def broken(*a, **kw):
+        raise RuntimeError("bad run folder")
+
+    monkeypatch.setattr(rs, "run_games", broken)
+    with pytest.raises(RuntimeError):
+        rs.main(["--out", str(tmp_path)])
+    assert made and made[0].closed
+
+
+def test_lichess_baseline_worker_closes_its_judge_when_maia_cannot_start(monkeypatch):
+    import pytest
+    import tools.lichess_baseline as lb
+    from moodfish.maia import MaiaError as ME
+    judges = []
+    monkeypatch.setattr(lb, "find_stockfish", lambda _: "sf")
+    monkeypatch.setattr(lb, "_popen", lambda path: judges.append(FakeSF()) or judges[-1])
+    monkeypatch.setattr(lb, "lower_priority", lambda *_: None)
+
+    def no_maia(cfg):
+        raise ME("sidecar did not start")
+
+    monkeypatch.setattr(lb, "start_maia", no_maia)
+    with pytest.raises(ME):
+        lb._judge_chunk_worker(("quality", []))
+    assert judges and judges[0].quit_called and lb._JUDGE is None

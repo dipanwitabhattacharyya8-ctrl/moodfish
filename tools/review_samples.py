@@ -106,107 +106,109 @@ def main(argv=None) -> int:
         (out / "narrator_stats.json").unlink(missing_ok=True)
     rng = random.Random(args.seed)
     reviewer = Reviewer(cfg, narrator=args.narrator == "on", log=lambda s: print(s, file=sys.stderr))
-    summary: dict = {"started": dt.datetime.now().isoformat(timespec="seconds"), "config": str(args.config),
-                     "narrator": args.narrator, "checks": [], "samples": [], "refused": []}
-    pattern_counts: Counter = Counter()
-    key_pattern_counts: Counter = Counter()
-    times: list[float] = []
-    narr_failures: list[dict] = []
-    narr_first_failures: list[dict] = []
+    try:   # R9: the reviewer's engines are closed even when a step fails
+        summary: dict = {"started": dt.datetime.now().isoformat(timespec="seconds"), "config": str(args.config),
+                         "narrator": args.narrator, "checks": [], "samples": [], "refused": []}
+        pattern_counts: Counter = Counter()
+        key_pattern_counts: Counter = Counter()
+        times: list[float] = []
+        narr_failures: list[dict] = []
+        narr_first_failures: list[dict] = []
 
-    def do_review(pgn: str, stem: str, folder: Path, source: str) -> dict | None:
-        t = time.perf_counter()
-        try:
-            rv = reviewer.review(pgn, source=source)
-        except ReviewError as e:
-            summary["refused"].append({"source": source, "reason": str(e)})
-            print(f"refused {source}: {e}", file=sys.stderr)
-            return None
-        rv["timing"]["with_narrator_s"] = round(time.perf_counter() - t, 1)
-        times.append(rv["timing"]["with_narrator_s"])
-        write_review(rv, folder, stem)
-        for m in rv["moves"]:
-            for p in m["patterns"]:
-                pattern_counts[p["name"]] += 1
-        for c in rv["key_moments"]:
-            for ply in rv["key_moments"][c]:
-                m = rv["moves"][ply]
-                if m.get("pattern"):
-                    key_pattern_counts[m["pattern"]["name"]] += 1
-                if m.get("narrator_fail") and m.get("narrator_template"):
-                    narr_failures.append({"review": stem, "move": m["facts"]["move_label"],
-                                          "reason": m["narrator_fail"], "template": m["narrator_template"],
-                                          "first_reason": m.get("narrator_first_fail")})
-                if m.get("narrator_first_fail"):   # U3: every first-try failure, retried or not
-                    narr_first_failures.append({"review": stem, "move": m["facts"]["move_label"],
-                                                "reason": m["narrator_first_fail"],
-                                                "template": m.get("narrator_first_template"),
-                                                "retry_passed": not m.get("narrator_fail")})
-        print(f"{stem}: {rv['timing']['with_narrator_s']} s", file=sys.stderr)
-        return rv
+        def do_review(pgn: str, stem: str, folder: Path, source: str) -> dict | None:
+            t = time.perf_counter()
+            try:
+                rv = reviewer.review(pgn, source=source)
+            except ReviewError as e:
+                summary["refused"].append({"source": source, "reason": str(e)})
+                print(f"refused {source}: {e}", file=sys.stderr)
+                return None
+            rv["timing"]["with_narrator_s"] = round(time.perf_counter() - t, 1)
+            times.append(rv["timing"]["with_narrator_s"])
+            write_review(rv, folder, stem)
+            for m in rv["moves"]:
+                for p in m["patterns"]:
+                    pattern_counts[p["name"]] += 1
+            for c in rv["key_moments"]:
+                for ply in rv["key_moments"][c]:
+                    m = rv["moves"][ply]
+                    if m.get("pattern"):
+                        key_pattern_counts[m["pattern"]["name"]] += 1
+                    if m.get("narrator_fail") and m.get("narrator_template"):
+                        narr_failures.append({"review": stem, "move": m["facts"]["move_label"],
+                                              "reason": m["narrator_fail"], "template": m["narrator_template"],
+                                              "first_reason": m.get("narrator_first_fail")})
+                    if m.get("narrator_first_fail"):   # U3: every first-try failure, retried or not
+                        narr_first_failures.append({"review": stem, "move": m["facts"]["move_label"],
+                                                    "reason": m["narrator_first_fail"],
+                                                    "template": m.get("narrator_first_template"),
+                                                    "retry_passed": not m.get("narrator_fail")})
+            print(f"{stem}: {rv['timing']['with_narrator_s']} s", file=sys.stderr)
+            return rv
 
-    # 1. Moodfish's own test games, checked against their logs.
-    all_games = {p: run_games(REPO / "reports" / "runs" / r, p) for p, r in PRESET_RUNS.items()}
-    per_preset = {"Default": 4, "Beginner": 3, "Strong": 3}
-    chosen = []
-    for preset, n in per_preset.items():
-        pool = [g for g in all_games[preset] if logged_errors(g)]
-        chosen += rng.sample(pool, min(n, len(pool)))
-    chosen = chosen[:args.checks]
-    used = {(g["run"], g["index"]) for g in chosen}
-    for g in chosen:
-        stem = f"check-{g['preset'].lower()}-game{g['index']:03d}"
-        rv = do_review(g["pgn"], stem, out / "checks", f"{g['run']} game {g['index']}")
-        if rv is None:
-            continue
-        key_plies = set(rv["key_moments"][g["colour"]])
-        rows = []
-        for m in logged_errors(g):
-            mv = rv["moves"][m["ply"]]
-            rows.append({"ply": m["ply"], "move": f"{m['number']}{'.' if g['colour'] == 'white' else '...'} {m['san']}",
-                         "kind": m["kind"], "logged_loss_cp": m.get("loss"), "class": mv["class"], "drop": mv["drop"],
-                         "key_moment": m["ply"] in key_plies,
-                         "win_before": mv["win_before"], "pattern": mv["pattern"]["name"] if mv.get("pattern") else None})
-        summary["checks"].append({"review": stem, "preset": g["preset"], "game": g["index"], "colour": g["colour"],
-                                  "result": g["result"], "logged": rows,
-                                  "key_moments": len(key_plies), "seconds": rv["timing"]["with_narrator_s"]})
+        # 1. Moodfish's own test games, checked against their logs.
+        all_games = {p: run_games(REPO / "reports" / "runs" / r, p) for p, r in PRESET_RUNS.items()}
+        per_preset = {"Default": 4, "Beginner": 3, "Strong": 3}
+        chosen = []
+        for preset, n in per_preset.items():
+            pool = [g for g in all_games[preset] if logged_errors(g)]
+            chosen += rng.sample(pool, min(n, len(pool)))
+        chosen = chosen[:args.checks]
+        used = {(g["run"], g["index"]) for g in chosen}
+        for g in chosen:
+            stem = f"check-{g['preset'].lower()}-game{g['index']:03d}"
+            rv = do_review(g["pgn"], stem, out / "checks", f"{g['run']} game {g['index']}")
+            if rv is None:
+                continue
+            key_plies = set(rv["key_moments"][g["colour"]])
+            rows = []
+            for m in logged_errors(g):
+                mv = rv["moves"][m["ply"]]
+                rows.append({"ply": m["ply"], "move": f"{m['number']}{'.' if g['colour'] == 'white' else '...'} {m['san']}",
+                             "kind": m["kind"], "logged_loss_cp": m.get("loss"), "class": mv["class"], "drop": mv["drop"],
+                             "key_moment": m["ply"] in key_plies,
+                             "win_before": mv["win_before"], "pattern": mv["pattern"]["name"] if mv.get("pattern") else None})
+            summary["checks"].append({"review": stem, "preset": g["preset"], "game": g["index"], "colour": g["colour"],
+                                      "result": g["result"], "logged": rows,
+                                      "key_moments": len(key_plies), "seconds": rv["timing"]["with_narrator_s"]})
 
-    # 2. Samples: the user's own finished games first, then test games.
-    samples: list[tuple[str, str, str]] = []
-    for d in USER_GAME_DIRS:
-        for p in sorted(d.glob("*.pgn")):
-            samples.append(("own", str(p), p.read_text(encoding="utf-8-sig")))
-    tests = []
-    for d in TEST_GAME_DIRS:
-        for p in sorted(d.glob("*.pgn")):
-            text = p.read_text(encoding="utf-8-sig")
-            game = chess.pgn.read_game(io.StringIO(text))
-            if game and game.headers.get("Result") in ("1-0", "0-1", "1/2-1/2") and len(list(game.mainline())) >= 30:
-                tests.append(("app/site test game", str(p), text))
-    rng.shuffle(tests)
-    report_pool = [g for p in all_games for g in all_games[p] if (g["run"], g["index"]) not in used]
-    rng.shuffle(report_pool)
-    k = 0
-    for kind, src, text in samples + tests:
-        if len([s for s in summary["samples"]]) >= args.samples:
-            break
-        k += 1
-        rv = do_review(text, f"sample-{k:02d}-{Path(src).stem}", out / "samples", src)
-        if rv is not None:
-            summary["samples"].append({"review": f"sample-{k:02d}-{Path(src).stem}", "kind": kind, "source": src,
-                                       "plies": len(rv["moves"]), "seconds": rv["timing"]["with_narrator_s"],
-                                       "search_s": rv["timing"]["search_s"]})
-    for g in report_pool:
-        if len(summary["samples"]) >= args.samples:
-            break
-        k += 1
-        stem = f"sample-{k:02d}-{g['preset'].lower()}-game{g['index']:03d}"
-        rv = do_review(g["pgn"], stem, out / "samples", f"{g['run']} game {g['index']}")
-        if rv is not None:
-            summary["samples"].append({"review": stem, "kind": "report test game", "source": f"{g['run']} game {g['index']}",
-                                       "plies": len(rv["moves"]), "seconds": rv["timing"]["with_narrator_s"],
-                                       "search_s": rv["timing"]["search_s"]})
-    reviewer.close()
+        # 2. Samples: the user's own finished games first, then test games.
+        samples: list[tuple[str, str, str]] = []
+        for d in USER_GAME_DIRS:
+            for p in sorted(d.glob("*.pgn")):
+                samples.append(("own", str(p), p.read_text(encoding="utf-8-sig")))
+        tests = []
+        for d in TEST_GAME_DIRS:
+            for p in sorted(d.glob("*.pgn")):
+                text = p.read_text(encoding="utf-8-sig")
+                game = chess.pgn.read_game(io.StringIO(text))
+                if game and game.headers.get("Result") in ("1-0", "0-1", "1/2-1/2") and len(list(game.mainline())) >= 30:
+                    tests.append(("app/site test game", str(p), text))
+        rng.shuffle(tests)
+        report_pool = [g for p in all_games for g in all_games[p] if (g["run"], g["index"]) not in used]
+        rng.shuffle(report_pool)
+        k = 0
+        for kind, src, text in samples + tests:
+            if len([s for s in summary["samples"]]) >= args.samples:
+                break
+            k += 1
+            rv = do_review(text, f"sample-{k:02d}-{Path(src).stem}", out / "samples", src)
+            if rv is not None:
+                summary["samples"].append({"review": f"sample-{k:02d}-{Path(src).stem}", "kind": kind, "source": src,
+                                           "plies": len(rv["moves"]), "seconds": rv["timing"]["with_narrator_s"],
+                                           "search_s": rv["timing"]["search_s"]})
+        for g in report_pool:
+            if len(summary["samples"]) >= args.samples:
+                break
+            k += 1
+            stem = f"sample-{k:02d}-{g['preset'].lower()}-game{g['index']:03d}"
+            rv = do_review(g["pgn"], stem, out / "samples", f"{g['run']} game {g['index']}")
+            if rv is not None:
+                summary["samples"].append({"review": stem, "kind": "report test game", "source": f"{g['run']} game {g['index']}",
+                                           "plies": len(rv["moves"]), "seconds": rv["timing"]["with_narrator_s"],
+                                           "search_s": rv["timing"]["search_s"]})
+    finally:
+        reviewer.close()
 
     logged = [r for c in summary["checks"] for r in c["logged"]]
     summary["catch"] = {
