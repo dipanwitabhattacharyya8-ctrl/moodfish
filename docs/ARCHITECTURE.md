@@ -9,7 +9,7 @@ For AI agents. Written from the code on `milestone-1-core-engine` at `b8f3acd` (
 - **Ready:** this map is enough to change a play module without reading the whole brief. Play path = `uci.py` → `decide.decide()`; everything else is support (mood, session, timing, repertoire, grader, maia).
 - **Recommend (S, <1 h):** point `CLAUDE.md`'s reading list at this file and `CONFIG_REFERENCE.md`; owner's call, M7b owns `CLAUDE.md` until M7c.
 - **Recommend (S, <1 h, after M7c):** add `[repertoire]`, `[clock]`, `[timing]`, `[review]` and `maia.sample_power` to `config.toml` with comments; today they exist only in `config.py` `DEFAULTS`, so users can't see them.
-- **Decision (owner):** UCI `BaseElo` advertises `default 1600`, but unset means `config.toml` `maia.base_elo` (1725 since W7). GUIs that send the advertised default get 1600, not 1725. Fix = advertise 1725 or read it from config (S, but it changes play for such GUIs, so owner decides).
+- **Decided (R52, 2026-12-11):** UCI `BaseElo` advertises `default 0 min 0`; 0 or unset means `config.toml` `maia.base_elo`, so a GUI that echoes defaults keeps the preset's rating. 1-599 clamps to 600.
 - **Decision (owner):** `session.learning_cp_per_session` and `clock.zeitnot_blunder_multiplier` are config keys that play never reads (generator-only / report target). Keep as documented, or drop (S).
 - **Known risk:** `decide.py` (962 lines) mixes ten steps in one function; any new step must keep the stream draw order or seeded replays change (see "Determinism").
 - **Not covered:** apps (`X:\Moodfish\play`, `next-move`, `online`) and `tools\update_engine.*` live or act outside the repo; described only at their interface.
@@ -63,7 +63,7 @@ Chess GUI / app ──UCI stdin/stdout──> moodfish (uci.py, Python 3.11+)
 
 Command thread (`UciEngine.run` → `handle`), one line at a time:
 
-1. `uci` → id + 8 options: `ConfigFile`, `BaseElo` (600–2600), `Seed`, `Debug`, `LogFile`, `SessionFile`, `SimulateTime`, `Player`.
+1. `uci` → id + 8 options: `ConfigFile`, `BaseElo` (0 = config, else 600–2600), `Seed`, `Debug`, `LogFile`, `SessionFile`, `SimulateTime`, `Player`.
 2. `setoption` → `self.options`; `ConfigFile` clears `cfg` (reload on next `isready`/`ucinewgame`/`go`).
 3. `isready` → `ensure_ready()` (under `_init_lock`), each part keyed so it reloads only on change:
    config (path + mtime) → Grader (path) or `configure(threads, hash)` → Maia (enabled/python/model/checkpoint/device/threads) →

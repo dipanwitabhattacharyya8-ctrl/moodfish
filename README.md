@@ -134,7 +134,7 @@ is public and the games are licensed for non-commercial use only.
 
 - `config.toml`: all settings, with comments. Edits apply from the next game.
 - `config-beginner.toml` and `config-strong.toml`: presets. To use one, set the UCI option `ConfigFile` to its path.
-- UCI options: `ConfigFile`, `BaseElo` (600–2600), `Seed` (0 = random), `Debug` (shows each decision as
+- UCI options: `ConfigFile`, `BaseElo` (0 = the config's rating, else 600–2600), `Seed` (0 = random), `Debug` (shows each decision as
   `info string`), `LogFile` (one JSON line per game and per move), `SessionFile` (empty = the default below).
 - Moodfish remembers its current sitting in `%APPDATA%\moodfish\session.json`: games close together share a
   "form", it tires a little with each game, and a gap of more than 30 minutes starts afresh.

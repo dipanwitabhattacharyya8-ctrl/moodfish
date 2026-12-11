@@ -284,7 +284,7 @@ Play differs if `config.toml` is missing (no error: `load_config` falls back to 
 | `outcome.resign_win_pct` | 3.0 | 12.5 |
 | `outcome.resign_chance` | 0.85 | 0.68 |
 | `tilt.veto_extra_cp` | 60 | 0 |
-| UCI `BaseElo` advertised default | 1600 | (unset → 1725) |
+| UCI `BaseElo` advertised default | 0 (= `maia.base_elo`, R52) | (unset or 0 → 1725) |
 
 ## Validation (`config.validate`)
 
