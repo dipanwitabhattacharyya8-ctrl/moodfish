@@ -25,7 +25,7 @@ MODELS = ("maia3-5m.pt", "maia3-23m.pt")
 
 def run(cmd: list[str]) -> None:
     print(">", " ".join(str(c) for c in cmd), flush=True)
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, timeout=3600)   # PyTorch from local wheels takes minutes, not an hour (R13)
 
 
 def main(argv=None) -> int:

@@ -31,6 +31,8 @@ _state: dict = {}
 
 
 def _init(ratings: list) -> None:
+    # R9: these engines are never closed here. The Pool's `with` block ends by terminating its workers, so no
+    # clean-up code would run; Stockfish and the Maia sidecar both quit when their input closes with the worker.
     _state["ratings"] = list(ratings)
     cfg = load_config(Path(__file__).resolve().parent.parent / "config.toml")
     _state["maia"] = start_maia(cfg)

@@ -61,6 +61,8 @@ class UciEngine:
         self.maia_factory = maia_factory
         self.maia = None
         self._maia_key: tuple | None = None
+        self._session_save_warned = False   # R7: the session file could not be saved (reported once)
+        self._maia_retry = False   # R4: Maia failed during play; start it again once, at the next new game
         # SimulateTime (P4): in a timed game Moodfish really takes its think time unless this is on (the test report).
         # Player (Q4): the repertoire's player; empty means the config's `repertoire.player`.
         self.options = {"ConfigFile": "", "BaseElo": None, "Seed": 0, "Debug": False, "LogFile": "",
@@ -153,7 +155,7 @@ class UciEngine:
             self.grader.configure(e["threads"], e["hash_mb"])
         m = cfg["maia"]
         mkey = (m["enabled"], m["python"], m["model"], m["checkpoint"], m["device"], m["threads"], cfg["_base_dir"])
-        if mkey != self._maia_key:  # a failed start is not retried until the settings change
+        if mkey != self._maia_key:  # a failed start is not retried until the settings change (R4: see _retry_maia)
             self._close_maia()
             self._maia_key = mkey
             try:
@@ -211,18 +213,32 @@ class UciEngine:
         configured = resolve_path(self.cfg, self.cfg["session"]["state_file"])
         return configured or default_state_path()
 
+    def _retry_maia(self) -> None:
+        """R4: Maia that stopped working during play is started again at the next new game, never mid-game,
+        and at most once per game. If that start fails, it is not tried again until the settings change."""
+        if self._maia_retry:
+            self._maia_retry = False
+            self._maia_key = None   # ensure_ready starts it again
+
     def new_game(self) -> None:
+        self._retry_maia()          # a GUI that sends no ucinewgame
         self.ensure_ready()
         self.game_index += 1
         master = self._master_seed()
         streams = seeding.game_streams(master, self.game_index)
-        self.session = SessionManager(self._session_path(), self.cfg["session"])
+        self.session = SessionManager(self._session_path(), self.cfg["session"], on_save_error=self._session_save_failed)
         self.session_info = self.session.start_game(master)
         self.game = Game(Mood.roll(self.cfg, streams, self.session_info), streams)
         self.game.blind_spot = roll_blind_spot(self.cfg, streams["blind_spot"])   # S2
         self._write_manifest(master)
         if self.grader is not None and hasattr(self.grader, "new_game"):
             self.grader.new_game()
+
+    def _session_save_failed(self, exc: OSError) -> None:
+        """R7: say once per engine run that the session file cannot be saved; play goes on without it."""
+        if not self._session_save_warned:
+            self._session_save_warned = True
+            self.error(f"cannot save the session file {self._session_path()}: {exc} (fatigue and game counts will not carry over)")
 
     def _write_manifest(self, master: bytes) -> None:
         """One 'game' record per game: what is needed to replay it (A15) and its session labels (A16)."""
@@ -247,6 +263,7 @@ class UciEngine:
     def end_game(self) -> None:
         """The game is over. The next one is only counted (session, fatigue, dice) when a move
         is actually asked for, so a GUI that sends `ucinewgame` twice adds no phantom game."""
+        self._retry_maia()          # R4: before the next game's clock starts
         self.ensure_ready()  # picks up config edits
         self.game = None
         self._pos_key = None
@@ -267,8 +284,9 @@ class UciEngine:
             try:
                 return self.maia.probabilities(board, self_elo, oppo_elo, abort=stop)
             except MaiaError as exc:
-                self.error(f"Maia stopped working: {exc} (playing with the stand-in instead)")
+                self.error(f"Maia stopped working: {exc} (playing with the stand-in until the next game)")
                 self._close_maia()
+                self._maia_retry = True
                 return None
 
         return ask

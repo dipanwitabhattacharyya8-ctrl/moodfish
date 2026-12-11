@@ -494,8 +494,11 @@ def signed_by_python(path: Path) -> bool:
         return True
     command = ("$s = Get-AuthenticodeSignature -LiteralPath $env:FETCH_FILE; "
                "if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -like '*Python Software Foundation*') { exit 0 } else { exit 1 }")
-    return subprocess.run(["powershell", "-NoProfile", "-Command", command],
-                          env=dict(os.environ, FETCH_FILE=str(path)), capture_output=True).returncode == 0
+    try:
+        return subprocess.run(["powershell", "-NoProfile", "-Command", command],
+                              env=dict(os.environ, FETCH_FILE=str(path)), capture_output=True, timeout=60).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False   # treated as not signed, so the file is reported, not used (R13)
 
 
 def is_zstd(head: bytes) -> bool:
@@ -622,7 +625,11 @@ def package_check(dest: Path) -> list[str]:
             cmd = [sys.executable, "-m", "pip", "install", "--dry-run", "--no-index", "--ignore-installed",
                    "--find-links", str(dest / "wheels" / folder), "--only-binary=:all:", "--python-version", version,
                    "--platform", "win_amd64", "--implementation", "cp", "--abi", abi, "--target", tmp, *wanted]
-            p = subprocess.run(cmd, capture_output=True, text=True)
+            try:
+                p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+            except subprocess.TimeoutExpired:
+                problems.append(f"{folder}: pip did not finish within 10 minutes")
+                continue
             if p.returncode != 0:
                 errors = [line for line in p.stderr.splitlines() if line.startswith("ERROR")]
                 problems.append(f"{folder}: {errors[0] if errors else 'pip could not resolve the packages'}")

@@ -30,12 +30,14 @@ from moodfish.session import draw_session_length
 REPO = app_dir()
 DEFAULT_LEVELS = "1600,2000,2400"
 DEFAULT_MAIA_LEVELS = "1100,1500,1900"
+TESTS_TIMEOUT = 1800   # seconds; the suite takes a few minutes (R13)
 
 
 def _git(*args: str, cwd: Path = REPO) -> str | None:
     exe = shutil.which("git") or r"C:\Program Files\Git\cmd\git.exe"
     try:
-        out = subprocess.run([exe, *args], cwd=cwd, capture_output=True, text=True, timeout=20)
+        out = subprocess.run([exe, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=20)
         return out.stdout.strip() if out.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
@@ -43,8 +45,11 @@ def _git(*args: str, cwd: Path = REPO) -> str | None:
 
 def _run_tests(cwd: Path = REPO) -> dict:
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=cwd,
-                       capture_output=True, text=True, creationflags=flags)
+    try:
+        p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=cwd, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=TESTS_TIMEOUT, creationflags=flags)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "summary": f"the tests did not finish within {TESTS_TIMEOUT // 60} minutes"}
     tail = [l for l in p.stdout.strip().splitlines() if l.strip()]
     return {"ok": p.returncode == 0, "summary": tail[-1].strip(" =") if tail else "no output"}
 

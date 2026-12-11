@@ -162,15 +162,12 @@ def _book_set(game: chess.pgn.Game, book: Book | None, openings: dict) -> tuple[
 
 def _clock_facts(nodes: list[chess.pgn.ChildNode], headers) -> list[dict]:
     """R10: time left after each move and the time it took, when the PGN has [%clk] comments."""
-    inc = 0.0
-    tc = headers.get("TimeControl", "")
-    m = re.match(r"^\s*\d+\+(\d+(?:\.\d+)?)", tc)
+    # Only "seconds" or "seconds+increment"; other controls ("40/7200:3600", "-", "?") give no start or increment.
+    inc, start = 0.0, None
+    m = re.match(r"^\s*(\d+)(?:\+(\d+(?:\.\d+)?))?\s*$", headers.get("TimeControl", ""))
     if m:
-        inc = float(m.group(1))
-    start = None
-    m0 = re.match(r"^\s*(\d+)", tc)
-    if m0:
-        start = float(m0.group(1))
+        start = float(m.group(1))
+        inc = float(m.group(2) or 0.0)
     last = {chess.WHITE: start, chess.BLACK: start}
     out = []
     for node in nodes:

@@ -656,8 +656,8 @@ def _judge_quality_side(item: dict) -> dict:
 def _judge_chunk_worker(args: tuple[str, list[dict]]) -> list[dict]:
     kind, chunk = args
     fn = _judge_lost_game if kind == "loss" else _judge_quality_side if kind == "quality" else _judge_side_moves
-    _init_judge_worker(with_maia=(kind == "quality"))
-    try:
+    try:   # R9: started inside the try, so a Maia that fails to start does not leave the judge running
+        _init_judge_worker(with_maia=(kind == "quality"))
         return [fn(it) for it in chunk]
     finally:
         global _JUDGE, _MAIA

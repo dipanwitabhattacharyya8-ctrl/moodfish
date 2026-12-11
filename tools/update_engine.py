@@ -58,8 +58,14 @@ def find_git() -> str:
     raise UpdateError("git was not found (it is not on PATH and not in C:\\Program Files\\Git).")
 
 
+GIT_TIMEOUT = 120   # seconds (R13)
+
+
 def git(repo: Path, *args: str, binary: bool = False):
-    r = subprocess.run([find_git(), "-C", str(repo), *args], capture_output=True)
+    try:
+        r = subprocess.run([find_git(), "-C", str(repo), *args], capture_output=True, timeout=GIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise UpdateError(f"git {' '.join(args)} did not finish within {GIT_TIMEOUT} s") from None
     if r.returncode != 0:
         raise UpdateError(f"git {' '.join(args)} failed: {r.stderr.decode('utf-8', 'replace').strip()}")
     return r.stdout if binary else r.stdout.decode("utf-8", "replace").strip()
@@ -459,7 +465,11 @@ def frozen_txt(info: dict, name: str, folder: Path, built_at: str, known_text: s
 
 def read_known_failures_source(repo: Path, commit: str) -> str:
     """The commit's own tools/engine_known_failures.txt, so the list is versioned with the code it excuses."""
-    r = subprocess.run([find_git(), "-C", str(repo), "show", f"{commit}:{KNOWN_FAILURES_SOURCE.as_posix()}"], capture_output=True)
+    try:
+        r = subprocess.run([find_git(), "-C", str(repo), "show", f"{commit}:{KNOWN_FAILURES_SOURCE.as_posix()}"],
+                           capture_output=True, timeout=GIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise UpdateError(f"git show did not finish within {GIT_TIMEOUT} s") from None
     if r.returncode != 0:
         return "KNOWN-FAILURES (none)\n"
     return r.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
@@ -477,7 +487,7 @@ def extract_commit(repo: Path, commit: str, dest: Path) -> int:
     return n
 
 
-def run(cmd: list[str], cwd: Path | None = None, log: Path | None = None, timeout: float | None = None) -> int:
+def run(cmd: list[str], cwd: Path | None = None, log: Path | None = None, timeout: float = 1800.0) -> int:
     """Run a command, tee its output into `log`, return the exit code."""
     with open(log, "ab") if log else open(os.devnull, "wb") as fh:
         fh.write(("\n$ " + " ".join(map(str, cmd)) + "\n").encode())
@@ -507,6 +517,7 @@ def smoke_test(py: Path, folder: Path, timeout: float = 120.0) -> str:
     import threading
     exe = folder / ".venv" / "Scripts" / "moodfish.exe"
     p = subprocess.Popen([str(exe)], cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         encoding="utf-8", errors="replace",
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     q: queue.Queue = queue.Queue()
     threading.Thread(target=lambda: [q.put(line.strip()) for line in p.stdout], daemon=True).start()
@@ -619,12 +630,29 @@ def _mark(folder: Path, info: dict, built_at: str, status: str, detail: dict) ->
                                                       "detail": detail}, indent=1), encoding="utf-8")
 
 
-def _keep_failed(root: Path, folder: Path) -> None:
-    """A failed build is kept for a look (as <name>-FAILED), but only the newest one."""
+def _keep_failed(root: Path, folder: Path, procs: list[dict] | None = None) -> None:
+    """A failed build is kept for a look (as <name>-FAILED), but only the newest one.
+
+    R10: an older failed build is removed only when no running program uses it (as pruning does), and one that
+    cannot be removed is left for the next update instead of hiding why this build failed."""
     if not folder.exists():
         return
-    for old in root.glob("*-FAILED"):
-        remove_tree(old, root)
+    olds = sorted(p for p in root.glob("*-FAILED") if p.is_dir())
+    if olds and procs is None:
+        try:
+            procs = list_processes()
+        except (OSError, subprocess.SubprocessError, UpdateError) as exc:
+            say(f"  kept the older failed builds for now: could not check which programs are running ({exc})")
+            olds = []
+    for old in olds:
+        user = version_in_use_by_process(old, procs or [])
+        if user is not None:
+            say(f"  kept the older failed build {old.name} for now (process {user.get('pid')} is using it)")
+            continue
+        try:
+            remove_tree(old, root)
+        except (OSError, UpdateError) as exc:
+            say(f"  could not remove the older failed build {old.name} ({exc}); will try again at the next failed build")
     folder.rename(root / (folder.name + "-FAILED"))
 
 
@@ -634,16 +662,40 @@ class Lock:
         self.path = root / "update.lock"
 
     def __enter__(self):
+        """R11: the lock file is created atomically (O_EXCL), so two updates started together cannot both take it."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        if self.path.exists():
+        for _ in range(3):
             try:
-                pid = int(self.path.read_text().strip())
-            except ValueError:
-                pid = 0
-            if pid and _alive(pid) and pid != os.getpid():
-                raise UpdateError(f"another update is already running (process {pid})")
-        self.path.write_text(str(os.getpid()))
-        return self
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                self._check_existing()
+                continue
+            with os.fdopen(fd, "w") as f:
+                f.write(str(os.getpid()))
+            return self
+        raise UpdateError(f"could not take the update lock {self.path}")
+
+    def _check_existing(self) -> None:
+        """Raise if a running update holds the lock; otherwise remove the stale lock so it can be taken."""
+        try:
+            text = self.path.read_text().strip()
+            age = time.time() - self.path.stat().st_mtime
+        except FileNotFoundError:
+            return   # released meanwhile
+        try:
+            pid = int(text)
+        except ValueError:
+            pid = 0
+        if pid == os.getpid():
+            pass   # our own lock, left by an earlier step of this process
+        elif pid and _alive(pid):
+            raise UpdateError(f"another update is already running (process {pid}); if it is not, delete {self.path}")
+        elif not pid and age < 60:
+            raise UpdateError(f"another update is already running (it is just starting); if it is not, delete {self.path}")
+        try:
+            self.path.unlink()
+        except FileNotFoundError:
+            pass
 
     def __exit__(self, *exc):
         try:

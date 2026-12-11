@@ -34,7 +34,7 @@ class MaiaClient:
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # no console window (section 9)
         try:
             self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                            stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1, **kwargs)
+                                            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", bufsize=1, **kwargs)
         except OSError as e:
             raise MaiaError(f"cannot start the Maia sidecar: {e}") from None
         self._replies: queue.Queue = queue.Queue()

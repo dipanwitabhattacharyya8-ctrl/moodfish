@@ -62,7 +62,8 @@ def main() -> None:
     cmd = [sys.executable, "-m", "moodfish.report", "--games", str(args.games), "--seed", str(args.seed), "--levels=",
            "--maia-levels", str(args.opp or args.rating), "--workers", "8", "--no-tests", "--no-mate-test", "--config", str(config),
            "--label", label]
-    subprocess.run(cmd, cwd=REPO, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(cmd, cwd=REPO, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   timeout=12 * 3600)   # a generous cap so a hung run ends (R13)
     run = sorted(out.glob(f"*{label.lower().replace(' ', '-').replace('.', '-')}*"))[-1]
     r = json.loads((run / "results.json").read_text(encoding="utf-8"))
     lv = r["metrics"]["levels"]

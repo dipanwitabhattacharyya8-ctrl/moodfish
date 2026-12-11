@@ -41,6 +41,8 @@ _state: dict = {}
 
 
 def _init(config_path: str, variants: list[dict]) -> None:
+    # R9: these engines are never closed here. The Pool's `with` block ends by terminating its workers, so no
+    # clean-up code would run; Stockfish and the Maia sidecar both quit when their input closes with the worker.
     cfg = load_config(Path(config_path))
     sf = find_stockfish(Path(cfg["engine"]["stockfish_path"]) if cfg["engine"]["stockfish_path"] else None)
     _state["cfg"] = cfg

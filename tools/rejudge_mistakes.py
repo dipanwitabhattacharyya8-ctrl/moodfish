@@ -25,6 +25,8 @@ _engine = None
 
 
 def _init():
+    # R9: these engines are never closed here. The Pool's `with` block ends by terminating its workers, so no
+    # clean-up code would run; Stockfish and the Maia sidecar both quit when their input closes with the worker.
     global _engine
     _engine = chess.engine.SimpleEngine.popen_uci(str(find_stockfish(None)))
     _engine.configure({"Threads": 1, "Hash": 64})

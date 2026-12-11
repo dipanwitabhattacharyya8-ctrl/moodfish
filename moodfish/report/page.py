@@ -352,7 +352,8 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
         where = "-" if not sess else f"{sess['session_index']}.{sess['game_in_session']}" + (" *" if sess.get("after_break") else "")
         opp_name = opponent_label(g.get("opp_kind", "sf"), g["opp_elo"],
                                   meta.get("opp_config") if g.get("opp_kind") == "moodfish" else None)
-        grows += (f"<tr><td class='num'>{g['index']}</td><td style='white-space:nowrap'>{where}</td><td>{esc(g['color'])}</td><td>{esc(opp_name)}</td><td>{res}</td>"
+        mark = " &dagger;" if g.get("stand_in_moves") else ""   # R4: Maia was not used for some of its moves
+        grows += (f"<tr><td class='num'>{g['index']}{mark}</td><td style='white-space:nowrap'>{where}</td><td>{esc(g['color'])}</td><td>{esc(opp_name)}</td><td>{res}</td>"
                   f"<td>{esc(str(g.get('termination', '')))}</td><td class='num'>{(g.get('plies') or 0) // 2}</td>"
                   f"<td class='num'>{g.get('blunders', 0)} / {g.get('budget', '-')}</td><td class='num'>{g.get('book_moves', 0)}</td>"
                   f"<td class='num'>{avg}</td><td class='num'>{g.get('form_elo', '-')}</td></tr>")
@@ -434,7 +435,7 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
 
 <h2>All games</h2>
 <div class="card"><div class="scroll"><table><tr><th class="num">#</th><th>Session.game</th><th>Moodfish was</th><th>Opponent</th><th>Result</th><th>Ended by</th><th class="num">Moves</th><th class="num">Blunders (played / planned)</th><th class="num">Book moves</th><th class="num">Avg loss (cp)</th><th class="num">Form (Elo)</th></tr>{grows}</table></div>
-<p class="small" style="margin-top:8px">The full games are saved next to this report in games.pgn and can be opened in any chess program. * = this game followed a break.</p></div>
+<p class="small" style="margin-top:8px">The full games are saved next to this report in games.pgn and can be opened in any chess program. * = this game followed a break. &dagger; = Maia was not used for some of Moodfish's moves in this game (it stopped working and the stand-in played them).</p></div>
 
 <h2>How to read this report</h2>
 {method}
