@@ -132,16 +132,23 @@ def _key_card(m: dict, review: dict) -> str:
             f"<p class='facts'>{'<br>'.join(esc(x) for x in facts)}</p></div></div></div>")
 
 
+def _known(value) -> bool:
+    """A PGN value that says something: not empty and not only the unknown marks '?', '-' and '.'."""
+    return bool(value) and not set(str(value).strip()) <= set("?-.")
+
+
 def render(review: dict) -> str:
     h = review["headers"]
     pl = review["players"]
     title = f"{pl['white']['name']} vs {pl['black']['name']}"
     opening = review["opening"]
-    op_text = (f"{opening['eco'] + ' ' if opening.get('eco') else ''}{opening['name']}" if opening.get("name")
-               else "Opening not on the list")
-    sub = [opening and op_text, h.get("Date"), h.get("TimeControl") and f"Time control {h.get('TimeControl')}",
+    eco = opening.get("eco") if _known(opening.get("eco")) else None
+    op_text = (f"{eco + ' ' if eco else ''}{opening['name']}" if opening.get("name") else "Opening not on the list")
+    date = h.get("Date") if _known(h.get("Date")) and not str(h.get("Date")).startswith("????") else None
+    tc = h.get("TimeControl") if _known(h.get("TimeControl")) else None
+    sub = [op_text, date, tc and f"Time control {tc}",
            f"Result {review['result']}" + (f" ({review['termination']})" if review.get("termination") else "")]
-    sub_html = " &middot; ".join(esc(s) for s in sub if s and "?" not in str(s)[:4])
+    sub_html = " &middot; ".join(esc(s) for s in sub if s)   # R50: only unknown values are left out
 
     hero = []
     for c in ("white", "black"):

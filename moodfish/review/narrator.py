@@ -263,7 +263,6 @@ class Narrator:
         except CALL_ERRORS as e:
             self.stats["errors"] += 1
             return None, None, f"no answer from the narrator ({type(e).__name__})"
-        self.stats["attempts"] += 1
         reason = fact_check(template, set(s))
         if reason:
             self.stats["first_try_failures"] += 1
@@ -272,11 +271,13 @@ class Narrator:
                             {"role": "user", "content": retry_prompt(reason, s)}]
             try:
                 template = self._chat(retry)
-            except CALL_ERRORS:
-                template = None
-            reason = fact_check(template, set(s)) if template is not None else "no answer to the retry"
+            except CALL_ERRORS as e:   # R47: a server error, not a failed fact check, so not toward the switch-off
+                self.stats["errors"] += 1
+                return None, None, f"no answer to the retry ({type(e).__name__})"
+            reason = fact_check(template, set(s))
             if not reason:
                 self.stats["retries_passed"] += 1
+        self.stats["attempts"] += 1   # counted once the outcome is known
         if reason:
             self.stats["failures"] += 1
             self.failures_log.append({"move": m["facts"]["move_label"], "template": template, "reason": reason,

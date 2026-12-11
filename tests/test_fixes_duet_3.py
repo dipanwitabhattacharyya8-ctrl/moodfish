@@ -399,3 +399,167 @@ def test_style_reads_the_phase_limits_from_config_and_closes_the_baseline_file()
     assert (style.ENDGAME_MATERIAL, style.OPENING_LAST_MOVE) == (CFG["phases"]["endgame_material"], CFG["phases"]["opening_last_move"])
     src = _src("moodfish/corpus/style.py")
     assert "= 8, 12" not in src and "sum(1 for _ in open(" not in src
+
+
+# ----------------------------------------------------------------- R46, R50: review findability and page header (no Stockfish)
+
+REVIEW_PGN = """[White "Moodfish (Default: about 1700)"]
+[Black "Visitor"]
+[Date "{date}"]
+[ECO "?"]
+[Opening "Italian Game"]
+[TimeControl "{tc}"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 1-0
+"""
+
+
+class _OneMaia:
+    """Maia stub: Nf3 0.4, Bc4 0.2, the rest share 0.4; Qh5 gets nothing, so it is never a candidate."""
+
+    def probabilities(self, board, a, b):
+        import chess
+        moves = [m for m in board.legal_moves if board.san(m) != "Qh5"]
+        fixed = {"Nf3": 0.4, "Bc4": 0.2}
+        rest = [m for m in moves if board.san(m) not in fixed]
+        out = {m: fixed.get(board.san(m), 0.4 / len(rest)) for m in moves}
+        return out
+
+    def close(self):
+        pass
+
+
+def _fake_review(monkeypatch, date="2024.??.??", tc="-"):
+    import chess
+    from moodfish.review import review as rr
+    from moodfish.review.judge import Eval
+    asked = []
+
+    def positions(stockfish, boards, depth=0, workers=None, hash_mb=32, progress=None):
+        out = []
+        for i, b in enumerate(boards):
+            pv = [next(iter(b.legal_moves))] if not b.is_game_over() else []
+            if i == 2:   # before 2.Nf3 the main search sees a forced mate, best 2.Qh5
+                out.append(Eval(mate=3, pv=[chess.Move.from_uci("d1h5")], depth=20))
+            else:
+                out.append(Eval(cp=0, pv=pv, depth=20))
+        return out
+
+    table = {"d1h5": 600, "g1f3": 600, "f1c4": 500}
+
+    def moves(stockfish, jobs, depth=0, workers=4, hash_mb=16):
+        asked.extend([sorted(m.uci() for m in mv) for _, mv in jobs])
+        return [{m: Eval(cp=table.get(m.uci(), -300), pv=[m], depth=depth) for m in mv} for _, mv in jobs]
+
+    monkeypatch.setattr(rr, "analyse_positions", positions)
+    monkeypatch.setattr(rr, "analyse_moves", moves)
+    rv = rr.build_review(REVIEW_PGN.format(date=date, tc=tc), "sf", maia=_OneMaia(), openings={}, depth=12, workers=1)
+    return rv, asked
+
+
+def test_findability_compares_candidates_with_the_best_move_on_one_scale_from_one_search(monkeypatch):
+    rv, asked = _fake_review(monkeypatch)
+    m = rv["moves"][2]
+    assert m["class"] == "blunder" and 2 in rv["key_moments"]["white"]
+    assert any("d1h5" in a for a in asked)                       # the best move is in the same restricted search
+    assert set(m["find"]["good_moves"]) == {"Nf3", "Bc4"}        # judged against 2.Qh5's 90% there, not the main search's mate
+    assert m["find"]["findability"] == pytest.approx(0.6, abs=0.001)
+    assert m["find"]["judged_moves"] == len(asked[0]) - 1         # Qh5 was added for the reference only
+
+
+def test_review_header_drops_only_unknown_values(monkeypatch):
+    from moodfish.review.page import render
+    rv, _ = _fake_review(monkeypatch)
+    def sub(html):
+        start = html.index('<p class="sub">')
+        return html[start:html.index("</p>", start)]
+    head = sub(render(rv))
+    assert "Italian Game" in head and "2024.??.??" in head and "Time control -" not in head
+    head2 = sub(render(_fake_review(monkeypatch, date="????.??.??", tc="180+2")[0]))
+    assert "????" not in head2 and "Time control 180+2" in head2
+
+
+# ----------------------------------------------------------------- R47: narrator retry with no answer
+
+def test_a_retry_that_gets_no_answer_is_an_error_not_a_fact_check_failure():
+    import urllib.error
+    from moodfish.review import narrator as nar
+    m = {"class": "mistake", "pattern": None, "facts": {"player": "Visitor", "move_label": "13... Qf6", "san": "Qf6",
+         "win_before": 60, "win_after": 40, "drop": 20, "best": None, "best_line": "", "after_line": ""}}
+    n = nar.Narrator({"url": "http://127.0.0.1:9/", "model": "fake"})
+    answers = iter(["{player} played {nonsense_slot}."])
+
+    def chat(messages):
+        for a in answers:
+            return a
+        raise urllib.error.URLError("server error")
+    n._chat = chat
+    rv = {"key_moments": {"white": [], "black": [0]}, "moves": [m]}
+    n.narrate_review(rv)
+    assert n.stats["failures"] == 0 and n.stats["errors"] == 1
+    assert rv["narrator"]["errors"] == 1 and rv["narrator"]["failed_check"] == 0
+
+
+# ----------------------------------------------------------------- R48: review command line
+
+def test_review_command_reports_a_missing_pgn_or_a_bad_config_instead_of_a_traceback(tmp_path, capsys):
+    from moodfish.review import cli
+    assert cli.main([str(tmp_path / "missing.pgn")]) == 2
+    assert "moodfish-review:" in capsys.readouterr().err
+    pgn = tmp_path / "g.pgn"
+    pgn.write_text("1. e4 *\n", encoding="utf-8")
+    bad = tmp_path / "bad.toml"
+    bad.write_text("[review\nnot toml", encoding="utf-8")
+    assert cli.main([str(pgn), "--config", str(bad)]) == 2
+    assert cli.main([str(pgn), "--config", str(tmp_path / "none.toml")]) == 2
+
+
+def test_reviewer_closes_maia_when_the_narrator_cannot_start(monkeypatch):
+    from moodfish.review import cli
+    import moodfish.maia as maia_mod
+    import moodfish.review.narrator as nar
+
+    class FakeMaia:
+        closed = False
+
+        def close(self):
+            FakeMaia.closed = True
+
+    monkeypatch.setattr(cli, "find_stockfish", lambda p: "sf")
+    monkeypatch.setattr(maia_mod, "start_maia", lambda cfg: FakeMaia())
+
+    def broken(*a, **k):
+        raise RuntimeError("narrator settings are wrong")
+    monkeypatch.setattr(nar, "Narrator", broken)
+    with pytest.raises(RuntimeError):
+        cli.Reviewer(CFG, use_maia=True, narrator=True, log=lambda *_: None)
+    assert FakeMaia.closed
+
+
+# ----------------------------------------------------------------- R49: judge workers use the search's own hash
+
+def test_position_search_sizes_its_workers_for_its_own_hash(monkeypatch):
+    import chess
+    from moodfish.review import judge
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def spy(hash_mb=32):
+        seen.append(hash_mb)
+        raise Stop
+    monkeypatch.setattr(judge, "default_workers", spy)
+    with pytest.raises(Stop):
+        judge.analyse_positions("sf", [chess.Board()], hash_mb=256)
+    assert seen == [256]
+
+
+# ----------------------------------------------------------------- KNOWN_ISSUES.md
+
+def test_known_issues_lists_what_was_left_and_why():
+    text = _src("docs/KNOWN_ISSUES.md")
+    for rid in ("R5", "R6", "R38", "R39", "R50"):
+        lines = [ln for ln in text.splitlines() if ln.startswith(f"- {rid} ")]
+        assert len(lines) == 1 and "left" in lines[0].lower()

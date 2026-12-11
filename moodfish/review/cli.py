@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from moodfish.book import Book
-from moodfish.config import load_config, resolve_path
+from moodfish.config import ConfigError, load_config, resolve_path
 from moodfish.grader import find_stockfish
 from moodfish.review.review import ReviewError, build_review, load_openings
 
@@ -53,7 +53,11 @@ class Reviewer:
             from moodfish.review.narrator import Narrator
             stats = r["narrator"].get("stats_file") or ""
             stats_path = Path(stats) if stats else Path(os.environ.get("APPDATA", Path.home())) / "moodfish" / "narrator_stats.json"
-            self.narrator = Narrator(r["narrator"], stats_path=stats_path)
+            try:
+                self.narrator = Narrator(r["narrator"], stats_path=stats_path)
+            except BaseException:   # R48: Maia is already running; stop it before giving up
+                self.close()
+                raise
         self.init_s = time.perf_counter() - t0   # U2: loading the book, opening list, Maia and narrator
         self._first = True
 
@@ -98,9 +102,16 @@ def main(argv=None) -> int:
     ap.add_argument("--no-maia", action="store_true", help="leave findability out")
     ap.add_argument("--narrator", choices=["on", "off"], default=None)
     args = ap.parse_args(argv)
-    cfg = load_config(args.config)
-    try:
+    try:   # R48: a bad or missing config, or a PGN that cannot be read, is a message, not a traceback
+        cfg = load_config(args.config, required=args.config is not None)
         text = args.pgn.read_text(encoding="utf-8-sig")
+    except ConfigError as e:
+        print(f"moodfish-review: {e}", file=sys.stderr)
+        return 2
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"moodfish-review: cannot read {args.pgn}: {e}", file=sys.stderr)
+        return 2
+    try:
         reviewer = Reviewer(cfg, use_maia=not args.no_maia,
                             narrator=None if args.narrator is None else args.narrator == "on",
                             log=lambda s: print(s, file=sys.stderr))
