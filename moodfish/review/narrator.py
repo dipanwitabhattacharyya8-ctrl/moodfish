@@ -194,6 +194,7 @@ class Narrator:
         self.model = cfg["model"]
         self.timeout = cfg.get("timeout_s", 120)
         self.temperature = cfg.get("temperature", 0.4)
+        self.api_key = str(cfg.get("api_key") or "").strip()
         self.stats_path = stats_path
         self.stats = {"rule": COUNT_RULE, "attempts": 0, "failures": 0, "first_try_failures": 0, "retries_passed": 0,
                       "errors": 0}
@@ -234,8 +235,10 @@ class Narrator:
         body = {"model": self.model, "messages": messages, "temperature": self.temperature, "max_tokens": 400,
                 "stream": False, "reasoning_effort": "none",   # LM Studio: no thinking (Qwen3.5 thinks by default)
                 "chat_template_kwargs": {"enable_thinking": False}}
-        req = urllib.request.Request(self.url, data=json.dumps(body).encode("utf-8"),
-                                     headers={"Content-Type": "application/json"})
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        req = urllib.request.Request(self.url, data=json.dumps(body).encode("utf-8"), headers=headers)
         t = time.perf_counter()
         with urllib.request.urlopen(req, timeout=self.timeout) as r:
             data = json.loads(r.read().decode("utf-8"))

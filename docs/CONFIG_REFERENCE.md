@@ -267,6 +267,7 @@ Active only when `go` gives `wtime/btime` and a timing fit is loaded.
 | `narrator.model` | `qwen3.5-9b` | Model name sent to the server | K3 | fixes_duet, fixes_duet_3, fixes_u, review, review_duet |
 | `narrator.timeout_s` | 120 | Request timeout | R9 | – |
 | `narrator.temperature` | 0.4 | Sampling temperature | R9 | – |
+| `narrator.api_key` | `''` | Sent as `Authorization: Bearer <key>` when set (LM Studio API-key mode); empty = no header | – | narrator_key |
 | `narrator.stats_file` | `''` | Running fact-check counts; empty = `%APPDATA%\moodfish\narrator_stats.json` | R9, U3 | – |
 
 ## Code default ≠ config.toml
