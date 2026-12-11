@@ -56,4 +56,4 @@ ChessGoals' rows for chess.com blitz (same rows as above): 1290 â†’ 500, 1710 â†
 
 - None of these is a peer-reviewed study; all are websites with their own methods.
 - Neither Lichess nor chess.com publishes an official conversion.
-- Moodfish's labels are on the Lichess rapid scale (its human bands), so the table converts that scale only.
+- Moodfish's labels are on the Lichess rapid scale (its human yardstick is Lichess 10+0, which Lichess counts as rapid), so the table converts that scale only.
