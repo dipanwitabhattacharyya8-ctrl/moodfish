@@ -1,4 +1,4 @@
-> Final verdicts: these are M5b's pre-Y verdicts; Milestone 5c's final verdicts (Addendum Y) are in HANDOFF.md, section "Milestone 5c: close M5".
+> Final verdicts: these are M5b's pre-Y verdicts; Milestone 5c's final verdicts (Addendum Y) are in the "Milestone 5c: close M5" report (HANDOFF.md now, docs/HANDOFF-archive.md once it rotates).
 
 # Milestone 5b Results vs M5a and Lichess Targets (Addendum X)
 
