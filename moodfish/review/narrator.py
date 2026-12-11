@@ -13,6 +13,7 @@ below about 100 narrations). The counts are kept in a small JSON file so the rul
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import time
@@ -20,6 +21,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+
+# What a narrator call can fail with: no server, a cut-off or malformed reply, or an answer without a message.
+CALL_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, KeyError, IndexError, TypeError)
 
 FAIL_LIMIT = 0.05
 ADVISORY_BELOW = 100
@@ -219,8 +223,11 @@ class Narrator:
 
     def _save(self):
         if self.stats_path:
-            self.stats_path.parent.mkdir(parents=True, exist_ok=True)
-            self.stats_path.write_text(json.dumps(self.stats), encoding="utf-8")
+            try:
+                self.stats_path.parent.mkdir(parents=True, exist_ok=True)
+                self.stats_path.write_text(json.dumps(self.stats), encoding="utf-8")
+            except OSError:
+                pass   # the counts are advisory; a review is never lost over them
 
     # -- the model ----------------------------------------------------------------------------------------
     def _chat(self, messages: list[dict]) -> str:
@@ -253,7 +260,7 @@ class Narrator:
         m["narrator_first_fail"] = m["narrator_first_template"] = None
         try:
             template = self._chat(msgs)
-        except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+        except CALL_ERRORS as e:
             self.stats["errors"] += 1
             return None, None, f"no answer from the narrator ({type(e).__name__})"
         self.stats["attempts"] += 1
@@ -265,7 +272,7 @@ class Narrator:
                             {"role": "user", "content": retry_prompt(reason, s)}]
             try:
                 template = self._chat(retry)
-            except (urllib.error.URLError, OSError, ValueError, KeyError):
+            except CALL_ERRORS:
                 template = None
             reason = fact_check(template, set(s)) if template is not None else "no answer to the retry"
             if not reason:

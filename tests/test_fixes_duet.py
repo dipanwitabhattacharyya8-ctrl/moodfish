@@ -507,3 +507,66 @@ def test_leftover_removal_that_fails_is_reported_and_tried_again_later(tmp_path,
     monkeypatch.setattr(ue.shutil, "rmtree", locked)
     ue.cleanup_leftover_removals(root, [])
     assert stuck.exists() and any("could not finish removing leftover" in s and "still staged" in s for s in said)
+
+
+# R18: a narrator server that answers oddly is an error for that moment, not a crash of the whole review.
+
+def _moment():
+    return {"class": "mistake", "pattern": None, "facts": {"player": "Visitor", "move_label": "13... Qf6", "san": "Qf6",
+            "win_before": 60, "win_after": 40, "drop": 20, "best": None, "best_line": "", "after_line": ""}}
+
+
+def test_narrator_answer_with_no_choices_or_a_cut_off_reply_is_an_error_not_a_crash(monkeypatch):
+    import http.client
+    import io
+    import json
+    from moodfish.review import narrator as nar
+
+    n = nar.Narrator({"url": "http://127.0.0.1:9/", "model": "fake"})
+
+    class Reply(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(nar.urllib.request, "urlopen", lambda req, timeout: Reply(json.dumps({"choices": []}).encode()))
+    text, template, reason = n.narrate_moment(_moment())
+    assert text is None and template is None and "no answer" in reason
+
+    def cut(req, timeout):
+        raise http.client.IncompleteRead(b"")
+    monkeypatch.setattr(nar.urllib.request, "urlopen", cut)
+    text, template, reason = n.narrate_moment(_moment())
+    assert text is None and "no answer" in reason
+    assert n.stats["errors"] == 2 and n.stats["failures"] == 0
+
+
+def test_narrator_counts_that_cannot_be_saved_do_not_stop_the_review(tmp_path):
+    from moodfish.review import narrator as nar
+
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    n = nar.Narrator({"url": "http://127.0.0.1:9/", "model": "fake"}, stats_path=blocker / "sub" / "stats.json")
+    n._chat = lambda messages: "{player} played {move}, {class_phrase}."
+    rv = {"key_moments": {"white": [], "black": [0]}, "moves": [_moment()]}
+    n.narrate_review(rv)
+    assert rv["narrator"]["narrated"] == 1
+
+
+# R19: a classical time control ("40/7200:3600") is not read as a 40-second clock.
+
+def test_clock_facts_do_not_read_a_moves_per_period_control_as_seconds():
+    import chess.pgn
+    import io
+    from moodfish.review.review import _clock_facts
+
+    pgn = '[TimeControl "40/7200:3600"]\n\n1. e4 { [%clk 1:59:50] } e5 { [%clk 1:59:40] } *\n'
+    game = chess.pgn.read_game(io.StringIO(pgn))
+    facts = _clock_facts(list(game.mainline()), game.headers)
+    assert [f["spent_s"] for f in facts] == [None, None]
+    pgn = '[TimeControl "300+2"]\n\n1. e4 { [%clk 0:04:57] } e5 { [%clk 0:05:01] } *\n'
+    game = chess.pgn.read_game(io.StringIO(pgn))
+    facts = _clock_facts(list(game.mainline()), game.headers)
+    assert [f["spent_s"] for f in facts] == [5.0, 1.0]
