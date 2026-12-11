@@ -73,6 +73,51 @@ FORBIDDEN = [
 ]
 
 
+# Research 02, item 3 (Dec 11): structured output and a banned-word list, behind [review.narrator] structured.
+# Every placeholder the code can give; a moment gets a subset (slots_for), and the rest are named as unavailable.
+ALL_PLACEHOLDERS = ("player", "move", "class_phrase", "before", "after", "drop", "better", "better_line", "reply_line",
+                    "pattern_sentence", "find_sentence", "find_pct", "clock")
+# The words behind most first-try failures (Addendum U: class words); named in the prompt and checked first.
+BANNED_WORDS = ("inaccuracy", "inaccuracies", "inaccurate", "mistake", "mistakes", "mistaken", "blunder", "blunders",
+                "blundered", "blundering")
+BANNED = re.compile(r"\b(" + "|".join(BANNED_WORDS) + r")\b", re.I)
+STRUCTURED_NOTE = (
+    'Reply with JSON only, with two fields: "placeholders", the placeholders your text uses (names only, chosen from '
+    'those listed for the moment), and "text", the explanation with each placeholder in curly braces. Banned words, '
+    "never write them yourself, in any form: inaccuracy, mistake, blunder. The placeholder {class_phrase} already says "
+    "how bad the move was. "
+    'Wrong: {"placeholders": ["player", "move"], "text": "{player} made a blunder with {move}."} '
+    'Right: {"placeholders": ["player", "move", "class_phrase"], "text": "{player} played {move}, {class_phrase}."}')
+
+
+def response_format(allowed) -> dict:
+    """The JSON schema sent as the OpenAI-style `response_format` (LM Studio supports json_schema)."""
+    return {"type": "json_schema", "json_schema": {"name": "narration", "strict": True, "schema": {
+        "type": "object", "additionalProperties": False, "required": ["placeholders", "text"],
+        "properties": {"placeholders": {"type": "array", "items": {"type": "string", "enum": sorted(allowed)}},
+                       "text": {"type": "string"}}}}}
+
+
+def parse_structured(content: str) -> tuple[str | None, str | None]:
+    """(the text, None) from a structured reply, or (None, the reason it isn't one)."""
+    raw = content.strip()
+    if raw.startswith("```"):   # some models fence JSON even when asked not to
+        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None, "not structured"
+    if not isinstance(data, dict) or not isinstance(data.get("text"), str) or not isinstance(data.get("placeholders"), list):
+        return None, "not structured"
+    return data["text"], None
+
+
+def banned_check(template: str) -> str | None:
+    """A banned word written outside the placeholders, or None."""
+    m = BANNED.search(PLACEHOLDER.sub(" ", template))
+    return f"banned word: {m.group(0)!r}" if m else None
+
+
 def fact_check(template: str, allowed: set[str]) -> str | None:
     """None if the template passes, else the reason it fails."""
     text = template.strip()
@@ -169,7 +214,7 @@ def _describe(m: dict, s: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
-def retry_prompt(reason: str, s: dict[str, str]) -> str:
+def retry_prompt(reason: str, s: dict[str, str], structured: bool = False) -> str:
     """U3: what failed, in the model's terms, and the placeholders it may use."""
     allowed = ", ".join("{" + k + "}" for k in s)
     if reason.startswith("placeholder not given: "):
@@ -179,13 +224,17 @@ def retry_prompt(reason: str, s: dict[str, str]) -> str:
         kind, word = reason.split(" outside the placeholders: ", 1)
         what = (f"you wrote {word} yourself (a {kind} word). Chess facts and claims may only come from the "
                 f"placeholders, so leave it out or use a placeholder instead")
+    elif reason.startswith("banned word: "):
+        word = reason.split(": ", 1)[1]
+        what = f"you wrote the banned word {word} yourself. Use {{class_phrase}} to say how bad the move was"
     else:
-        what = {"empty": "your answer was empty", "too long": "your answer was too long (keep it to three sentences)",
+        what = {"not structured": 'your answer was not the JSON asked for, with "placeholders" and "text"',
+                "empty": "your answer was empty", "too long": "your answer was too long (keep it to three sentences)",
                 "no placeholders": "you used no placeholders",
                 "broken placeholder": "a placeholder was broken (each one is a name in curly braces, copied exactly)",
                 }.get(reason, reason)
     return (f"That failed the fact check: {what}. Write it again. Use only these placeholders: {allowed}. "
-            "Reply with the explanation only.")
+            + ('Reply with the JSON only.' if structured else "Reply with the explanation only."))
 
 
 class Narrator:
@@ -195,6 +244,7 @@ class Narrator:
         self.timeout = cfg.get("timeout_s", 120)
         self.temperature = cfg.get("temperature", 0.4)
         self.api_key = str(cfg.get("api_key") or "").strip()
+        self.structured = bool(cfg.get("structured", False))   # research 02 item 3; off = as before
         self.stats_path = stats_path
         self.stats = {"rule": COUNT_RULE, "attempts": 0, "failures": 0, "first_try_failures": 0, "retries_passed": 0,
                       "errors": 0}
@@ -231,10 +281,12 @@ class Narrator:
                 pass   # the counts are advisory; a review is never lost over them
 
     # -- the model ----------------------------------------------------------------------------------------
-    def _chat(self, messages: list[dict]) -> str:
+    def _chat(self, messages: list[dict], fmt: dict | None = None) -> str:
         body = {"model": self.model, "messages": messages, "temperature": self.temperature, "max_tokens": 400,
                 "stream": False, "reasoning_effort": "none",   # LM Studio: no thinking (Qwen3.5 thinks by default)
                 "chat_template_kwargs": {"enable_thinking": False}}
+        if fmt is not None:
+            body["response_format"] = fmt
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -247,13 +299,32 @@ class Narrator:
         return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
 
     def messages_for(self, m: dict, s: dict[str, str]) -> list[dict]:
-        msgs = [{"role": "system", "content": SYSTEM}]
+        st = self.structured
+        msgs = [{"role": "system", "content": SYSTEM + ("\n\n" + STRUCTURED_NOTE if st else "")}]
         for ex_slots, ex_text in EXAMPLES:
             msgs.append({"role": "user", "content": "Placeholders you may use: " + ", ".join("{" + k + "}" for k in ex_slots)})
-            msgs.append({"role": "assistant", "content": ex_text})
-        msgs.append({"role": "user", "content": "The facts of this moment, with the placeholder for each:\n"
-                     + _describe(m, s) + "\n\nPlaceholders you may use: " + ", ".join("{" + k + "}" for k in s)})
+            reply = (json.dumps({"placeholders": list(dict.fromkeys(PLACEHOLDER.findall(ex_text))), "text": ex_text})
+                     if st else ex_text)
+            msgs.append({"role": "assistant", "content": reply})
+        user = ("The facts of this moment, with the placeholder for each:\n" + _describe(m, s)
+                + "\n\nPlaceholders you may use: " + ", ".join("{" + k + "}" for k in s))
+        if st:
+            missing = [k for k in ALL_PLACEHOLDERS if k not in s]
+            if missing:
+                user += "\nNot available for this moment, never use: " + ", ".join("{" + k + "}" for k in missing)
+        msgs.append({"role": "user", "content": user})
         return msgs
+
+    def _ask(self, msgs: list[dict], s: dict[str, str]) -> tuple[str, str, str | None]:
+        """(the raw reply, the template to fill, the failure reason or None). Structured: the JSON's text, checked
+        for banned words before the fact check."""
+        raw = self._chat(msgs, response_format(s)) if self.structured else self._chat(msgs)
+        if not self.structured:
+            return raw, raw, fact_check(raw, set(s))
+        text, reason = parse_structured(raw)
+        if reason:
+            return raw, raw, reason
+        return raw, text, banned_check(text) or fact_check(text, set(s))
 
     def narrate_moment(self, m: dict) -> tuple[str | None, str | None, str | None]:
         """(filled narration or None, the model's template, the failure reason or None). U3: a failed first try is
@@ -262,22 +333,20 @@ class Narrator:
         msgs = self.messages_for(m, s)
         m["narrator_first_fail"] = m["narrator_first_template"] = None
         try:
-            template = self._chat(msgs)
+            raw, template, reason = self._ask(msgs, s)
         except CALL_ERRORS as e:
             self.stats["errors"] += 1
             return None, None, f"no answer from the narrator ({type(e).__name__})"
-        reason = fact_check(template, set(s))
         if reason:
             self.stats["first_try_failures"] += 1
             m["narrator_first_fail"], m["narrator_first_template"] = reason, template
-            retry = msgs + [{"role": "assistant", "content": template},
-                            {"role": "user", "content": retry_prompt(reason, s)}]
+            retry = msgs + [{"role": "assistant", "content": raw},
+                            {"role": "user", "content": retry_prompt(reason, s, self.structured)}]
             try:
-                template = self._chat(retry)
+                raw, template, reason = self._ask(retry, s)
             except CALL_ERRORS as e:   # R47: a server error, not a failed fact check, so not toward the switch-off
                 self.stats["errors"] += 1
                 return None, None, f"no answer to the retry ({type(e).__name__})"
-            reason = fact_check(template, set(s))
             if not reason:
                 self.stats["retries_passed"] += 1
         self.stats["attempts"] += 1   # counted once the outcome is known

@@ -204,6 +204,7 @@ DEFAULTS: dict[str, Any] = {
             "model": "qwen3.5-9b",
             "timeout_s": 120,
             "temperature": 0.4,
+            "structured": False,         # research 02 item 3: JSON-schema reply + banned-word check; off = plain text as before
             "api_key": "",               # sent as "Authorization: Bearer <key>" when set (LM Studio's API-key mode); empty = no header
             "stats_file": "",            # R9's running fact-check counts; empty = %APPDATA%\moodfish\narrator_stats.json
         },
