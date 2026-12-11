@@ -62,9 +62,14 @@ class Grader:
     def __init__(self, path: Path | str, threads: int = 1, hash_mb: int = 64):
         self.path = str(path)
         self.engine = _popen(self.path)
-        self.configure(threads, hash_mb)
-        self.glancer = _popen(self.path)
-        self.glancer.configure({"Threads": 1, "Hash": 1})
+        self.glancer = None
+        try:
+            self.configure(threads, hash_mb)
+            self.glancer = _popen(self.path)
+            self.glancer.configure({"Threads": 1, "Hash": 1})
+        except BaseException:   # R8: never leave a Stockfish running behind a failed start
+            self.close()
+            raise
         self._game = None
         self._lock = threading.Lock()
         self._current: chess.engine.SimpleAnalysisResult | None = None
@@ -129,6 +134,8 @@ class Grader:
 
     def close(self) -> None:
         for engine in (self.engine, self.glancer):
+            if engine is None:
+                continue
             try:
                 engine.quit()
             except Exception:

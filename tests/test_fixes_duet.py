@@ -164,3 +164,52 @@ def test_a_session_file_that_cannot_be_saved_is_reported_once(tmp_path):
         e.stop_search()
     warnings = [l for l in out.lines() if "session" in l and l.startswith("info string")]
     assert len(warnings) == 1 and "cannot save the session file" in warnings[0], out.lines()
+
+
+# ----------------------------------------------------------------- R8: a Grader that fails to start closes what it started
+
+class FakeSF:
+    def __init__(self, fail_configure=False):
+        self.fail_configure, self.quit_called = fail_configure, False
+
+    def configure(self, options):
+        if self.fail_configure:
+            raise RuntimeError("bad option")
+
+    def quit(self):
+        self.quit_called = True
+
+    def close(self):
+        self.quit_called = True
+
+
+def test_grader_closes_the_first_stockfish_when_the_glancer_cannot_start(monkeypatch):
+    import pytest
+    from moodfish import grader
+    started = []
+
+    def popen(path):
+        if started:
+            raise FileNotFoundError("stockfish vanished")
+        started.append(FakeSF())
+        return started[-1]
+
+    monkeypatch.setattr(grader, "_popen", popen)
+    with pytest.raises(FileNotFoundError):
+        grader.Grader("sf")
+    assert started[0].quit_called
+
+
+def test_grader_closes_both_engines_when_the_glancer_cannot_be_configured(monkeypatch):
+    import pytest
+    from moodfish import grader
+    started = []
+
+    def popen(path):
+        started.append(FakeSF(fail_configure=bool(started)))
+        return started[-1]
+
+    monkeypatch.setattr(grader, "_popen", popen)
+    with pytest.raises(RuntimeError):
+        grader.Grader("sf")
+    assert [e.quit_called for e in started] == [True, True]
