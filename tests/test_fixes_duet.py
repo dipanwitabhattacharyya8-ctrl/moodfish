@@ -134,3 +134,33 @@ def test_yardstick_with_a_maia_level_that_has_no_judged_maia_moves_does_not_cras
     b["opp_moves"] = []                                    # e.g. grading failed for this game
     c = by_id(metrics.analyse([a, b], CFG, dict(META, games=2)))["yardstick"]
     assert "Maia 1500" in c["headline"] and any("Maia 1700: no judged moves" in d for d in c["details"])
+
+
+# ----------------------------------------------------------------- R7: session file saving
+
+def test_session_temp_file_is_named_per_process(tmp_path, monkeypatch):
+    import os
+    from moodfish import session as sess
+    from test_session import CFG, MASTER, Clock
+    seen = []
+    real = os.replace
+    monkeypatch.setattr(sess.os, "replace", lambda src, dst: (seen.append(str(src)), real(src, dst)))
+    sess.SessionManager(tmp_path / "session.json", CFG, Clock()).start_game(MASTER)
+    assert seen and all(f".{os.getpid()}." in s for s in seen)
+    assert [p.name for p in tmp_path.iterdir()] == ["session.json"]          # no temp file left behind
+
+
+def test_a_session_file_that_cannot_be_saved_is_reported_once(tmp_path):
+    blocker = tmp_path / "not-a-folder"
+    blocker.write_text("x", encoding="utf-8")
+    out = Output()
+    e = UciEngine(out, grader_factory=lambda cfg: AnyPositionGrader(), maia_factory=lambda cfg: None)
+    e.handle(f"setoption name SessionFile value {blocker / 'session.json'}")
+    for pos in (G1, G2):
+        e.handle("ucinewgame")
+        e.handle(f"position {pos}")
+        e.handle("go depth 1")
+        out.wait_for("bestmove")
+        e.stop_search()
+    warnings = [l for l in out.lines() if "session" in l and l.startswith("info string")]
+    assert len(warnings) == 1 and "cannot save the session file" in warnings[0], out.lines()

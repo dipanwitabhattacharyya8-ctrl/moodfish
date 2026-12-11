@@ -61,6 +61,7 @@ class UciEngine:
         self.maia_factory = maia_factory
         self.maia = None
         self._maia_key: tuple | None = None
+        self._session_save_warned = False   # R7: the session file could not be saved (reported once)
         self._maia_retry = False   # R4: Maia failed during play; start it again once, at the next new game
         # SimulateTime (P4): in a timed game Moodfish really takes its think time unless this is on (the test report).
         # Player (Q4): the repertoire's player; empty means the config's `repertoire.player`.
@@ -225,13 +226,19 @@ class UciEngine:
         self.game_index += 1
         master = self._master_seed()
         streams = seeding.game_streams(master, self.game_index)
-        self.session = SessionManager(self._session_path(), self.cfg["session"])
+        self.session = SessionManager(self._session_path(), self.cfg["session"], on_save_error=self._session_save_failed)
         self.session_info = self.session.start_game(master)
         self.game = Game(Mood.roll(self.cfg, streams, self.session_info), streams)
         self.game.blind_spot = roll_blind_spot(self.cfg, streams["blind_spot"])   # S2
         self._write_manifest(master)
         if self.grader is not None and hasattr(self.grader, "new_game"):
             self.grader.new_game()
+
+    def _session_save_failed(self, exc: OSError) -> None:
+        """R7: say once per engine run that the session file cannot be saved; play goes on without it."""
+        if not self._session_save_warned:
+            self._session_save_warned = True
+            self.error(f"cannot save the session file {self._session_path()}: {exc} (fatigue and game counts will not carry over)")
 
     def _write_manifest(self, master: bytes) -> None:
         """One 'game' record per game: what is needed to replay it (A15) and its session labels (A16)."""

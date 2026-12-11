@@ -83,10 +83,12 @@ def draw_session_length(cfg_session: dict, rng: random.Random) -> int:
 
 
 class SessionManager:
-    def __init__(self, path: Path | str, cfg_session: dict, clock: Callable[[], float] = time.time):
+    def __init__(self, path: Path | str, cfg_session: dict, clock: Callable[[], float] = time.time,
+                 on_save_error: Callable[[OSError], None] | None = None):
         self.path = Path(path)
         self.cfg = cfg_session
         self.clock = clock
+        self.on_save_error = on_save_error   # R7: told when the file cannot be saved (play goes on)
         self.state: SessionState | None = None
 
     # ----- file ---------------------------------------------------------
@@ -99,13 +101,19 @@ class SessionManager:
     def _save(self) -> None:
         if self.state is None:
             return
+        # R7: a temp file per process, so two engines sharing one session file never write the same temp file.
+        tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(asdict(self.state)), encoding="utf-8")
             os.replace(tmp, self.path)
-        except OSError:
-            pass  # a read-only profile must not stop the engine from playing
+        except OSError as exc:   # a read-only profile, or Windows refusing the replace: the engine keeps playing
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            if self.on_save_error is not None:
+                self.on_save_error(exc)
 
     # ----- the model ------------------------------------------------------
     def start_game(self, master: bytes) -> SessionInfo:
