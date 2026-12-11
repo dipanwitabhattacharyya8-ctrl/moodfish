@@ -432,3 +432,78 @@ def test_package_check_that_hangs_is_a_problem_not_a_crash(monkeypatch, tmp_path
     monkeypatch.setattr(fd.subprocess, "run", hang)
     problems = fd.package_check(tmp_path)
     assert len(problems) == 2 and all("did not finish" in p for p in problems)
+
+
+# --- R16: tests for code that had none ------------------------------------------------------------------------------
+
+def _after(*moves):
+    import chess
+    b = chess.Board()
+    for m in moves:
+        b.push_uci(m)
+    return b
+
+
+def test_position_continues_the_game_for_extensions_and_takebacks_but_not_a_return_to_the_start():
+    c = UciEngine._continues
+    start = _after()
+    k = lambda *m: ("startpos", tuple(m))
+    assert c(None, start, k("e2e4"), _after("e2e4"))
+    assert c(k("e2e4"), _after("e2e4"), k("e2e4", "e7e5"), _after("e2e4", "e7e5"))           # one more move
+    assert c(k("e2e4", "e7e5"), _after("e2e4", "e7e5"), k("e2e4"), _after("e2e4"))           # takeback
+    assert not c(k("e2e4", "e7e5"), _after("e2e4", "e7e5"), k(), start)                       # back to the start
+    assert not c(k("e2e4", "e7e5"), _after("e2e4", "e7e5"), k("d2d4"), _after("d2d4"))        # another game
+
+
+def test_fen_only_position_continues_the_game_when_reachable_in_two_moves():
+    c = UciEngine._continues
+    prev = _after("e2e4")
+    one, two, three = _after("e2e4", "e7e5"), _after("e2e4", "e7e5", "g1f3"), _after("e2e4", "e7e5", "g1f3", "b8c6")
+    fk = lambda b: (b.fen(), ())
+    assert c(("startpos", ("e2e4",)), prev, fk(one), one)
+    assert c(("startpos", ("e2e4",)), prev, fk(two), two)
+    assert not c(("startpos", ("e2e4",)), prev, fk(three), three)
+
+
+def test_reachable_counts_plies_and_matches_the_position_not_the_move_counters():
+    from moodfish.uci import _reachable
+    import chess
+    prev = _after()
+    assert _reachable(prev, prev, 0)
+    assert not _reachable(prev, _after("e2e4"), 0)
+    assert _reachable(prev, _after("e2e4"), 1)
+    later = chess.Board(_after("g1f3", "g8f6", "f3g1", "f6g8").fen())   # same placement, other move counters
+    assert _reachable(prev, later, 0)
+
+
+def test_leftover_removal_folders_are_deleted_unless_a_program_uses_them(tmp_path, monkeypatch):
+    ue = _ue()
+    said = []
+    monkeypatch.setattr(ue, "say", said.append)
+    root = tmp_path / "engines"
+    used, spare, normal = root / ".removing-2026-12-01-aaaaaaa-11", root / ".removing-2026-12-02-bbbbbbb-12", root / "2026-12-03-ccccccc"
+    for d in (used, spare, normal):
+        d.mkdir(parents=True)
+        (d / "x.txt").write_text("x", encoding="utf-8")
+    procs = [{"pid": 9, "path": str(used / ".venv" / "python.exe"), "cmd": ""}]
+    assert ue.cleanup_leftover_removals(root, procs) is procs
+    assert used.exists() and not spare.exists() and normal.exists()
+    assert any("kept leftover" in s for s in said) and any("removed leftover" in s for s in said)
+
+
+def test_leftover_removal_that_fails_is_reported_and_tried_again_later(tmp_path, monkeypatch):
+    ue = _ue()
+    said = []
+    monkeypatch.setattr(ue, "say", said.append)
+    monkeypatch.setattr(ue, "list_processes", lambda: (_ for _ in ()).throw(AssertionError("must not list")))
+    root = tmp_path / "engines"
+    root.mkdir()
+    assert ue.cleanup_leftover_removals(root) is None          # nothing to clean: the process list is not needed
+    stuck = root / ".removing-old-1"
+    stuck.mkdir()
+
+    def locked(*a, **k):
+        raise PermissionError("in use")
+    monkeypatch.setattr(ue.shutil, "rmtree", locked)
+    ue.cleanup_leftover_removals(root, [])
+    assert stuck.exists() and any("could not finish removing leftover" in s and "still staged" in s for s in said)
