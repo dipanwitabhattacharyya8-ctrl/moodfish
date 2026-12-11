@@ -1465,3 +1465,11 @@ A level plays like people (judged in M7b) when, against its band: the four loss 
 ### Z6. Maia sample power
 
 New setting [maia] sample_power (default 1.0, no change): Maia's chances are raised to this power before Moodfish draws its candidate moves; above 1, Maia's likelier moves are chosen more often.
+
+---
+
+## Addendum AA: one Moodfish folder (11 Dec 2026)
+
+> Decided by the planning chat, for the user to review. It supersedes earlier text where it differs.
+
+All Moodfish folders live under X:\Moodfish: project (the repo, was X:\Documentsmoodfish), engine, frozen-35, next-move, play, online, downloads and assets (each was X:\moodfish-<name>); retired folders are in X:\Moodfish\old. Paths in earlier text mean these.
