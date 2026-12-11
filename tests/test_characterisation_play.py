@@ -667,7 +667,7 @@ PINNED_THINK = [(696, 'book', False, False, 0.003164),
 PINNED_UCI_LINES = ['id name Moodfish 0.1.0',
  'id author Moodfish contributors',
  'option name ConfigFile type string default <empty>',
- 'option name BaseElo type spin default 1600 min 600 max 2600',
+ 'option name BaseElo type spin default 0 min 0 max 2600',   # R52
  'option name Seed type spin default 0 min 0 max 2147483647',
  'option name Debug type check default false',
  'option name LogFile type string default <empty>',

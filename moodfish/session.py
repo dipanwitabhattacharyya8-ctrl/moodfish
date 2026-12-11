@@ -57,6 +57,25 @@ class SessionState:
     session_seed_hex: str
 
 
+
+def _valid(st: SessionState) -> bool:
+    """R64: every field has the type the model uses (bool is not a number here)."""
+    def num(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+    def whole(x):
+        return isinstance(x, int) and not isinstance(x, bool)
+
+    if not (whole(st.index) and whole(st.games) and num(st.last_activity) and num(st.session_form_elo)
+            and num(st.fatigue_cp) and isinstance(st.session_seed_hex, str)):
+        return False
+    try:
+        bytes.fromhex(st.session_seed_hex)
+    except ValueError:
+        return False
+    return True
+
+
 @dataclass
 class SessionInfo:
     """What one game needs to know about its session (also the per-game labels)."""
@@ -94,9 +113,10 @@ class SessionManager:
     # ----- file ---------------------------------------------------------
     def _load(self) -> SessionState | None:
         try:
-            return SessionState(**json.loads(self.path.read_text(encoding="utf-8")))
+            st = SessionState(**json.loads(self.path.read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError):
             return None  # missing or damaged: start a fresh session
+        return st if _valid(st) else None   # R64: wrong value types count as damaged too
 
     def _save(self) -> None:
         if self.state is None:

@@ -49,7 +49,14 @@ def default_grader_factory(cfg: dict) -> Grader:
     return Grader(path, e["threads"], e["hash_mb"])
 
 
+SEED_MAX = 2147483647   # R62: the Seed option's advertised maximum
 STOP_DEADLINE_S = 0.4   # V4: `stop` is answered within this, whatever the search is doing
+
+
+
+def _why(exc: Exception) -> str:
+    """An error's text; with its type when the text alone says little (R56: KeyError 'positions')."""
+    return str(exc) if isinstance(exc, (OSError, ValueError)) else f"{type(exc).__name__}: {exc}"
 
 
 class UciEngine:
@@ -84,6 +91,7 @@ class UciEngine:
         self.fit: dict | None = None
         self._fit_key: tuple | None = None
         self.board = chess.Board()
+        self._bad_position: str | None = None   # R51: set when the last `position` command could not be read
         self.game: Game | None = None
         self.game_index = 0
         self._thread: threading.Thread | None = None
@@ -170,8 +178,8 @@ class UciEngine:
             if bpath is not None:
                 try:
                     self.book = Book.load(bpath, b["max_ply"], b["min_games"])
-                except (OSError, ValueError) as exc:
-                    self.error(f"book: {exc}")
+                except Exception as exc:   # R56: a malformed book (KeyError, AttributeError, ...) must not end the engine
+                    self.error(f"book: {_why(exc)}")
             self._book_key = bkey
         r = dict(cfg["repertoire"], player=self.player_name())
         rkey = (bkey, r["enabled"], r["player"], tuple(r["white_systems"]), tuple(r["black_defenses"]),
@@ -191,8 +199,8 @@ class UciEngine:
         if fkey != self._fit_key:
             try:
                 self.fit = load_fit(cfg, Path(cfg["_base_dir"]))
-            except (OSError, ValueError, KeyError) as exc:
-                self.error(f"timing: {exc} (using the config's think times)")
+            except Exception as exc:   # R56: wrong value types (TypeError, AttributeError) too
+                self.error(f"timing: {_why(exc)} (using the config's think times)")
                 self.fit = load_fit(dict(cfg, timing=dict(t, file="")), None)
             self._fit_key = fkey
 
@@ -347,8 +355,9 @@ class UciEngine:
         self.send(f"id name {ENGINE_NAME}")
         self.send("id author Moodfish contributors")
         self.send("option name ConfigFile type string default <empty>")
-        self.send(f"option name BaseElo type spin default 1600 min {ELO_MIN} max {ELO_MAX}")
-        self.send("option name Seed type spin default 0 min 0 max 2147483647")
+        # R52: 0 (the default) means "the config's rating", so a GUI that echoes defaults never overrides a preset.
+        self.send(f"option name BaseElo type spin default 0 min 0 max {ELO_MAX}")
+        self.send(f"option name Seed type spin default 0 min 0 max {SEED_MAX}")
         self.send("option name Debug type check default false")
         self.send("option name LogFile type string default <empty>")
         self.send("option name SessionFile type string default <empty>")
@@ -372,12 +381,13 @@ class UciEngine:
             value = ""
         if key == "BaseElo":
             try:
-                self.options[key] = min(ELO_MAX, max(ELO_MIN, int(value)))
+                elo = int(value)
+                self.options[key] = None if elo <= 0 else min(ELO_MAX, max(ELO_MIN, elo))
             except ValueError:
                 self.error(f"BaseElo must be a number, got {value!r}")
         elif key == "Seed":
             try:
-                self.options[key] = max(0, int(value))
+                self.options[key] = min(SEED_MAX, max(0, int(value)))
             except ValueError:
                 self.error(f"Seed must be a number, got {value!r}")
         elif key in ("Debug", "SimulateTime"):
@@ -404,7 +414,9 @@ class UciEngine:
                 board.push_uci(uci)
         except ValueError as e:
             self.error(str(e))
+            self._bad_position = str(e)   # R51: `go` must not search the previous position
             return
+        self._bad_position = None
         key = (start, tuple(moves))
         # D2: a position that doesn't continue the previous one is a new game (never a time gap).
         if self.game is not None and not self._continues(self._pos_key, self.board, key, board):
@@ -432,6 +444,10 @@ class UciEngine:
 
     def cmd_go(self, args: list[str]) -> None:
         self.stop_search()
+        if self._bad_position is not None:   # R51: the GUI's position is unknown, so no move can be trusted
+            self.error(f"no valid position ({self._bad_position}); answering 0000")
+            self.send("bestmove 0000")
+            return
         params = parse_go(args)
         if self.cfg is None or self.grader is None or self.game is None:
             self._start_init()   # V4: the load runs on a worker; the search thread waits for it, and `stop` can cut the wait short

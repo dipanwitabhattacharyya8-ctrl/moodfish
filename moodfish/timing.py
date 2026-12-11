@@ -6,7 +6,7 @@ data/think_time.json) and scaled to the game's clock. "Time left" counts the inc
 
 Each kind of move has its own log-normal share (P1, C6: log-normal jitter), fitted per time-control class (blitz,
 rapid, classical) where there are enough moves, since the classes spend their time differently:
-    book                 a move played from memory (in the repertoire)
+    book                 a move played from memory (in the repertoire); also the only legal move (R63)
     exit                 the first `exit_moves` own moves after leaving the repertoire
     <phase>-<level>      any other move, by phase and complexity level (low / mid / high, P2)
 
@@ -187,7 +187,7 @@ def think_cap_share(t: dict, fit: dict, tc_class: str | None, inc_ms: float) -> 
     """U1: one move's think cap share of clock (legacy region / unit-test helper), never above `max_clock_share`."""
     caps = fit.get("think_cap") or {}
     caps_start = fit.get("think_cap_start") or {}
-    for cls in ([f"{tc_class}-sd"] if inc_ms == 0 else []) + [tc_class or "", "all"]:
+    for cls in ([f"{tc_class}-sd"] if inc_ms == 0 and tc_class else []) + [tc_class or "", "all"]:
         if cls in caps_start:
             return min(t["max_clock_share"], caps_start[cls])
         if cls in caps:
@@ -202,7 +202,7 @@ def think_cap_ms(t: dict, fit: dict, clock_ms: float, start_ms: float | None, tc
     caps = fit.get("think_cap") or {}
     base_start = float(start_ms) if start_ms is not None and start_ms > 0 else clock_ms
     cap = min(t["max_clock_share"] * clock_ms, t.get("max_start_share", 0.4) * base_start)
-    for cls in ([f"{tc_class}-sd"] if inc_ms == 0 else []) + [tc_class or "", "all"]:
+    for cls in ([f"{tc_class}-sd"] if inc_ms == 0 and tc_class else []) + [tc_class or "", "all"]:
         if cls in caps_start:
             return min(cap, float(caps_start[cls]) * base_start)
         if cls in caps:
@@ -223,7 +223,7 @@ def think_ms_for(cfg: dict, fit: dict, cell: str, clock_ms: float, inc_ms: float
     sigma_scales = fit.get("class_sigma_scale") or {}
     sources = fit.get("class_sources") or {}
     c, shift, sigma_scale, used_cls = None, 0.0, 1.0, None
-    for cls in ([f"{tc_class}-sd"] if inc_ms == 0 else []) + [tc_class or ""]:   # sudden death first, then the class
+    for cls in ([f"{tc_class}-sd"] if inc_ms == 0 and tc_class else []) + [tc_class or ""]:   # sudden death first, then the class
         if c is None and (by_class.get(cls, {}).get(cell) or cls in shifts):
             c, shift, sigma_scale, used_cls = (
                 by_class.get(cls, {}).get(cell), shifts.get(cls, 0.0), sigma_scales.get(cls, 1.0), cls
