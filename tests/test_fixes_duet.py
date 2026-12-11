@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import time
 
-import chess
 
 from moodfish.maia import MaiaError
 from moodfish.uci import UciEngine
@@ -363,3 +362,74 @@ def test_update_lock_takes_over_a_stale_lock_and_refuses_a_live_one(tmp_path, mo
         with ue.Lock(tmp_path):
             pass
     assert lock.read_text(encoding="utf-8") == "424242"                  # the other update's lock is left alone
+
+
+# --- R12 / R13: every subprocess call has a timeout, and text pipes decode as UTF-8 without crashing ------------------
+
+def _subprocess_calls():
+    import ast
+    for path in sorted([*(REPO / "moodfish").rglob("*.py"), *(REPO / "tools").rglob("*.py")]):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"
+                    and node.func.attr in ("run", "Popen", "call", "check_call", "check_output")):
+                kw = {k.arg: k.value for k in node.keywords}
+                yield f"{path.relative_to(REPO).as_posix()}:{node.lineno}", node.func.attr, kw
+
+
+def test_every_subprocess_run_has_a_timeout():
+    missing = [where for where, kind, kw in _subprocess_calls() if kind != "Popen" and "timeout" not in kw]
+    assert missing == []
+
+
+def test_every_text_mode_pipe_decodes_utf8_and_replaces_bad_bytes():
+    import ast
+    bad = []
+    for where, kind, kw in _subprocess_calls():
+        text = isinstance(kw.get("text"), ast.Constant) and kw["text"].value is True
+        if text or "encoding" in kw:
+            enc = kw.get("encoding")
+            err = kw.get("errors")
+            if not (isinstance(enc, ast.Constant) and enc.value == "utf-8" and isinstance(err, ast.Constant) and err.value == "replace"):
+                bad.append(where)
+    assert bad == []
+
+
+def test_report_test_run_that_hangs_is_reported_not_raised(monkeypatch, tmp_path):
+    import subprocess
+    from moodfish.report import cli
+
+    def hang(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+    monkeypatch.setattr(cli.subprocess, "run", hang)
+    out = cli._run_tests(tmp_path)
+    assert out["ok"] is False and "did not finish" in out["summary"]
+
+
+def test_update_tool_git_that_hangs_raises_an_update_error(monkeypatch, tmp_path):
+    import subprocess
+    ue = _ue()
+
+    def hang(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+    monkeypatch.setattr(ue, "find_git", lambda: "git")
+    monkeypatch.setattr(ue.subprocess, "run", hang)
+    for call in (lambda: ue.git(tmp_path, "status"), lambda: ue.read_known_failures_source(tmp_path, "abc")):
+        try:
+            call()
+        except ue.UpdateError as e:
+            assert "did not finish" in str(e)
+        else:
+            raise AssertionError("no UpdateError")
+
+
+def test_package_check_that_hangs_is_a_problem_not_a_crash(monkeypatch, tmp_path):
+    import subprocess
+    from tools import fetch_downloads as fd
+
+    def hang(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+    monkeypatch.setattr(fd.subprocess, "run", hang)
+    problems = fd.package_check(tmp_path)
+    assert len(problems) == 2 and all("did not finish" in p for p in problems)

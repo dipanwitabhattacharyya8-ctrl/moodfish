@@ -58,8 +58,14 @@ def find_git() -> str:
     raise UpdateError("git was not found (it is not on PATH and not in C:\\Program Files\\Git).")
 
 
+GIT_TIMEOUT = 120   # seconds (R13)
+
+
 def git(repo: Path, *args: str, binary: bool = False):
-    r = subprocess.run([find_git(), "-C", str(repo), *args], capture_output=True)
+    try:
+        r = subprocess.run([find_git(), "-C", str(repo), *args], capture_output=True, timeout=GIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise UpdateError(f"git {' '.join(args)} did not finish within {GIT_TIMEOUT} s") from None
     if r.returncode != 0:
         raise UpdateError(f"git {' '.join(args)} failed: {r.stderr.decode('utf-8', 'replace').strip()}")
     return r.stdout if binary else r.stdout.decode("utf-8", "replace").strip()
@@ -459,7 +465,11 @@ def frozen_txt(info: dict, name: str, folder: Path, built_at: str, known_text: s
 
 def read_known_failures_source(repo: Path, commit: str) -> str:
     """The commit's own tools/engine_known_failures.txt, so the list is versioned with the code it excuses."""
-    r = subprocess.run([find_git(), "-C", str(repo), "show", f"{commit}:{KNOWN_FAILURES_SOURCE.as_posix()}"], capture_output=True)
+    try:
+        r = subprocess.run([find_git(), "-C", str(repo), "show", f"{commit}:{KNOWN_FAILURES_SOURCE.as_posix()}"],
+                           capture_output=True, timeout=GIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise UpdateError(f"git show did not finish within {GIT_TIMEOUT} s") from None
     if r.returncode != 0:
         return "KNOWN-FAILURES (none)\n"
     return r.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
@@ -477,7 +487,7 @@ def extract_commit(repo: Path, commit: str, dest: Path) -> int:
     return n
 
 
-def run(cmd: list[str], cwd: Path | None = None, log: Path | None = None, timeout: float | None = None) -> int:
+def run(cmd: list[str], cwd: Path | None = None, log: Path | None = None, timeout: float = 1800.0) -> int:
     """Run a command, tee its output into `log`, return the exit code."""
     with open(log, "ab") if log else open(os.devnull, "wb") as fh:
         fh.write(("\n$ " + " ".join(map(str, cmd)) + "\n").encode())
@@ -507,6 +517,7 @@ def smoke_test(py: Path, folder: Path, timeout: float = 120.0) -> str:
     import threading
     exe = folder / ".venv" / "Scripts" / "moodfish.exe"
     p = subprocess.Popen([str(exe)], cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         encoding="utf-8", errors="replace",
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     q: queue.Queue = queue.Queue()
     threading.Thread(target=lambda: [q.put(line.strip()) for line in p.stdout], daemon=True).start()
