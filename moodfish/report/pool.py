@@ -18,6 +18,7 @@ from moodfish.report.tells import mean_interval, opponent_would_resign, ratio_ci
 
 REPO = app_dir()
 RUNS_DIR = REPO / "reports" / "runs"
+NOT_IN_OLDER_RUN = "not in the older run"
 
 
 def resolve_run_dir(name: str | Path) -> Path:
@@ -188,7 +189,8 @@ def compute_pooled_intervals(pooled_games: list[dict], results: dict, cfg: dict)
         "session_within_r": _ci_item(sess.get("within_r"), sess.get("within_interval"), n=sess.get("within_pairs")),
         "session_boundary_r": _ci_item(sess.get("boundary_r"), sess.get("boundary_interval"), n=sess.get("across_pairs")),
         "session_means_r": _ci_item(sess.get("means_r"), sess.get("means_interval"), n=sess.get("across_pairs")),
-        "form_r": _ci_item(m.get("form_r"), metrics.fisher_interval(m.get("form_r"), n_games), n=n_games),
+        "form_r": _ci_item(m.get("form_r"), metrics.fisher_interval(m.get("form_r"), m.get("form_pairs", 0)),
+                          n=m.get("form_pairs", 0)),   # R28: over the games with a form value
         "mood_bad_share": _ci_item(mood.get("bad_rate"), mood.get("bad_ci"),
                                    n=mood.get("bad_games"), k=mood.get("bad_blunder_games")),
         "mood_good_share": _ci_item(mood.get("good_rate"), mood.get("good_ci"),
@@ -329,7 +331,8 @@ def pool_runs(run_dirs: list[Path], label: str | None = None, cfg: dict | None =
             "seed": meta_r.get("seed"),
             "games": m_r.get("completed"),
             "strength_maia": (m_r.get("strength_maia") or {}).get("est"),
-            "f3_share": (1 - m_r["observed_clean"] / m_r["completed"]) if m_r.get("completed") else None,
+            "f3_share": (NOT_IN_OLDER_RUN if "observed_clean" not in m_r   # R26
+                         else (1 - m_r["observed_clean"] / m_r["completed"]) if m_r.get("completed") else None),
             "mates": m_r.get("mates"),
             "form_r": m_r.get("form_r"),
             "session_within_r": (m_r.get("sessions") or {}).get("within_r"),
@@ -505,11 +508,11 @@ def main(argv: list[str] | None = None) -> int:
                                annotate_maia=not args.no_quality_maia, workers=args.workers)
 
     out_dir = Path(args.out)
-    if not out_dir.is_absolute() and not str(out_dir).startswith(("reports", ".")):
+    if not out_dir.is_absolute():   # R27: one rule, whatever folder this is run from
         out_dir = RUNS_DIR / out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
-    (out_dir / "report.html").write_text(page.render(results, games, None), encoding="utf-8")
+    (out_dir / "report.html").write_text(page.render(results, None), encoding="utf-8")
     txt = summary.plain_summary(results, None)
     (out_dir / "summary.txt").write_text(txt, encoding="utf-8")
     (out_dir / "pooled-intervals.md").write_text(render_intervals_markdown(results), encoding="utf-8")

@@ -211,13 +211,13 @@ def test_page_and_summary_render_without_network_or_errors():
     res = metrics.analyse(games, CFG, dict(META, games=6))
     res["meta"] = dict(META, games=6)
     res["verdict"] = metrics.verdict(res["checks"])
-    html_text = page.render(res, games, None)
+    html_text = page.render(res, None)
     assert "<!doctype html>" in html_text and "Moodfish test report" in html_text
     assert "http://" not in html_text and "https://" not in html_text   # fully self-contained
     assert "Every blunder, in plain words" in html_text and "looked fine" in html_text
     prev = json.loads(json.dumps(res))
-    assert page.render(prev, [], None).count("<path class=\"bar\"") == html_text.count("<path class=\"bar\"")  # reloaded from disk
-    again = page.render(res, games, prev)
+    assert page.render(prev, None).count("<path class=\"bar\"") == html_text.count("<path class=\"bar\"")  # reloaded from disk
+    again = page.render(res, prev)
     assert "Compared with the previous run" in again and "Before" in again
     text = summary.plain_summary(res, prev)
     assert "WHAT PASSED" in text and "WHAT DID NOT PASS" in text and "VERSUS PREVIOUS RUN" in text
@@ -373,7 +373,7 @@ def test_mate_check_compares_with_the_expected_miss_rate():
     assert m_w5["base"] == 100 and m_w5["roll_miss_rate"] == pytest.approx(0.30) and m_w5["other_seen"] == {"slip": 25}
     assert any(r["kind"] == "slip" and r["roll"] is None and not r["in_base"] and r["count"] == 25 for r in m_w5["table"])
     res_w5["meta"], res_w5["verdict"] = dict(META, games=1), metrics.verdict(res_w5["checks"])
-    assert "Forced mates seen by Moodfish (F1)" in page.render(res_w5, [], None)
+    assert "Forced mates seen by Moodfish (F1)" in page.render(res_w5, None)
     assert "FORCED MATES SEEN (F1, W5)" in summary.plain_summary(res_w5)
 
 
@@ -397,7 +397,7 @@ def test_blunder_roll_diagnostics_follow_f2():
     res["meta"], res["verdict"] = dict(META, games=1, config="config.toml"), metrics.verdict(res["checks"])
     text = summary.plain_summary(res)
     assert "Preset config.toml: 4 blunder rolls fired" in text and "allows_mate]: 1" in text
-    assert "Blunder rolls (F2)" in page.render(res, [], None)
+    assert "Blunder rolls (F2)" in page.render(res, None)
     old = metrics.analyse([game(1, [move()] * 4)], CFG, dict(META, games=1))["metrics"]["blunder_rolls"]
     assert old == {"logged": False}
 
@@ -447,7 +447,7 @@ def test_not_built_list_is_reported_and_fix_text_follows_d4():
     assert "chance_per_move" in fix and "when the game starts" not in fix
     res["meta"], res["verdict"] = dict(META, games=8), metrics.verdict(res["checks"])
     assert "NOT YET BUILT" in summary.plain_summary(res)
-    assert "Not yet built, so not tested" in page.render(res, [], None)
+    assert "Not yet built, so not tested" in page.render(res, None)
 
 
 # ----------------------------------------------------------------- a real (short) run
@@ -566,7 +566,7 @@ def test_report_has_a_dark_mode_switch(tmp_path):
     import json
     run = sorted((REPO / "reports" / "baseline-before-3.5").glob("results.json"))[0]
     res = json.loads(run.read_text(encoding="utf-8"))
-    html_text = page.render(res, [], None)
+    html_text = page.render(res, None)
     assert "id='theme'" in html_text and "moodfish-theme" in html_text
     assert 'prefers-color-scheme:dark' in html_text and ':root[data-theme="dark"] .rep' in html_text
     # the saved choice is applied in the head, before the body is drawn
