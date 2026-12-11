@@ -36,7 +36,6 @@ import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import time
 
 REGS_DIR_GUARD = True
 REPO = Path(__file__).resolve().parent.parent
@@ -132,7 +131,7 @@ def side_moves(rec: dict, book: Book):
                 bonuses.append((k, math.ceil((c - a - g_inc) / 300) * 300))
         if not bonuses and tag_bonus and len(own) < 40:
             bonuses.append((40, tag_bonus))   # the tag promises one the game did not reach
-        book_state, out_since = [], None
+        out_since = None
         rows = []
         for k, i in enumerate(idx):
             in_book = book_at[i]

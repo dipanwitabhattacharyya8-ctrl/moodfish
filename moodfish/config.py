@@ -245,6 +245,8 @@ def _load_file(path: Path, seen: set[Path]) -> dict:
         data = tomllib.loads(path.read_bytes().decode("utf-8-sig"))
     except FileNotFoundError:
         raise ConfigError(f"config file not found: {path}") from None
+    except OSError as e:   # a folder, or a file Windows won't let us read: report it, don't stop the engine
+        raise ConfigError(f"cannot read config file {path}: {e}") from None
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise ConfigError(f"{path}: {e}") from None
     parent = data.pop("extends", None)
@@ -282,7 +284,7 @@ def _apply_style_file(cfg: dict) -> None:
         return
     try:
         measured = tomllib.loads(path.read_bytes().decode("utf-8-sig")).get("style", {})
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as e:
         raise ConfigError(f"{path}: {e}") from None
     for phase in PHASES:
         if phase in measured:

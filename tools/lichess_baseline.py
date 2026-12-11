@@ -49,7 +49,6 @@ from moodfish.report.quality import (  # noqa: E402
 )
 from moodfish.report.runner import _cp, _popen, judge_move  # noqa: E402
 from moodfish.report.tells import win_pct  # noqa: E402
-from moodfish.timing import zeitnot_threshold_ms  # noqa: E402
 from tools.region_resign_baseline import JUDGE_DEPTH, eval_hopeless_tail  # noqa: E402
 
 HF_DATASET = "Lichess/standard-chess-games"

@@ -20,7 +20,6 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from moodfish.review import patterns as pat
 
 FAIL_LIMIT = 0.05
 ADVISORY_BELOW = 100
