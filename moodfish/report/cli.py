@@ -24,6 +24,11 @@ from moodfish.maia import MaiaError, sidecar_command
 from moodfish.report import metrics, page, quality, summary
 from moodfish.report.matetest import run_mate_test
 from moodfish.report.runner import play_session
+from moodfish.review.judge import free_commit_mb
+
+# R6: memory one report worker (a session: Moodfish, its opponent and the judge) asks Windows to reserve, in MB.
+# PLACEHOLDER: not measured yet. Milestone 7b measures it on the Windows PC and 7c sets the real figure here.
+REPORT_WORKER_COMMIT_MB = 2048
 from moodfish.seeding import stream_rng
 from moodfish.session import draw_session_length
 
@@ -161,6 +166,16 @@ def _manifest(meta: dict, sessions: list[dict], games: list[dict]) -> dict:
             "sessions": out}
 
 
+def default_workers(games: int) -> int:
+    """3 sessions per 8 CPU threads (Q / P1), never more than the games, and (R6) no more than half the free commit
+    allows at REPORT_WORKER_COMMIT_MB each, as review.judge.default_workers does for review engines."""
+    n = max(1, min(games, (os.cpu_count() or 4) * 3 // 8))
+    commit = free_commit_mb()
+    if commit is not None:
+        n = min(n, max(1, int(commit * 0.5 / REPORT_WORKER_COMMIT_MB)))
+    return n
+
+
 def lower_priority(priority: str = "below_normal") -> None:
     """Run a report worker at below-normal priority on Windows. The engines it starts (Moodfish, Stockfish, Maia)
     inherit the priority class, so the user's other apps stay responsive during a run."""
@@ -193,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-plies", type=int, default=240, help="game length limit; longer games are judged")
     ap.add_argument("--priority", choices=["below_normal", "normal"], default="below_normal",
                     help="the workers' priority (and so the engines they start); below normal keeps other apps responsive")
-    ap.add_argument("--workers", type=int, default=0, help="games at a time (default: 3 per 8 CPU threads, 12 on a 32-thread PC)")
+    ap.add_argument("--workers", type=int, default=0, help="games at a time (default: 3 per 8 CPU threads, 12 on a 32-thread PC, fewer if free memory is short)")
     ap.add_argument("--seed", type=int, default=None, help="master seed (default: random, and saved in the report)")
     ap.add_argument("--out", default=str(REPO / "reports" / "runs"), help="folder that keeps every run")
     ap.add_argument("--no-tests", action="store_true", help="skip running the pytest suite")
@@ -230,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("no opponents: give --levels, --maia-levels or --opp-config")
     # Q / P1 (C9): 3 sessions per 8 CPU threads (12 on the 32-thread PC). 8 used a quarter of the CPU; 12 ran a 200-game
     # report about 38% faster with at least 7 GB of memory still free.
-    workers = args.workers or max(1, min(args.games, (os.cpu_count() or 4) * 3 // 8))
+    workers = args.workers or default_workers(args.games)
     base_seed = args.seed if args.seed is not None else secrets.randbelow(2**31 - 1)
     label = args.label or f"run {datetime.now():%Y-%m-%d %H:%M}"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

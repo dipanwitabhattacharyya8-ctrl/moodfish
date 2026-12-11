@@ -1,3 +1,5 @@
+> Final verdicts: these are M5b's pre-Y verdicts; Milestone 5c's final verdicts (Addendum Y) are in HANDOFF.md, section "Milestone 5c: close M5".
+
 # Milestone 5b Results vs M5a and Lichess Targets (Addendum X)
 
 Measured across 4 fresh seeds (`20261214`, `20261215`, `20261216`, `20261217`) × 200 games = **800 games per preset** at `10+0` (`--workers 9 --no-tests`, mate test on seed `20261214` only) after implementing X1–X5, N3, and W7:

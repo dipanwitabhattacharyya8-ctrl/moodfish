@@ -1,6 +1,8 @@
 """Addendum W2 / Step 5: pool several runs of one preset into one set of cards with 95% intervals.
 
-    python -m moodfish.report.pool --label "default-pooled" --out reports/runs/pooled-default RUN1 RUN2 ...
+    python -m moodfish.report.pool --label "default-pooled" --out pooled-default RUN1 RUN2 ...
+
+Run and output names are folders under reports/runs unless they are absolute paths.
 """
 
 from __future__ import annotations
@@ -21,14 +23,17 @@ RUNS_DIR = REPO / "reports" / "runs"
 NOT_IN_OLDER_RUN = "not in the older run"
 
 
-def resolve_run_dir(name: str | Path) -> Path:
+def under_runs(name: str | Path) -> Path:
+    """The one rule for run and output names: under RUNS_DIR unless the path is absolute."""
     p = Path(name)
+    return p if p.is_absolute() else RUNS_DIR / p
+
+
+def resolve_run_dir(name: str | Path) -> Path:
+    p = under_runs(name)
     if p.is_dir():
         return p
-    candidate = RUNS_DIR / str(name)
-    if candidate.is_dir():
-        return candidate
-    raise FileNotFoundError(f"Run directory not found: {name}")
+    raise FileNotFoundError(f"Run directory not found: {p}")
 
 
 def _load_pgns_by_round(pgn_path: Path) -> dict[int, str]:
@@ -498,7 +503,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", default=None, help="override config file")
     ap.add_argument("--workers", type=int, default=4, help="workers for band Maia annotation when missing")
     ap.add_argument("--no-quality-maia", action="store_true", help="skip Maia-3 band scoring when moves lack band_maia")
-    ap.add_argument("--out", required=True, help="output folder for pooled results.json, report.html, summary.txt")
+    ap.add_argument("--out", required=True, help="output folder (under reports/runs or a full path) for results.json, report.html, summary.txt")
     ap.add_argument("runs", nargs="+", help="run folders (under reports/runs or full paths)")
     args = ap.parse_args(argv)
 
@@ -507,9 +512,7 @@ def main(argv: list[str] | None = None) -> int:
     results, games = pool_runs(run_dirs, label=args.label, cfg=cfg,
                                annotate_maia=not args.no_quality_maia, workers=args.workers)
 
-    out_dir = Path(args.out)
-    if not out_dir.is_absolute():   # R27: one rule, whatever folder this is run from
-        out_dir = RUNS_DIR / out_dir
+    out_dir = under_runs(args.out)   # R27: one rule, whatever folder this is run from
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
     (out_dir / "report.html").write_text(page.render(results, None), encoding="utf-8")
