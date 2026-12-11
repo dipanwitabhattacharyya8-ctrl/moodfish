@@ -1473,3 +1473,37 @@ New setting [maia] sample_power (default 1.0, no change): Maia's chances are rai
 > Decided by the planning chat, for the user to review. It supersedes earlier text where it differs.
 
 All Moodfish folders live under X:\Moodfish: project (the repo, was X:\Documentsmoodfish), engine, frozen-35, next-move, play, online, downloads and assets (each was X:\moodfish-<name>); retired folders are in X:\Moodfish\old. Paths in earlier text mean these.
+
+---
+
+## Addendum AB: milestone 7b, levels by the human yardstick (11 Dec 2026)
+
+> Decided by the planning chat, for the user to review. It supersedes earlier text where it differs.
+
+### AB1. Z3 calm quality measures decide each level
+
+The Z3 quality measures on calm moves now decide each level; the Maia ladder and head-to-head scores stay as information (Z4 no longer sets strength).
+
+### AB2. Human-like pass criteria
+
+A level passes against its band when, on calm moves: the 50+, 100+, 150+ and 300+ cp shares and the mean loss are inside Z5's window on both sides (the band's 95% interval or ±10% of its value, whichever is wider); its Stockfish and Maia first-choice shares are within ±3 percentage points of the band's; engine-only moves are no higher than the band's window top; and under 1% of moves fall back to Stockfish's best. This replaces Z5 for retuned levels.
+
+### AB3. Levels retuned and default kept
+
+Beginner (band 1100), strong (2300), expert (2000, starting from strong's final values with base_elo lowered toward 2000) and master (2500, from M7a's variant C) are retuned to AB2. Default (1700) stays as M5 left it: its losses fit, and its first-choice shares sit 5-6 points under the band (less engine-like than people), which is accepted.
+
+### AB4. Tuning levers and preset isolation
+
+Levers, in this order: [veto] best_move_weight above 1 (Moodfish picks Stockfish's first choice 5-8 points less often than people at every level; about 1.3-1.5 should close it); [maia] sample_power up to 1.5 (Maia first choice); the veto limit (300+ tail); the blunder dice (300+ and 150+); [maia] base_elo (mean loss). The expert and master presets write every lever in their own files, so strong's retune doesn't leak into them. The non-blended twins copy the final values.
+
+### AB5. Measurement for M7b's trials and M7c's confirms
+
+Measurement for M7b's trials and M7c's confirms: 200 games at 10+0 per run, 7 workers as in M7a, below-normal priority, default move times, against a ladder around the band: beginner Maia 900/1100/1300 (Stockfish can't play below 1320); default Maia 1500/1700/1900 + Stockfish 1320/1600/2000; expert Maia 1800/2000/2200 + Stockfish 1500/1900/2300; strong Maia 2100/2300/2500 + Stockfish 1800/2200/2600; master Maia 2300/2500/2600 + Stockfish 2000/2400/2800 (M7a's). A run counts only if other processes averaged 10% CPU or less. Each preset names its band; the report no longer guesses it from base_elo.
+
+### AB6. Apps (M7c)
+
+Apps (M7c): five levels labelled 1100, 1700, 2000, 2300 and 2500 (Lichess rapid), each its blended preset (fallback: the non-blended twin); nothing above 2500. Next Move, the user's main app, comes first: each level is also measured with blunders off, its default mode, and labelled from that measurement when blunders are off (2500+ at the top); labels also give an approximate chess.com rating.
+
+### AB7. Rulings on the Addenda A-AA trace
+
+Rulings on the Addenda A-AA trace (docs/reviews/2026-12-11-addenda-trace.md): A5 step 3 superseded by L1 and AB4; A7 parked (it would change play); A11's statistical checks parked until after M7c; M1 and M4 superseded by AB; M2 and J4 parked; the untested settings get tests (Duet).
