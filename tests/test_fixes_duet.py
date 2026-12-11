@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import time
 
-
 from moodfish.maia import MaiaError
 from moodfish.uci import UciEngine
 from conftest import REPO
