@@ -178,7 +178,7 @@ def analyse_positions(stockfish: str, boards: list[chess.Board], depth: int = DE
             results[i] = t
         else:
             todo.put(i)
-    n_work = min(workers or default_workers(), max(1, todo.qsize()))
+    n_work = min(workers or default_workers(hash_mb), max(1, todo.qsize()))   # R49: sized for this hash
     errors: list[BaseException] = []
     done = [0]
     lock = threading.Lock()

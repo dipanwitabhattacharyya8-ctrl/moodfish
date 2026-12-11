@@ -378,6 +378,9 @@ def lichess_items(read_text=_read_text) -> list[Item]:
             sums[parts[1].lstrip("*")] = parts[0]
     if not names:
         raise RuntimeError("Lichess's broadcast list came back empty")
+    for n in names:   # R37: these get only the size and zstd checks
+        if n not in sums:
+            print(f"  {n}: no published checksum, so only the zstd format check applies", flush=True)
     # URLs are rebuilt from the validated file name, never taken from the list as they are.
     return [Item("lichess", f"data/lichess-broadcasts/{n}", LICHESS + n, sha256=sums.get(n)) for n in names]
 
@@ -680,6 +683,21 @@ def check_sources(groups: set[str]) -> int:
     return 1 if problems else 0
 
 
+def write_manifest(dest: Path, record: list[dict]) -> None:
+    """R37: merge this run's files into manifest.json, so files fetched by an earlier run (another --only group) stay listed."""
+    path = dest / "manifest.json"
+    files: dict[str, dict] = {}
+    if path.exists():
+        try:
+            files = {f["path"]: f for f in json.loads(path.read_text(encoding="utf-8")).get("files", []) if "path" in f}
+        except (ValueError, AttributeError, TypeError):
+            print(f"  {path} could not be read, so it is written again from this run only", flush=True)
+            files = {}
+    files.update({f["path"]: f for f in record})
+    path.write_text(json.dumps({"fetched": time.strftime("%Y-%m-%d %H:%M"), "files": [files[k] for k in sorted(files)]}, indent=1),
+                    encoding="utf-8")
+
+
 def download(dest: Path, groups: set[str], jobs: int, open_browser: bool) -> int:
     dest.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(dest).free
@@ -726,9 +744,8 @@ def download(dest: Path, groups: set[str], jobs: int, open_browser: bool) -> int
     stop.set()
 
     record = [{"path": i.path, "url": i.url, "bytes": (dest / i.path).stat().st_size,
-               "sha256": i.sha256 or sha256_of(dest / i.path)} for i in sorted(done, key=lambda i: i.path)]
-    (dest / "manifest.json").write_text(json.dumps({"fetched": time.strftime("%Y-%m-%d %H:%M"), "files": record}, indent=1),
-                                        encoding="utf-8")
+               "sha256": i.sha256 or sha256_of(dest / i.path)} for i in done]
+    write_manifest(dest, record)
     if "wheels" in groups and not any(p.startswith("wheels/") for p in problems):
         print("Checking that the Python packages are complete...")
         problems += package_check(dest)

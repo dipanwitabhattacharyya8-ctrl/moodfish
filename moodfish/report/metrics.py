@@ -21,6 +21,19 @@ from moodfish.report.rt import rt_checks
 from moodfish.report.tells import mean_interval, ratio_ci, wilson_interval
 
 _UNSET = object()
+_BOOK_CACHE: dict = {}
+
+
+def _load_book(cfg: dict) -> Book:
+    """R22: the book file is read once per run (per process), not once per analyse call. Keyed by the file and its
+    settings, so a changed file or setting is read again."""
+    bcfg = cfg["book"]
+    path = resolve_path(cfg, bcfg["path"])
+    key = (str(path), path.stat().st_mtime_ns, bcfg["max_ply"], bcfg["min_games"])
+    if key not in _BOOK_CACHE:
+        _BOOK_CACHE.clear()
+        _BOOK_CACHE[key] = Book.load(path, bcfg["max_ply"], bcfg["min_games"])
+    return _BOOK_CACHE[key]
 STRONG_ANCHOR_ELO = 2235
 
 PHASES = ("opening", "middlegame", "endgame")
@@ -724,7 +737,7 @@ def tilt_lengths(game_moves: list[dict]) -> list[tuple[int, bool]]:
         for nxt in game_moves[i + 1:]:
             if nxt["kind"] in ("only", "book"):
                 unrecorded += 1
-            elif nxt["tilt"] and nxt["tilt"] > 0:
+            elif (nxt.get("tilt") or 0) > 0:
                 if nxt["kind"] in DICE:
                     cut = True
                     break
@@ -892,8 +905,8 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET, hum
 
     # ---- tilt
     non_blunder = [m for m in all_moves if m["kind"] in JUDGED and m["kind"] not in DICE]
-    tilt_rows = [m for m in non_blunder if m["tilt"] > 0]
-    base_rows = [m for m in non_blunder if m["tilt"] == 0]
+    tilt_rows = [m for m in non_blunder if (m.get("tilt") or 0) > 0]   # R20: older rows may have no tilt value
+    base_rows = [m for m in non_blunder if (m.get("tilt") or 0) == 0]
     base_by_phase = {ph: _mean([m["loss"] for m in base_rows if m["phase"] == ph]) for ph in PHASES}
     tilt_mean = _mean([m["loss"] for m in tilt_rows])
     expected_cp = None
@@ -906,16 +919,21 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET, hum
 
     # ---- book
     book_rows = [m for m in all_moves if m["kind"] == "book"]
-    book_problem = 0
+    book_problem = book_unreadable = 0
     try:
-        bcfg = cfg["book"]
-        book = Book.load(resolve_path(cfg, bcfg["path"]), bcfg["max_ply"], bcfg["min_games"])
-        for m in book_rows:
-            board = chess.Board(m["fen"])
-            if chess.Move.from_uci(m["uci"]) not in {mv for mv, _ in book.moves(board)}:
-                book_problem += 1
+        book = _load_book(cfg)
     except (OSError, ValueError, KeyError):
         book = None
+    if book is not None:
+        for m in book_rows:
+            try:   # R22: a row whose position or move cannot be read is counted apart, not taken as an unloadable book
+                board = chess.Board(m["fen"])
+                mv = chess.Move.from_uci(m["uci"])
+            except (ValueError, KeyError, TypeError):
+                book_unreadable += 1
+                continue
+            if mv not in {bm for bm, _ in book.moves(board)}:
+                book_problem += 1
     games_with_book = sum(1 for g in ok_games if g["book_moves"] > 0)
     exits = [g["book_exit"] for g in ok_games if g.get("book_exit")]
     exit_plies = sorted(e["ply"] for e in exits)
@@ -941,7 +959,8 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET, hum
         "phase_all": phase_all, "phase_clean": phase_clean,
         "tilt": {"n": len(tilt_rows), "mean": tilt_mean, "baseline": expected_cp, "runs": len(runs),
                  "veto_extra_cp": cfg["tilt"]["veto_extra_cp"], "extra_cp": (tilt_mean - expected_cp) if tilt_rows and expected_cp is not None else None},
-        "book": {"moves": len(book_rows), "games": games_with_book, "bad": book_problem, "exit": exit_info},
+        "book": {"moves": len(book_rows), "games": games_with_book, "bad": book_problem, "unreadable": book_unreadable,
+                 "exit": exit_info},
         "variety": {"unique_games": unique_games, "openings": len(openings),
                     "form_min": min(forms) if forms else None, "form_max": max(forms) if forms else None,
                     "form_sd": statistics.pstdev(forms) if len(forms) > 1 else None,
@@ -1128,8 +1147,8 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET, hum
     # 8b. unplanned big mistakes (not deliberate blunders, but the judge says they cost a lot)
     plain = [m for m in all_moves if m["kind"] in ("normal", "fallback")]
     big = [m for m in plain if m["loss"] >= bl["min_loss_cp"]]
-    tilt_mistakes = [m for m in big if m["tilt"] > 0]   # H1: tilt widens the window, so these are expected
-    oops = [m for m in big if m["tilt"] <= 0]           # the unexplained ones (E5)
+    tilt_mistakes = [m for m in big if (m.get("tilt") or 0) > 0]   # H1: tilt widens the window, so these are expected
+    oops = [m for m in big if (m.get("tilt") or 0) <= 0]   # the unexplained ones (E5)
     oops_share = len(oops) / len(plain) if plain else 0
     own = [m for m in oops if m.get("own_loss_cp") is not None]
     misjudged = [m for m in own if m["own_loss_cp"] < bl["min_loss_cp"] / 2]
@@ -1199,6 +1218,7 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET, hum
     if len(pairs) >= 20 and len({f for f, _ in pairs}) > 1 and len({a for _, a in pairs}) > 1:
         r = statistics.correlation([f for f, _ in pairs], [a for _, a in pairs])
     metrics["form_r"] = r
+    metrics["form_pairs"] = len(pairs)   # R28: the games the correlation is over
     if r is None:
         st, head = "na", f"Only {len(pairs)} games, too few to compute the form-vs-loss correlation (needs 20)."
     else:
@@ -1237,6 +1257,9 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET, hum
         st, head = "warn", "The opening book could not be loaded."
     elif metrics["book"]["bad"]:
         st, head = "fail", f"{metrics['book']['bad']} book moves are not in the book file."
+    elif book_unreadable:
+        st, head = "warn", (f"{book_unreadable} book moves have a position or move that could not be read, "
+                            "so they were not checked against the book file.")
     elif not book_rows:
         st, head = "warn", "No game used the opening book."
     else:
@@ -1346,7 +1369,8 @@ def s_checks(ok_games: list[dict], cfg: dict, human_preset: dict | None = None) 
         if human_preset:
             h_nt = human_preset.get("resign_share_not_time")
             h_hm = jl.get("hopeless_moves_mean")
-            h_part = (f" Lichess {human_preset['aim']}: {h_nt:.1%} of non-time losses resigned"
+            h_part = (f" Lichess {human_preset['aim']}: "
+                      + (f"{h_nt:.1%} of non-time losses resigned" if h_nt is not None else "no non-time-loss resign share")
                       + (f", {h_prem:.1%} with 10%+ to win" if h_prem is not None else "")
                       + (f", {h_hm:.2f} hopeless moves" if h_hm is not None else "") + ".")
         details = [

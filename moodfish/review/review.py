@@ -389,21 +389,28 @@ def build_review(pgn_text: str, stockfish: str, *, maia=None, book: Book | None 
                     break
                 cand.append(mv)
                 total += p
-            jobs.append((m, board, probs, cand, total))
+            # R46: the best move goes into the same restricted search, so the reference and the candidates come
+            # from one search and are read on one scale.
+            best = chess.Move.from_uci(m["best_uci"]) if m.get("best_uci") else None
+            searched = cand + ([best] if best is not None and best not in cand and board.is_legal(best) else [])
+            jobs.append((m, board, probs, cand, total, searched))
         t1 = time.perf_counter()
-        scored = analyse_moves(stockfish, [(board, cand) for _, board, _, cand, _ in jobs], depth=find_depth,
+        scored = analyse_moves(stockfish, [(board, searched) for _, board, _, _, _, searched in jobs], depth=find_depth,
                                workers=min(len(jobs), workers or default_workers(find_hash_mb)), hash_mb=find_hash_mb)
         t_find = time.perf_counter() - t1
         found_scores = {job[0]["ply"]: sc for job, sc in zip(jobs, scored)}
-        for m, board, probs, cand, total in jobs:
+        for m, board, probs, cand, total, _ in jobs:
             scores = found_scores.get(m["ply"], {})
             if not scores:
                 continue
-            ref = max([m["win_before"]] + [win_percent(e.score_cp()) for e in scores.values()])
+
+            def win(mv, e):
+                return 100.0 if (board.copy(stack=False).is_legal(mv) and _gives_mate(board, mv)) else class_win(e.cp, e.mate)
+            ref = max(win(mv, e) for mv, e in scores.items())
+            scores = {mv: e for mv, e in scores.items() if mv in cand}   # the best move, if added, is the reference only
             good = []
             for mv, e in scores.items():
-                w = 100.0 if (board.copy(stack=False).is_legal(mv) and _gives_mate(board, mv)) else win_percent(e.score_cp())
-                if ref - w < INACCURACY:
+                if ref - win(mv, e) < INACCURACY:
                     good.append(mv)
             fnd = sum(probs.get(mv, 0.0) for mv in good)
             key_b, text = band(fnd)

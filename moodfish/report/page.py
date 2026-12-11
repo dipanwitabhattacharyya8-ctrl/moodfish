@@ -144,6 +144,8 @@ def hbar(items: list[dict], fmt, label: str, color: str = "var(--s1)", width: in
 
 def columns(categories: list[str], series: list[dict], label: str, width: int = 640, height: int = 240) -> str:
     """Grouped columns. series: {name, color, values, tips}. Legend and table view included."""
+    if not series:   # R25: nothing to draw (and no division by zero)
+        return ""
     left, right, top, bottom = 44, 12, 24, 36
     plot_w, plot_h = width - left - right, height - top - bottom
     vmax = max(1, max((v for s in series for v in s["values"]), default=1))
@@ -198,6 +200,9 @@ def _check_card(c: dict) -> str:
             f"<p>{esc(c['headline'])}</p>{fix}{det}</div></div>")
 
 
+_MISSING = object()   # R23: a number the older run did not record
+
+
 def _compare_section(results: dict, previous: dict | None) -> str:
     if not previous:
         return ("<h2>Compared with the previous run</h2><div class='card small'>This is the first saved run, so there is nothing to compare with yet. "
@@ -217,28 +222,38 @@ def _compare_section(results: dict, previous: dict | None) -> str:
     m, pm = results["metrics"], previous["metrics"]
 
     def num(x, f):
-        return "-" if x is None else f(x)
-    mrows = [("Games finished", pm["completed"], m["completed"], str),
-             ("Blunders per game", pm["blunders_per_game"], m["blunders_per_game"], lambda x: f"{x:.2f}"),
-             ("Blunder-free games", pm["observed_clean"], m["observed_clean"], str),
-             ("Average loss, middlegame (cp)", pm["phase_all"]["middlegame"]["mean"], m["phase_all"]["middlegame"]["mean"], lambda x: f"{x:.0f}"),
-             ("Average loss, endgame (cp)", pm["phase_all"]["endgame"]["mean"], m["phase_all"]["endgame"]["mean"], lambda x: f"{x:.0f}")]
+        return "not in the older run" if x is _MISSING else "-" if x is None else f(x)
+
     def deep(src, *keys):
+        """R23: a key the older run's file does not have reads as _MISSING; a key it has with no value reads as None."""
         for k in keys:
-            src = (src or {}).get(k)
+            if src is None:
+                return None
+            if not isinstance(src, dict) or k not in src:
+                return _MISSING
+            src = src[k]
         return src
+    mrows = [("Games finished", deep(pm, "completed"), m["completed"], str),
+             ("Blunders per game", deep(pm, "blunders_per_game"), m["blunders_per_game"], lambda x: f"{x:.2f}"),
+             ("Blunder-free games", deep(pm, "observed_clean"), m["observed_clean"], str),
+             ("Average loss, middlegame (cp)", deep(pm, "phase_all", "middlegame", "mean"), m["phase_all"]["middlegame"]["mean"], lambda x: f"{x:.0f}"),
+             ("Average loss, endgame (cp)", deep(pm, "phase_all", "endgame", "mean"), m["phase_all"]["endgame"]["mean"], lambda x: f"{x:.0f}")]
 
     def tilt_gap(x):
+        if "tilt" not in x:
+            return _MISSING
         t = x.get("tilt") or {}
         return None if t.get("mean") is None or t.get("baseline") is None else t["mean"] - t["baseline"]
     mrows += [("Estimated strength (Stockfish scale)", deep(pm, "strength", "est"), deep(m, "strength", "est"), lambda x: f"{x:.0f}"),
               ("Extra loss while tilted (cp)", tilt_gap(pm), tilt_gap(m), lambda x: f"{x:+.0f}"),
               ("Unplanned big mistakes", deep(pm, "unplanned", "share"), deep(m, "unplanned", "share"), lambda x: f"{x:.1%}"),
               ("Forced mates missed", deep(pm, "mates", "miss_rate"), deep(m, "mates", "miss_rate"), lambda x: f"{x:.1%}"),
-              ("Form vs loss correlation", pm.get("form_r"), m.get("form_r"), lambda x: f"{x:+.2f}"),
+              ("Form vs loss correlation", deep(pm, "form_r"), m.get("form_r"), lambda x: f"{x:+.2f}"),
               ("Within-session form correlation", deep(pm, "sessions", "within_r"), deep(m, "sessions", "within_r"), lambda x: f"{x:+.2f}")]
     def share(x):
-        return None if not x.get("completed") else 1 - x.get("observed_clean", 0) / x["completed"]
+        if "completed" not in x or "observed_clean" not in x:
+            return _MISSING
+        return None if not x["completed"] or x["observed_clean"] is None else 1 - x["observed_clean"] / x["completed"]
 
     mrows += [("Share of games with a blunder", share(pm), share(m), lambda x: f"{x:.0%}"),
               ("Blunder rolls fired per game", deep(pm, "blunder_rolls", "fired_per_game"), deep(m, "blunder_rolls", "fired_per_game"), lambda x: f"{x:.2f}"),
@@ -261,7 +276,7 @@ def opponents_text(meta: dict) -> str:
     return " and ".join(parts) or "no opponents"
 
 
-def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
+def render(results: dict, previous: dict | None) -> str:
     meta, m, checks, v = results["meta"], results["metrics"], results["checks"], results["verdict"]
     stren = next((c for c in checks if c["id"] == "strength"), None)
 

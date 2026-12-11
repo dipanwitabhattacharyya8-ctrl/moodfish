@@ -40,31 +40,29 @@ REGION_FEDS = {"FRA": {"FRA"}, "CHN": {"CHN"}, "SGP": {"SGP"}, "MAS": {"MAS"}, "
 
 # I6: TWIC and Lichess games carry a team tag; in national-team events it is the country. These are the names of the
 # national teams that appear; a region player listed for another country's team represented that federation then.
-NATIONAL_TEAMS = {
-    **{name: code for name, code in (
-        ("argentina", "ARG"), ("armenia", "ARM"), ("australia", "AUS"), ("austria", "AUT"), ("azerbaijan", "AZE"),
-        ("belarus", "BLR"), ("belgium", "BEL"), ("bosnia and herzegovina", "BIH"), ("brazil", "BRA"), ("bulgaria", "BUL"),
-        ("canada", "CAN"), ("chile", "CHI"), ("colombia", "COL"), ("croatia", "CRO"), ("cuba", "CUB"), ("czech republic", "CZE"),
-        ("denmark", "DEN"), ("egypt", "EGY"), ("england", "ENG"), ("estonia", "EST"), ("finland", "FIN"), ("georgia", "GEO"),
-        ("germany", "GER"), ("greece", "GRE"), ("hungary", "HUN"), ("iceland", "ISL"), ("india", "IND"), ("indonesia", "INA"),
-        ("iran", "IRI"), ("ireland", "IRL"), ("israel", "ISR"), ("italy", "ITA"), ("kazakhstan", "KAZ"), ("latvia", "LAT"),
-        ("lithuania", "LTU"), ("mexico", "MEX"), ("moldova", "MDA"), ("mongolia", "MGL"), ("montenegro", "MNE"),
-        ("netherlands", "NED"), ("new zealand", "NZL"), ("norway", "NOR"), ("peru", "PER"), ("philippines", "PHI"),
-        ("poland", "POL"), ("portugal", "POR"), ("romania", "ROU"), ("russia", "RUS"), ("scotland", "SCO"), ("serbia", "SRB"),
-        ("slovakia", "SVK"), ("slovenia", "SLO"), ("south africa", "RSA"), ("spain", "ESP"), ("sweden", "SWE"),
-        ("switzerland", "SUI"), ("turkey", "TUR"), ("ukraine", "UKR"), ("united states", "USA"), ("usa", "USA"),
-        ("uzbekistan", "UZB"), ("venezuela", "VEN"), ("vietnam", "VIE"), ("wales", "WLS"), ("thailand", "THA"),
-        ("sri lanka", "SRI"), ("pakistan", "PAK"), ("nepal", "NEP"), ("hong kong", "HKG"), ("chinese taipei", "TPE"),
-        ("taiwan", "TPE"), ("philippines", "PHI"), ("france", "FRA"), ("china", "CHN"), ("singapore", "SGP"),
-        ("malaysia", "MAS"), ("japan", "JPN"), ("south korea", "KOR"), ("korea", "KOR"), ("bangladesh", "BAN"),
-        ("luxembourg", "LUX"), ("macedonia", "MKD"), ("north macedonia", "MKD"), ("albania", "ALB"), ("cyprus", "CYP"),
-        ("morocco", "MAR"), ("algeria", "ALG"), ("tunisia", "TUN"), ("uruguay", "URU"), ("paraguay", "PAR"), ("ecuador", "ECU"),
-        ("bolivia", "BOL"), ("costa rica", "CRC"), ("dominican republic", "DOM"), ("puerto rico", "PUR"), ("jordan", "JOR"),
-        ("kyrgyzstan", "KGZ"), ("turkmenistan", "TKM"), ("tajikistan", "TJK"), ("afghanistan", "AFG"), ("myanmar", "MYA"),
-        ("cambodia", "CAM"), ("laos", "LAO"), ("brunei", "BRU"), ("macau", "MAC"), ("fiji", "FIJ"), ("zimbabwe", "ZIM"),
-        ("nigeria", "NGR"), ("kenya", "KEN"), ("zambia", "ZAM"), ("uganda", "UGA"), ("ghana", "GHA"), ("angola", "ANG"),
-    )},
-}
+NATIONAL_TEAMS = {name: code for name, code in (
+    ("argentina", "ARG"), ("armenia", "ARM"), ("australia", "AUS"), ("austria", "AUT"), ("azerbaijan", "AZE"),
+    ("belarus", "BLR"), ("belgium", "BEL"), ("bosnia and herzegovina", "BIH"), ("brazil", "BRA"), ("bulgaria", "BUL"),
+    ("canada", "CAN"), ("chile", "CHI"), ("colombia", "COL"), ("croatia", "CRO"), ("cuba", "CUB"), ("czech republic", "CZE"),
+    ("denmark", "DEN"), ("egypt", "EGY"), ("england", "ENG"), ("estonia", "EST"), ("finland", "FIN"), ("georgia", "GEO"),
+    ("germany", "GER"), ("greece", "GRE"), ("hungary", "HUN"), ("iceland", "ISL"), ("india", "IND"), ("indonesia", "INA"),
+    ("iran", "IRI"), ("ireland", "IRL"), ("israel", "ISR"), ("italy", "ITA"), ("kazakhstan", "KAZ"), ("latvia", "LAT"),
+    ("lithuania", "LTU"), ("mexico", "MEX"), ("moldova", "MDA"), ("mongolia", "MGL"), ("montenegro", "MNE"),
+    ("netherlands", "NED"), ("new zealand", "NZL"), ("norway", "NOR"), ("peru", "PER"), ("philippines", "PHI"),
+    ("poland", "POL"), ("portugal", "POR"), ("romania", "ROU"), ("russia", "RUS"), ("scotland", "SCO"), ("serbia", "SRB"),
+    ("slovakia", "SVK"), ("slovenia", "SLO"), ("south africa", "RSA"), ("spain", "ESP"), ("sweden", "SWE"),
+    ("switzerland", "SUI"), ("turkey", "TUR"), ("ukraine", "UKR"), ("united states", "USA"), ("usa", "USA"),
+    ("uzbekistan", "UZB"), ("venezuela", "VEN"), ("vietnam", "VIE"), ("wales", "WLS"), ("thailand", "THA"),
+    ("sri lanka", "SRI"), ("pakistan", "PAK"), ("nepal", "NEP"), ("hong kong", "HKG"), ("chinese taipei", "TPE"),
+    ("taiwan", "TPE"), ("france", "FRA"), ("china", "CHN"), ("singapore", "SGP"),
+    ("malaysia", "MAS"), ("japan", "JPN"), ("south korea", "KOR"), ("korea", "KOR"), ("bangladesh", "BAN"),
+    ("luxembourg", "LUX"), ("macedonia", "MKD"), ("north macedonia", "MKD"), ("albania", "ALB"), ("cyprus", "CYP"),
+    ("morocco", "MAR"), ("algeria", "ALG"), ("tunisia", "TUN"), ("uruguay", "URU"), ("paraguay", "PAR"), ("ecuador", "ECU"),
+    ("bolivia", "BOL"), ("costa rica", "CRC"), ("dominican republic", "DOM"), ("puerto rico", "PUR"), ("jordan", "JOR"),
+    ("kyrgyzstan", "KGZ"), ("turkmenistan", "TKM"), ("tajikistan", "TJK"), ("afghanistan", "AFG"), ("myanmar", "MYA"),
+    ("cambodia", "CAM"), ("laos", "LAO"), ("brunei", "BRU"), ("macau", "MAC"), ("fiji", "FIJ"), ("zimbabwe", "ZIM"),
+    ("nigeria", "NGR"), ("kenya", "KEN"), ("zambia", "ZAM"), ("uganda", "UGA"), ("ghana", "GHA"), ("angola", "ANG"),
+)}
 
 
 def national_team_federation(team: str | None) -> str | None:
@@ -72,7 +70,7 @@ def national_team_federation(team: str | None) -> str | None:
     if not team:
         return None
     words = re.sub(r"[^a-z ]+", " ", team.lower()).split()
-    while words and (words[-1] in ("i", "ii", "iii", "iv", "v", "a", "b", "w", "m", "women", "men", "team", "u20", "u18", "u16") or len(words[-1]) == 1):
+    while words and (words[-1] in ("ii", "iii", "iv", "women", "men", "team", "u20", "u18", "u16") or len(words[-1]) == 1):
         words.pop()
     return NATIONAL_TEAMS.get(" ".join(words))
 
@@ -148,17 +146,32 @@ def year_of(date: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def _date_parts(date: str) -> tuple[int | None, int | None, int | None] | None:
+    """'1999.05.??' -> (1999, 5, None); '1999' -> (1999, None, None); no year -> None."""
+    m = re.match(r"(\d{4})(?:[.\-/](\d{2}|\?\?)(?:[.\-/](\d{2}|\?\?))?)?", date or "")
+    if not m:
+        return None
+    return tuple(int(g) if g and g.isdigit() else None for g in m.groups())
+
+
+def _compare(a: tuple, b: tuple) -> int:
+    """Compare two dates on the leading parts both of them know (year, then month, then day)."""
+    k = 0
+    while k < 3 and a[k] is not None and b[k] is not None:
+        k += 1
+    return (a[:k] > b[:k]) - (a[:k] < b[:k])
+
+
 def in_range(date: str, start: str, end: str) -> bool:
-    """Is a PGN date ('1999.05.??') inside [start, end]? Compared on the year when either side is just a year;
-    an unknown date counts as inside only when the range is open on both sides."""
+    """Is a PGN date ('1999.05.??') inside [start, end]? R40: compared on the full date where both sides give it,
+    else on the month or the year; an unknown date counts as inside only when the range is open on both sides."""
     if not start and not end:
         return True
-    y = year_of(date)
-    if y is None:
+    d = _date_parts(date)
+    if d is None:
         return False
-    lo = year_of(start) if start else -10**6
-    hi = year_of(end) if end else 10**6
-    return lo <= y <= hi
+    lo, hi = _date_parts(start) if start else None, _date_parts(end) if end else None
+    return (lo is None or _compare(d, lo) >= 0) and (hi is None or _compare(d, hi) <= 0)
 
 
 def _read_csv(path: Path) -> list[dict]:
@@ -231,13 +244,16 @@ def load_hand_lists(index: PlayerIndex, data_dir: Path) -> dict[str, int]:
         region = (r.get("region") or "").strip() or None
         if region is not None and region not in REGIONS:
             continue
+        fide = (r.get("fide_id") or "").strip()
+        name = name_key(r.get("name") or "")
+        if not fide and not name:   # R41: a row with neither would apply to every player with no name
+            continue
         rows["exceptions"] += 1
         ex = Exception_(region, (r.get("from") or "").strip(), (r.get("to") or "").strip())
-        fide = (r.get("fide_id") or "").strip()
         if fide:
             index.exceptions.setdefault(fide, []).append(ex)
         else:
-            index.exception_names.setdefault(name_key(r.get("name", "")), []).append(ex)
+            index.exception_names.setdefault(name, []).append(ex)
     return rows
 
 

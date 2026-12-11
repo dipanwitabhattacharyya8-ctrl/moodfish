@@ -47,7 +47,7 @@ from moodfish.report.quality import (  # noqa: E402
     QUALITY_MIN_PLY,
     summarize_z3_records,
 )
-from moodfish.report.runner import _cp, _popen, judge_move  # noqa: E402
+from moodfish.report.runner import RECHECK_DEPTH, RECHECK_LOSS_CP, _cp, _popen, judge_move  # noqa: E402
 from moodfish.report.tells import win_pct  # noqa: E402
 from tools.region_resign_baseline import JUDGE_DEPTH, eval_hopeless_tail  # noqa: E402
 
@@ -344,18 +344,18 @@ def _process_game_record(row: dict, idx: int, bands_acc: dict, thinks_acc: dict,
             if "master" not in matching_bands(me_elo, opp_elo):
                 continue
             own = side_clocks(clocks, color == "white")
-            if (len(own) == (plies + 1) // 2) if color == "white" else (len(own) == plies // 2):
-                if not is_berserk(own, initial_s) and all(c is not None for c in own):
-                    extra_side_pools["master"].append({
-                        "idx": idx,
-                        "color": color,
-                        "sans": sans,
-                        "own_clocks": own,
-                        "initial_s": initial_s,
-                        "inc_s": inc_s,
-                        "aim": BANDS["master"],
-                        "tc_label": tc_label,
-                    })
+            # R32: one clock per move by construction, so the length check that stood here was always true.
+            if not is_berserk(own, initial_s) and all(c is not None for c in own):
+                extra_side_pools["master"].append({
+                    "idx": idx,
+                    "color": color,
+                    "sans": sans,
+                    "own_clocks": own,
+                    "initial_s": initial_s,
+                    "inc_s": inc_s,
+                    "aim": BANDS["master"],
+                    "tc_label": tc_label,
+                })
 
     if tc != "600+0":
         return
@@ -405,18 +405,18 @@ def _process_game_record(row: dict, idx: int, bands_acc: dict, thinks_acc: dict,
                 acc["clock_by_result"][outcome].append(end_share)
                 acc["clock_by_plies"][pbin].append(end_share)
 
-            if (len(own) == (plies + 1) // 2) if color == "white" else (len(own) == plies // 2):
-                if not is_berserk(own, initial_s) and all(c is not None for c in own):
-                    side_pools[bname].append({
-                        "idx": idx,
-                        "color": color,
-                        "sans": sans,
-                        "own_clocks": own,
-                        "initial_s": initial_s,
-                        "inc_s": inc_s,
-                        "aim": BANDS[bname],
-                        "tc_label": tc_label,
-                    })
+            # R32: one clock per move by construction, so the length check that stood here was always true.
+            if not is_berserk(own, initial_s) and all(c is not None for c in own):
+                side_pools[bname].append({
+                    "idx": idx,
+                    "color": color,
+                    "sans": sans,
+                    "own_clocks": own,
+                    "initial_s": initial_s,
+                    "inc_s": inc_s,
+                    "aim": BANDS[bname],
+                    "tc_label": tc_label,
+                })
 
 
 def aggregate_rows(rows_iter, sample: int = 300, seed: int = 20261210, target_sides: int = TARGET_SIDES,
@@ -852,7 +852,9 @@ def _fetch_shard_slice(finfo: dict, budget: int, out_path: Path, pq) -> tuple[ob
     url = f"{HF_RESOLVE}/{finfo['path']}"
     final_url, total_size = _resolve_head(url)
     tail = _fetch_range(final_url, total_size - 8, total_size - 1)
-    flen, _ = struct.unpack("<I4s", tail)
+    flen, magic = struct.unpack("<I4s", tail)
+    if magic != b"PAR1" or flen <= 0 or flen > total_size - 12:   # R32: not a parquet footer
+        raise ValueError(f"{finfo['path']}: not a parquet file (bad footer)")
     fstart = total_size - 8 - flen
     fbytes = _fetch_range(final_url, fstart, total_size - 1)
     http_this = 8 + len(fbytes)
@@ -915,6 +917,20 @@ def _count_master_quality_sides(table) -> tuple[int, int]:
     return n_10_0, n_inc
 
 
+def _folder_number(path: str) -> int:
+    """R29: `data/year=2025` -> 2025, `.../month=9` -> 9, so the newest folder is found by number, padded or not."""
+    return int(path.rsplit("=", 1)[1])
+
+
+def _base_month(dest: Path) -> str:
+    man = dest / "manifest.json"
+    if man.exists():
+        month = json.loads(man.read_text(encoding="utf-8")).get("month")
+        if month:
+            return month
+    return "2025-09"
+
+
 def ensure_lichess_parquets(dest: Path, max_bytes: int = DEFAULT_MAX_BYTES, target_sides: int = TARGET_SIDES,
                             slices: int = 8, refresh: bool = False) -> tuple[list[Path], dict]:
     """Download newest-month Lichess parquet data (whole files if they fit, else evenly spread row-group slices <= max_bytes)."""
@@ -926,9 +942,9 @@ def ensure_lichess_parquets(dest: Path, max_bytes: int = DEFAULT_MAX_BYTES, targ
         if paths:
             return paths, man
 
-    years = sorted([x["path"] for x in _hf_json(f"{HF_API}/data") if x["type"] == "directory"])
+    years = sorted([x["path"] for x in _hf_json(f"{HF_API}/data") if x["type"] == "directory"], key=_folder_number)
     newest_year = years[-1]
-    months = sorted([x["path"] for x in _hf_json(f"{HF_API}/{newest_year}") if x["type"] == "directory"])
+    months = sorted([x["path"] for x in _hf_json(f"{HF_API}/{newest_year}") if x["type"] == "directory"], key=_folder_number)
     newest_month = months[-1]
     month_label = newest_month.replace("data/year=", "").replace("/month=", "-")
     files = sorted([x for x in _hf_json(f"{HF_API}/{newest_month}") if x["path"].endswith(".parquet")],
@@ -1016,10 +1032,13 @@ def ensure_lichess_parquets(dest: Path, max_bytes: int = DEFAULT_MAX_BYTES, targ
 
 def ensure_quality_parquets(dest: Path, max_extra_bytes: int = 485_000_000,
                             min_sides: int = MASTER_MIN_SIDES, slices: int = 6) -> tuple[list[Path], dict]:
-    """Use existing 2025-09 slices and, if 2500 (10+0 + 10+5/15+10) < 500 sides, fetch additional 2025-09 row groups <= cap."""
+    """Use the base month's slices (manifest.json's month, 2025-09 if none) and, if 2500 (10+0 + 10+5/15+10) < 500 sides,
+    fetch additional row groups of that same month <= cap."""
     pq = _require_pyarrow()
-    base_dir = dest / "2025-09"
-    extra_dir = dest / "2025-09-quality"
+    month = _base_month(dest)   # R30: the extras come from the month the base slices are from
+    year_s, month_s = month.split("-")
+    base_dir = dest / month
+    extra_dir = dest / f"{month}-quality"
     q_manifest_path = dest / "manifest-quality.json"
     base_paths = sorted(base_dir.glob("*.parquet")) if base_dir.exists() else []
     extra_paths = sorted(extra_dir.glob("*.parquet")) if extra_dir.exists() else []
@@ -1047,20 +1066,20 @@ def ensure_quality_parquets(dest: Path, max_extra_bytes: int = 485_000_000,
 
     if (m_10_0 + m_inc) < min_sides and extra_bytes < max_extra_bytes:
         extra_dir.mkdir(parents=True, exist_ok=True)
-        files = sorted([x for x in _hf_json(f"{HF_API}/data/year=2025/month=09") if x["path"].endswith(".parquet")],
+        files = sorted([x for x in _hf_json(f"{HF_API}/data/year={year_s}/month={month_s}") if x["path"].endswith(".parquet")],
                        key=lambda x: x["path"])
         available = [f for f in files if Path(f["path"]).name not in seen_stems]
         chosen_idx = _spread_indices(len(available), slices)
         budget_rem_total = max_extra_bytes - extra_bytes
         per_slice = budget_rem_total // max(1, len(chosen_idx))
         for pos_i, idx in enumerate(chosen_idx):
-            if extra_bytes >= max_extra_bytes or m_10_0 >= min_sides:
+            if extra_bytes >= max_extra_bytes or m_10_0 + m_inc >= min_sides:   # R31: both kinds, as the docstring says
                 break
             rem = max_extra_bytes - extra_bytes
             budget = min(per_slice if pos_i < len(chosen_idx) - 1 else rem, rem)
             finfo = available[idx]
             out_path = extra_dir / f"slice-{Path(finfo['path']).stem}.parquet"
-            print(f"  fetching extra 2025-09 slice from {Path(finfo['path']).name} (budget {budget / 1e6:.1f} MB) ...", flush=True)
+            print(f"  fetching extra {month} slice from {Path(finfo['path']).name} (budget {budget / 1e6:.1f} MB) ...", flush=True)
             table, http_this, rec = _fetch_shard_slice(finfo, budget, out_path, pq)
             extra_bytes += http_this
             if table is None:
@@ -1079,9 +1098,9 @@ def ensure_quality_parquets(dest: Path, max_extra_bytes: int = 485_000_000,
     q_manifest = {
         "source": f"huggingface.co/datasets/{HF_DATASET}",
         "licence": "CC0-1.0",
-        "month": "2025-09",
+        "month": month,
         "download_mode": "row_group_slices",
-        "download_note": (base_manifest.get("download_note", "") + f" Added {len(extra_records)} extra 2025-09 slices "
+        "download_note": (base_manifest.get("download_note", "") + f" Added {len(extra_records)} extra {month} slices "
                           f"({extra_bytes / 1e6:.1f} MB extra HTTP <= {max_extra_bytes / 1e6:.0f} MB cap) for 2500 band."),
         "http_bytes_downloaded": int(base_manifest.get("http_bytes_downloaded", 0)) + extra_bytes,
         "extra_http_bytes_downloaded": extra_bytes,
@@ -1374,8 +1393,8 @@ def main(argv: list[str] | None = None) -> int:
                 "master_sample": args.master_sample,
                 "seed": args.seed,
                 "judge_depth": JUDGE_DEPTH,
-                "recheck_loss_cp": 100,
-                "recheck_depth": 20,
+                "recheck_loss_cp": RECHECK_LOSS_CP,
+                "recheck_depth": RECHECK_DEPTH,
                 "quality_rules": {
                     "min_ply": QUALITY_MIN_PLY,
                     "forced_excluded": True,
@@ -1424,9 +1443,9 @@ def main(argv: list[str] | None = None) -> int:
                 "sample": args.sample,
                 "seed": args.seed,
                 "judge_depth": JUDGE_DEPTH,
-                "recheck_loss_cp": 100,
-                "recheck_depth": 20,
-                "zeitnot_rule": "clock_before < 0.1 * (initial + 40 * inc)",
+                "recheck_loss_cp": RECHECK_LOSS_CP,
+                "recheck_depth": RECHECK_DEPTH,
+                "zeitnot_rule": f"clock_before < {_ZEITNOT_SHARE} * (initial + 40 * inc)",
                 "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
                 "duration_s": round(time.time() - started, 1),
             },

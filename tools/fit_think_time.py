@@ -26,6 +26,7 @@ of the game's clock (10+0 is rapid), as the classes spend their time differently
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import random
@@ -37,7 +38,6 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-REGS_DIR_GUARD = True
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
@@ -53,7 +53,7 @@ from tools.lichess_baseline import BANDS, extract_thinks, is_berserk, is_rated_v
 REGIONS = ("FRA", "BEN", "SGP", "MAS", "CHN", "KOR", "JPN")
 FUTURE_INC_MOVES = 20
 EXIT_MOVES = 3
-ZEITNOT_SHARE = 0.1          # as config [clock] zeitnot_share
+ZEITNOT_SHARE = load_config(REPO / "config.toml", required=False)["clock"]["zeitnot_share"]   # R36: from config [clock]
 MIN_THINK_S = 0.5            # the clocks have whole seconds: a 0 s move counts as half a second
 REFERENCE_ELO = 2000         # complexity is read at this rating for both sides (the same in play)
 MIN_CAP_MOVES = 1000         # a class's think-time cap (U1) needs at least this many moves behind it
@@ -222,9 +222,34 @@ def parse_lichess_tc(tag: str) -> tuple[float | None, float | None]:
     return (ini, inc) if ini > 0 else (None, None)
 
 
+def _maia_cache_key(uci_moves: list[str], ply: int) -> str:
+    """R34: the Lichess Maia cache key is what Maia is asked about: the moves up to this ply (so the position and its
+    history) at REFERENCE_ELO for both sides. It no longer depends on where the game sits in the parquet files.
+    Entries saved under the older keys are not reused."""
+    digest = hashlib.sha1(" ".join(uci_moves[:ply]).encode("ascii")).hexdigest()[:24]
+    return f"elo{REFERENCE_ELO}:{digest}"
+
+
+def _end_fraction_summary(ends: list[dict]) -> dict:
+    """End-of-game clock share per class and overall; an empty list gives no mean (R36)."""
+    by_cls = defaultdict(list)
+    for e in ends:
+        if e["fraction"] is not None and 0 <= e["fraction"] <= 1.5:
+            by_cls[e["cls"]].append(e["fraction"])
+    out = {c: {"mean": round(sum(v) / len(v), 4), "n": len(v)} for c, v in sorted(by_cls.items())}
+    all_f = [f for v in by_cls.values() for f in v]
+    out["all"] = {"mean": round(sum(all_f) / len(all_f), 4) if all_f else None, "n": len(all_f)}
+    return out
+
+
+def _level_share(values: list[float], level) -> dict:
+    """Share of the read positions at each complexity level; no values gives no shares (R36)."""
+    return {lv: round(sum(1 for v in values if level(v) == lv) / len(values), 4) if values else None for lv in LEVELS}
+
+
 def _lichess_side_moves(sans: list[str], clocks: list[float | None], color: str,
                         initial: float, inc: float, lost_on_time: bool,
-                        book: Book, key_prefix: str, band: str):
+                        book: Book, band: str):
     """Build fit rows + end summary for one Lichess side, matching side_moves' model."""
     is_w = color == "white"
     own = side_clocks(clocks, is_w)
@@ -266,7 +291,7 @@ def _lichess_side_moves(sans: list[str], clocks: list[float | None], color: str,
         rows.append({
             "ply": i, "kind": kind, "phase": phase_at[i], "share": share,
             "start_share": start_share, "trouble": trouble, "cls": cls,
-            "band": band, "moves": uci_moves, "key": f"{key_prefix}:{i}",
+            "band": band, "moves": uci_moves, "key": _maia_cache_key(uci_moves, i),
         })
     last = 0.0 if lost_on_time else own[-1]
     budget = initial + inc * len(own)
@@ -282,7 +307,10 @@ def _fit_band_from_data(band_name: str, aim: int, sides_data: list[tuple[list[di
                         class_sides_total: dict[str, int], play_cfg: dict, maia_rows: list[dict],
                         all_start_shares: dict[tuple[str, str], list[float]],
                         human_target_lt_by_cls: dict[str, float | None], seed: int) -> dict:
-    """Fit one band's complexity cuts, cells, X2 caps, and X3-calibrated shifts."""
+    """Fit one band's complexity cuts, cells, X2 caps, and X3-calibrated shifts. None when the band has no rows (R33)."""
+    if not maia_rows:
+        print(f"  [{band_name}] no positions were read for this band, so it is skipped", flush=True)
+        return None
     timed = [r for r in maia_rows if r["share"] is not None]
     rho = {}
     for measure in ("top", "entropy"):
@@ -552,8 +580,8 @@ def fit_lichess_bands(args) -> int:
         for cls in CLASSES:
             if counts[cls] < MIN_BAND_CLASS_SIDES:
                 continue
-            for sans, clocks, color, ini, inc, lot, key_p in reservoirs[(aim_k, cls)]:
-                parsed = _lichess_side_moves(sans, clocks, color, ini, inc, lot, book, key_p, aim_k)
+            for sans, clocks, color, ini, inc, lot, _key_p in reservoirs[(aim_k, cls)]:
+                parsed = _lichess_side_moves(sans, clocks, color, ini, inc, lot, book, aim_k)
                 if not parsed:
                     continue
                 s_rows, end = parsed
@@ -609,10 +637,15 @@ def fit_lichess_bands(args) -> int:
     bands_out = {}
     for bname, aim in BANDS.items():
         aim_k = str(aim)
-        bands_out[aim_k] = _fit_band_from_data(
+        fitted_band = _fit_band_from_data(
             f"{bname}-{aim_k}", aim, band_sides_data[aim_k], dict(class_sides_total[aim_k]),
             cfg, band_rows[aim_k], all_start_shares, hb_lt.get(bname), args.seed + aim,
         )
+        if fitted_band is None:   # R33: an empty band keeps its earlier fit, if any
+            if aim_k in (existing.get("bands") or {}):
+                bands_out[aim_k] = existing["bands"][aim_k]
+            continue
+        bands_out[aim_k] = fitted_band
     existing["bands"] = bands_out
     existing["lichess_built"] = time.strftime("%Y-%m-%d %H:%M:%S")
     existing["lichess_seconds"] = round(time.time() - started)
@@ -800,7 +833,7 @@ def main() -> int:
                 for cell in cells_:
                     zeit = clock < zeitnot_threshold_ms(play_cfg["clock"], ini * 1000.0, inc * 1000.0)
                     t = think_ms_for(play_cfg, fit_d, cell, clock, inc * 1000.0, zeit, rr, cell != "book",
-                                     c.removesuffix("-sd"))   # with play's U1 cap for this class
+                                     c.removesuffix("-sd"), start_ms=ini * 1000.0)   # play's U1 cap; R35: Y5 start cap
                     clock = clock - t.ms + inc * 1000.0
                     budget += inc * 1000.0
                 out_.append(max(0.0, clock) / budget)
@@ -817,15 +850,8 @@ def main() -> int:
                     "uncalibrated_end_fraction": round(replay(0.0), 4), "sides": len(sides)}
         print(f"  calibration {c}: {shift[c]}", flush=True)
 
-    by_cls = defaultdict(list)
-    for e in ends:
-        if e["fraction"] is not None and 0 <= e["fraction"] <= 1.5:
-            by_cls[e["cls"]].append(e["fraction"])
-    end_fraction = {c: {"mean": round(sum(v) / len(v), 4), "n": len(v)} for c, v in sorted(by_cls.items())}
-    all_f = [f for v in by_cls.values() for f in v]
-    end_fraction["all"] = {"mean": round(sum(all_f) / len(all_f), 4), "n": len(all_f)}
-
-    level_share = {lv: round(sum(1 for v in values if level(v) == lv) / len(values), 4) for lv in LEVELS}
+    end_fraction = _end_fraction_summary(ends)
+    level_share = _level_share(values, level)
     out = {
         "built": time.strftime("%Y-%m-%d %H:%M:%S"), "seconds": round(time.time() - started),
         "games": len(picked), "games_per_class": args.games_per_class, "row_share": args.row_share, "seed": args.seed,

@@ -319,7 +319,7 @@ def main(argv: list[str] | None = None) -> int:
         for g in games:
             for m in g["moves"]:
                 f.write(json.dumps({"game": g["index"], **m}) + "\n")
-    (out_dir / "report.html").write_text(page.render(results, games, previous), encoding="utf-8")
+    (out_dir / "report.html").write_text(page.render(results, previous), encoding="utf-8")
     text = summary.plain_summary(results, previous)
     (out_dir / "summary.txt").write_text(text, encoding="utf-8")
 

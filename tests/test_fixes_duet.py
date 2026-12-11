@@ -118,7 +118,7 @@ def test_report_counts_stand_in_moves_and_marks_their_games():
     assert any("game 2" in d for d in card["details"])
     assert {g["index"]: g["stand_in_moves"] for g in res["games"]} == {1: 0, 2: 2, 3: 0}
     res["meta"], res["verdict"] = dict(META, games=3), metrics.verdict(res["checks"])
-    html = page.render(res, games, None)
+    html = page.render(res, None)
     assert "<td class='num'>2 &dagger;</td>" in html and "<td class='num'>1</td>" in html
     assert "&dagger; = Maia was not used for some of Moodfish's moves" in html
 
