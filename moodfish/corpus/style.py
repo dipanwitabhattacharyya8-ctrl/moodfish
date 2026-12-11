@@ -7,9 +7,11 @@ so the style weights are built from those: for each feature and phase,
     propensity = (times the feature was played) / (times it would be played if a legal move were picked
                   at random in the same positions)
 
-which removes the effect of what the positions offered. A region's weight is its propensity divided by the
-baseline's, shrunk toward 1 for small samples and limited to [0.6, 1.6]; the blend is the geometric mean
-over regions (equal region weights). Other habits (castling timing, queen trades, pawn storms, trades when
+which removes the effect of what the positions offered. For each region, the log of its propensity divided by
+the baseline's is shrunk toward 0 (a weight of 1) by n / (n + 50), n = how often the region played the feature.
+The blend is exp of the mean of those shrunk logs over the regions (equal region weights; a region, or a
+baseline, that never played the feature is left out), and only that blended weight is limited to [0.6, 1.6].
+Other habits (castling timing, queen trades, pawn storms, trades when
 ahead or behind, centres, game length) are measured and reported but only describe the games.
 
 Output: data/style.toml (git-ignored, Addendum G).
@@ -27,6 +29,7 @@ from pathlib import Path
 
 import chess
 
+from moodfish.config import app_dir, load_config
 from moodfish.corpus.players import REGIONS
 from moodfish.phase import detect_phase
 
@@ -35,7 +38,8 @@ PHASES = ("opening", "middlegame", "endgame")
 PSEUDO = 50.0               # shrinks a region's log-ratio to the baseline by n / (n + PSEUDO)
 CLAMP = (0.6, 1.6)
 VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
-ENDGAME_MATERIAL, OPENING_LAST_MOVE = 8, 12   # config.toml's [phases]
+_PHASES_CFG = load_config(app_dir() / "config.toml", required=False)["phases"]   # R45: read, not copied
+ENDGAME_MATERIAL, OPENING_LAST_MOVE = _PHASES_CFG["endgame_material"], _PHASES_CFG["opening_last_move"]
 MIN_ELO = 2300              # the baseline is 2300+ masters, so only region players rated 2300+ are compared with it
 
 
@@ -103,10 +107,10 @@ def analyse_side(moves: list[str], color: chess.Color, acc: dict) -> None:
                 rank = chess.square_rank(move.to_square) if color == chess.WHITE else 7 - chess.square_rank(move.to_square)
                 if enemy_king is not None and rank >= 4 and abs(chess.square_file(move.to_square) - chess.square_file(enemy_king)) <= 1:
                     storm += 1
-        if (board.is_capture(move) and board.piece_type_at(move.to_square) == chess.QUEEN
-                and board.fullmove_number <= 25):
-            queen_trade_by_25 = True
+        by_25 = board.fullmove_number <= 25
         board.push(move)
+        if by_25 and not board.pieces(chess.QUEEN, chess.WHITE) and not board.pieces(chess.QUEEN, chess.BLACK):
+            queen_trade_by_25 = True   # R45: both queens off the board by move 25, not any queen capture
         if ply == 29:   # after move 15: how open is the centre?
             centre = sum(1 for sq, p in board.piece_map().items()
                          if p.piece_type == chess.PAWN and chess.square_file(sq) in (3, 4))
@@ -233,7 +237,10 @@ def build_style(data_dir: Path, workers: int = 12, games_per_group: int = 4000, 
     region_path, base_path = data_dir / "region_games.jsonl", data_dir / "baseline_games.jsonl"
     totals = count_games(region_path)
     rates = {r: min(1.0, games_per_group / n) for r, n in totals.items() if n}
-    base_n = sum(1 for _ in open(base_path, encoding="utf-8")) if base_path.exists() else 0
+    base_n = 0
+    if base_path.exists():
+        with open(base_path, encoding="utf-8") as f:   # R45: closed after counting
+            base_n = sum(1 for _ in f)
     rates["BASE"] = min(1.0, games_per_group * 2 / base_n) if base_n else 1.0
     log(f"sampling: {', '.join(f'{r} {rates[r]:.0%} of {totals[r]:,}' for r in rates if r in totals)}; baseline {rates['BASE']:.0%} of {base_n:,}")
     wanted = set(REGIONS) | {"BASE"}

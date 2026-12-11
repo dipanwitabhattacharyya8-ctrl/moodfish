@@ -317,3 +317,85 @@ def test_a_broadcast_file_with_no_published_checksum_is_logged(capsys):
     out = capsys.readouterr().out
     assert "lichess_db_broadcast_2025-02.pgn.zst" in out and "no published checksum" in out
     assert "2025-01" not in out
+
+
+# ----------------------------------------------------------------- R40-R42: moodfish/corpus/players.py
+
+def test_exception_ranges_compare_full_dates_when_both_sides_have_them():
+    from moodfish.corpus.players import in_range
+    assert not in_range("2010.07.01", "", "2010.06.30") and in_range("2010.06.30", "", "2010.06.30")
+    assert not in_range("2010.06.30", "2010.07.01", "") and in_range("2010.07.01", "2010.07.01", "")
+    assert in_range("2010.??.??", "", "2010.06.30") and in_range("2010.07.01", "", "2010")   # year-only: by year
+    assert in_range("2010.05.??", "2010.05.20", "") and not in_range("2010.04.??", "2010.05.20", "")
+
+
+def test_an_exception_row_with_neither_id_nor_name_is_skipped(tmp_path):
+    from moodfish.corpus.players import PlayerIndex, load_hand_lists
+    (tmp_path / "players_exceptions.csv").write_text("fide_id,name,region,from,to\n,,FRA,2000,2020\n", encoding="utf-8")
+    idx = PlayerIndex()
+    load_hand_lists(idx, tmp_path)
+    assert idx.exception_names == {} and idx.region_of(None, "", "2010.01.01") is None
+
+
+def test_national_team_list_has_no_duplicate_and_one_letter_suffixes_still_drop():
+    from moodfish.corpus import players
+    src = _src("moodfish/corpus/players.py")
+    assert src.count('("philippines", "PHI")') == 1 and "**{name: code" not in src
+    assert '"a", "b", "w", "m"' not in src
+    for team, fed in (("France 1", "FRA"), ("Japan II", "JPN"), ("India B", "IND"), ("China W", "CHN"),
+                      ("Philippines", "PHI"), ("Korea women", "KOR"), ("Nowhere", None)):
+        assert players.national_team_federation(team) == fed
+
+
+# ----------------------------------------------------------------- R43: moodfish/corpus/report.py
+
+def test_corpus_report_without_the_games_file_says_so_instead_of_crashing(tmp_path):
+    from moodfish.corpus import report
+    text = report.build_report(tmp_path, log=lambda *_: None).read_text(encoding="utf-8")
+    assert "region_games.jsonl was not found" in text
+
+
+def test_corpus_report_counts_sources_and_regions_instead_of_stating_them():
+    src = _src("moodfish/corpus/report.py")
+    assert "all from Lumbra's Gigabase" not in src and "14.3%" not in src and "all seven" not in src
+    assert src.count("{s for c in scan['sources'].values() for s in c}") + src.count('{s for c in scan["sources"].values() for s in c}') == 1
+    assert "line = \" \".join(moves[:6])" not in src
+
+
+def test_corpus_report_names_the_sources_of_the_early_bengal_games(tmp_path):
+    from moodfish.corpus import report
+    g = {"id": "g", "src": "twic", "date": "1850.01.01", "white": "Ghatak", "black": "Cochrane", "wid": "", "bid": "",
+         "wr": "BEN", "br": None, "we": None, "be": None, "res": "1-0", "eco": "", "event": "t", "moves": "e2e4 e7e5"}
+    (tmp_path / "region_games.jsonl").write_text(json.dumps(g) + "\n", encoding="utf-8")
+    text = report.build_report(tmp_path, log=lambda *_: None).read_text(encoding="utf-8")
+    assert "from TWIC" in text and "Lumbra's Gigabase:" not in text
+
+
+# ----------------------------------------------------------------- R45: moodfish/corpus/style.py
+
+def _ucis(sans):
+    import chess
+    b, out = chess.Board(), []
+    for s in sans:
+        out.append(b.push_san(s).uci())
+    return out
+
+
+def test_queen_trade_by_move_25_means_both_queens_are_off_the_board():
+    from collections import Counter
+    import chess
+    from moodfish.corpus import style
+    pad = ["Nf6", "Ng1", "Ng8", "Nf3"] * 12
+    one_queen = _ucis(["e4", "e5", "Qh5", "Nc6", "Qxf7+", "Kxf7", "Nf3"] + pad)[:60]
+    both = _ucis(["e4", "d5", "exd5", "Qxd5", "Qf3", "Qxf3", "Nxf3"] + pad)[:60]
+    for moves, traded in ((one_queen, 0), (both, 1)):
+        acc = Counter()
+        style.analyse_side(moves, chess.WHITE, acc)
+        assert acc["q25.games"] == 1 and acc["q25.traded"] == traded
+
+
+def test_style_reads_the_phase_limits_from_config_and_closes_the_baseline_file():
+    from moodfish.corpus import style
+    assert (style.ENDGAME_MATERIAL, style.OPENING_LAST_MOVE) == (CFG["phases"]["endgame_material"], CFG["phases"]["opening_last_move"])
+    src = _src("moodfish/corpus/style.py")
+    assert "= 8, 12" not in src and "sum(1 for _ in open(" not in src

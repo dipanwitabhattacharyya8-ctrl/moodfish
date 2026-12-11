@@ -3,6 +3,7 @@ contributes to the blended book. Show it to the user. Git-ignored (Addendum G: i
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import statistics
@@ -17,6 +18,8 @@ from moodfish.corpus.players import REGIONS, name_key, year_of
 ERAS = [("before 1900", 0, 1899), ("1900-1945", 1900, 1945), ("1946-1969", 1946, 1969),
         ("1970-1999", 1970, 1999), ("2000-2009", 2000, 2009), ("2010-2019", 2010, 2019), ("2020 on", 2020, 9999)]
 THIN_GAMES = 5000
+SOURCE_NAMES = {"lumbra": "Lumbra's Gigabase", "twic": "TWIC", "lichess": "Lichess broadcasts", "pgnmentor": "PGN Mentor",
+                "hand": "the hand-added games"}
 
 CREDITS = """## Credits and terms
 
@@ -52,10 +55,12 @@ def scan_games(path: Path) -> dict:
     openings: dict[tuple[str, str], Counter] = defaultdict(Counter)   # (region, colour) -> first six plies
     ecos: dict[tuple[str, str, str], Counter] = defaultdict(Counter)  # (region, colour, line) -> ECO tags seen
     early_bengal: Counter = Counter()                                  # Bengal players' games before 1900
+    early_bengal_sources: Counter = Counter()
     lengths: dict[str, list[int]] = defaultdict(list)
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            g = json.loads(line)
+    found = path.exists()   # R43: no games file gives empty tables and a note, not a crash
+    with (open(path, encoding="utf-8") if found else contextlib.nullcontext(())) as lines:
+        for row in lines:
+            g = json.loads(row)
             moves = g["moves"].split()
             for colour, region, pid, name, elo in (("white", g.get("wr"), g.get("wid"), g.get("white"), g.get("we")),
                                                    ("black", g.get("br"), g.get("bid"), g.get("black"), g.get("be"))):
@@ -67,16 +72,18 @@ def scan_games(path: Path) -> dict:
                 sources[region][g.get("src", "?")] += 1
                 if elo:
                     elos[region].append(elo)
-                line = " ".join(moves[:6])
-                openings[(region, colour)][line] += 1
+                opening = " ".join(moves[:6])   # R43: no longer reuses the file loop's name
+                openings[(region, colour)][opening] += 1
                 if g.get("eco"):
-                    ecos[(region, colour, line)][g["eco"]] += 1
+                    ecos[(region, colour, opening)][g["eco"]] += 1
                 if region == "BEN" and (year_of(g.get("date", "")) or 9999) < 1900:
                     early_bengal[name or "?"] += 1
+                    early_bengal_sources[g.get("src", "?")] += 1
                 lengths[region].append(len(moves))
             games["all"] += 1
     return {"games": games, "sides": sides, "players": players, "eras": eras, "sources": sources, "elos": elos,
-            "openings": openings, "ecos": ecos, "early_bengal": early_bengal, "lengths": lengths}
+            "openings": openings, "ecos": ecos, "early_bengal": early_bengal, "early_bengal_sources": early_bengal_sources,
+            "lengths": lengths, "found": found}
 
 
 def san_line(uci_line: str) -> str:
@@ -125,6 +132,8 @@ def build_report(data_dir: Path, log=print) -> Path:
            f"Built {time.strftime('%Y-%m-%d %H:%M')} from `data/region_games.jsonl` ({scan['games']['all']:,} games).",
            "Region players are matched by FIDE federation (FRA, CHN, SGP, MAS, KOR, JPN, BAN) plus the hand-made lists "
            "for West Bengal and for historical players. **This file quotes the games: it stays out of the public repository.**", ""]
+    if not scan["found"]:
+        out += ["region_games.jsonl was not found, so the tables below are empty. Run the corpus extraction first.", ""]
 
     out += ["## Games and players per region", "",
             "| Region | Games (sides) | Players | Median Elo | Median plies | Thin? |", "|---|---:|---:|---:|---:|---|"]
@@ -142,9 +151,8 @@ def build_report(data_dir: Path, log=print) -> Path:
         out.append(f"| {name} | " + " | ".join(row) + " |")
     out += ["", "No era weighting is applied (H5). If old games need less weight, this table is where to see it.", ""]
 
-    out += ["## Sources", "", "| Region | " + " | ".join(sorted({s for c in scan['sources'].values() for s in c})) + " |",
-            "|---|" + "---:|" * len({s for c in scan['sources'].values() for s in c})]
-    all_sources = sorted({s for c in scan["sources"].values() for s in c})
+    all_sources = sorted({s for c in scan['sources'].values() for s in c})   # R43: built once
+    out += ["## Sources", "", "| Region | " + " | ".join(all_sources) + " |", "|---|" + "---:|" * len(all_sources)]
     for r, name in REGIONS.items():
         out.append(f"| {name} | " + " | ".join(f"{scan['sources'][r][s]:,}" for s in all_sources) + " |")
     out.append("")
@@ -167,10 +175,12 @@ def build_report(data_dir: Path, log=print) -> Path:
         out.append("")
 
     early = scan["early_bengal"]
+    early_src = scan["early_bengal_sources"]
+    from_text = ", ".join(f"{SOURCE_NAMES.get(s, s)}" + (f" ({c:,})" if len(early_src) > 1 else "") for s, c in early_src.most_common())
     out += ["## Bengal before 1900 (the Calcutta games, Addendum G's check)", "",
-            f"{sum(early.values()):,} games of 19th-century Bengal players are in the corpus, all from Lumbra's Gigabase: "
+            f"{sum(early.values()):,} games of 19th-century Bengal players are in the corpus, from {from_text or 'no source'}: "
             + ", ".join(f"{n} ({c:,})" for n, c in early.most_common(6)) + ". "
-            "Moheschunder Bannerjee appears there as 'Bonnerjee, Mohishunder' and 'Mahescandra' (the same games under two names, merged), "
+            "Moheschunder Bannerjee appears in them as 'Bonnerjee, Mohishunder' and 'Mahescandra' (the same games under two names, merged), "
             "Shyamacharan Ghatak as 'Somacarana' (chessgames.com: aka Somacarana Guttock); their games are against John Cochrane in Calcutta, 1848-1860. "
             "No separate download was needed.", ""]
 
@@ -184,7 +194,7 @@ def build_report(data_dir: Path, log=print) -> Path:
                 "| Region | Positions it appears in | Positions only it covers | Average share of the weight at positions 2+ regions cover |", "|---|---:|---:|---:|"]
         for r, name in REGIONS.items():
             out.append(f"| {name} | {contribution['present'][r]:,} | {contribution['sole'][r]:,} | {contribution['share'].get(r, 0):.1%} |")
-        out += ["", f"{contribution['shared_nodes']:,} positions are covered by two or more regions. Where all seven have plenty of games each holds 14.3%; "
+        out += ["", f"{contribution['shared_nodes']:,} positions are covered by two or more regions. Where all {len(REGIONS)} have plenty of games each holds {1 / len(REGIONS):.1%}; "
                 "the average is lower for regions that are often absent or thin at a position (deep in the book), and a region that is the only "
                 "one at a position holds all of it, which the 'only it covers' column counts.", ""]
 
