@@ -14,6 +14,9 @@ import pytest
 
 from conftest import REPO
 
+# These need Windows: case-insensitive paths, a file lock that blocks a rename, powershell or ctypes.windll.
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows only (paths, file locks, powershell, windll)")
+
 _spec = importlib.util.spec_from_file_location("update_engine", REPO / "tools" / "update_engine.py")
 ue = importlib.util.module_from_spec(_spec)
 sys.modules["update_engine"] = ue
@@ -206,6 +209,7 @@ def test_the_three_newest_are_kept_and_the_one_in_use_is_never_pruned(tmp_path):
     assert ue.to_prune(tmp_path, keep=3, protect=(tmp_path / names[0],))[0].name == names[1]
 
 
+@windows_only
 def test_pruning_skips_versions_used_by_a_running_process(tmp_path):
     names = [f"2026-12-0{i}-{c * 7}" for i, c in zip(range(1, 6), "abcde")]
     for i, n in enumerate(names, 1):
@@ -221,6 +225,7 @@ def test_pruning_skips_versions_used_by_a_running_process(tmp_path):
     assert [d.name for d in ue.to_prune(tmp_path, procs=unrelated)] == names[:2]
 
 
+@windows_only
 def test_locked_or_in_use_old_versions_are_left_whole_and_retried_next_update(tmp_path, monkeypatch, capsys):
     repo = git_repo(tmp_path / "repo")
     root = tmp_path / "engine"
@@ -448,6 +453,7 @@ def test_a_missing_data_file_stops_the_build_with_a_plain_message(tmp_path):
         build(tmp_path, repo, lambda *a: dict(PASS))
 
 
+@windows_only
 def test_update_switches_only_after_a_pass_and_prunes(tmp_path, monkeypatch):
     """The whole command with the heavy steps stubbed: it switches, keeps the newest three, never deletes the one in use."""
     repo = git_repo(tmp_path / "repo")
@@ -484,6 +490,7 @@ def test_update_keeps_the_old_current_when_the_tests_fail(tmp_path, monkeypatch)
     assert ue.current_folder(root) == old and old.exists()
 
 
+@windows_only
 def test_a_second_update_cannot_start_while_one_runs(tmp_path):
     with ue.Lock(tmp_path):
         assert (tmp_path / "update.lock").read_text() == str(os.getpid())

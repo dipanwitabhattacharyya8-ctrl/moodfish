@@ -100,7 +100,6 @@ def compute_pooled_intervals(pooled_games: list[dict], results: dict, cfg: dict)
 
     # Draws vs Maia (as played and S1-adjusted)
     maia_games = [g for g in ok_games if g.get("opp_kind") == "maia"]
-    maia_draw_vals = [1.0 if g["result"] == "draw" else 0.0 for g in maia_games]
     maia_adj_vals = [
         (0.15 if opponent_would_resign(g, g.get("moves", [])) else 1.0) if g["result"] == "draw" else 0.0
         for g in maia_games

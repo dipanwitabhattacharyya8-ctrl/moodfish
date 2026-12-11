@@ -28,7 +28,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
-from moodfish.corpus.players import FED_TO_REGION, REGIONS, name_key  # noqa: E402
+from moodfish.corpus.players import REGIONS, name_key  # noqa: E402
 
 # FIDE federation(s) that belong to each region.
 from moodfish.corpus.players import REGION_FEDS  # noqa: E402

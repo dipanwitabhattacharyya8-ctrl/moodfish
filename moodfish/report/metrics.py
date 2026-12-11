@@ -411,7 +411,7 @@ def autocorr_check(ok_games: list[dict]) -> tuple[dict, dict]:
         head += f" C18 asks for {T['autocorr_games']} games; this run has {len(games)}."
     elif st == "na":
         head += " Anything above the target here is within chance for the number of pairs, so it cannot be settled yet."
-    details = [f"Two games apart (lag 2): " + "; ".join(f"{x['name']} r = {_r(x['r2'])}" for x in rows) + "."]
+    details = ["Two games apart (lag 2): " + "; ".join(f"{x['name']} r = {_r(x['r2'])}" for x in rows) + "."]
     if has_sessions:
         details.append("Y3: whether a game has a blunder counts only pairs across session boundaries (within-session links are N3's design).")
     return (chk("autocorr", "No pattern from game to game (blunder timing, openings)", st, head,
@@ -1036,7 +1036,7 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET, hum
     rolled_share = rolled_clean / n if n else 0
     _, dice_se, dice_ci, dice_sess = session_share_stats(ok_games, lambda g: (g.get("budget") or 0) == 0)
     st = share_status(rolled_share, clean_target, n, se=dice_se) if n else "na"
-    dice_details = [f"Blunders planned per game: " + ", ".join(f"{pl(k, 'blunder')}: {pl(v, 'game')}" for k, v in sorted(rolled_dist.items()))]
+    dice_details = ["Blunders planned per game: " + ", ".join(f"{pl(k, 'blunder')}: {pl(v, 'game')}" for k, v in sorted(rolled_dist.items()))]
     if dice_ci is not None:
         dice_details.append(f"N3 session-clustered 95% range over {dice_sess} sessions: {dice_ci[0]:.1%} to {dice_ci[1]:.1%}.")
     checks.append(chk("dice", "Per-game blunder dice", st,
@@ -1078,7 +1078,7 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET, hum
         head = (f"Every blundering game made between {bl['min']} and {bl['max']} blunders "
                 f"({sum(g['blunders'] for g in blundering) / len(blundering):.2f} on average).")
     checks.append(chk("counts", "Blunders per blundering game (F3)", st, head,
-                      [f"Blunders played per game: " + ", ".join(f"{pl(k, 'blunder')}: {pl(v, 'game')}" for k, v in sorted(played_dist.items())),
+                      ["Blunders played per game: " + ", ".join(f"{pl(k, 'blunder')}: {pl(v, 'game')}" for k, v in sorted(played_dist.items())),
                        f"Total {len(blunder_moves)} blunders in {n} games ({len(blunder_moves) / n:.2f} per game)." if n else ""],
                       f"F3: blunders per blundering game within [min {bl['min']}, max {bl['max']}]."))
 
@@ -1144,7 +1144,7 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET, hum
                 f"(judged at depth 12, and again at depth 20 when the quick judge saw 100 cp or more). "
                 f"Of the big ones, {len(tilt_mistakes)} came while tilted (tilt mistakes) and {len(oops)} did not.")
     checks.append(chk("unplanned", "Ordinary mistakes (not planned blunders)", st, head,
-                      ([f"By phase: " + ", ".join(f"{k} {v}" for k, v in sorted(Counter(m['phase'] for m in oops).items(), key=lambda kv: -kv[1]))] if oops else [])
+                      (["By phase: " + ", ".join(f"{k} {v}" for k, v in sorted(Counter(m['phase'] for m in oops).items(), key=lambda kv: -kv[1]))] if oops else [])
                       + ([f"H4, the engine's own estimate: for these {len(own)} moves the judge says they lost {_mean([m['loss'] for m in own]):.0f} cp on average; "
                           f"Moodfish's own search thought {_mean([m['own_loss_cp'] for m in own]):.0f} cp. In {len(misjudged)} of them its own search "
                           f"saw a loss below {bl['min_loss_cp'] // 2} cp, so it misjudged the move (search too shallow); in the other {len(own) - len(misjudged)} "

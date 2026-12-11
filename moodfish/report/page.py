@@ -5,8 +5,8 @@ from __future__ import annotations
 import math
 from html import escape as esc
 
-from moodfish.report.metrics import PHASES, TARGETS, opponent_label, pawns
-from moodfish.report.summary import LABEL, blunder_story, roll_lines
+from moodfish.report.metrics import PHASES, opponent_label
+from moodfish.report.summary import blunder_story, roll_lines
 
 STATUS_ICON = {"pass": "✓", "warn": "▲", "fail": "✕", "na": "–"}
 STATUS_WORD = {"pass": "Pass", "warn": "Warning", "fail": "Fail", "na": "Not enough data"}
@@ -189,7 +189,7 @@ def _check_card(c: dict) -> str:
     det = ""
     if c["details"] or c["criterion"] or c["fix"]:
         items = "".join(f"<li>{esc(x)}</li>" for x in c["details"] if x)
-        det = (f"<details><summary>How this was judged</summary>"
+        det = ("<details><summary>How this was judged</summary>"
                + (f"<div class='crit'>{esc(c['criterion'])}</div>" if c["criterion"] else "")
                + (f"<ul>{items}</ul>" if items else "") + "</details>")
     fix = f"<div class='fix'><b>What I'd fix:</b> {esc(c['fix'])}</div>" if c.get("fix") else ""
@@ -357,7 +357,6 @@ def render(results: dict, games_full: list[dict], previous: dict | None) -> str:
                   f"<td class='num'>{g.get('blunders', 0)} / {g.get('budget', '-')}</td><td class='num'>{g.get('book_moves', 0)}</td>"
                   f"<td class='num'>{avg}</td><td class='num'>{g.get('form_elo', '-')}</td></tr>")
 
-    T = TARGETS
     method = (
         "<div class='card small'><ul>"
         f"<li><b>What was played:</b> {meta['games']} games with config {esc(str(meta.get('config')))}, Moodfish against {esc(opponents_text(meta))}, alternating colours, {meta['movetime']} s per Moodfish move.</li>"

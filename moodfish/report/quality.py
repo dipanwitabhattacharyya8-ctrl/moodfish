@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import json
 import math
-import statistics
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any

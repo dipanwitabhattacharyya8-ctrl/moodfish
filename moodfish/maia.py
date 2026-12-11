@@ -111,6 +111,10 @@ class MaiaClient:
                 self.process.wait(timeout=3)
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 self.process.kill()
+                try:
+                    self.process.wait(timeout=5)   # reap it, so no process handle (Windows) or zombie (Linux) is left
+                except subprocess.TimeoutExpired:
+                    pass
 
 
 def sidecar_command(cfg: dict) -> list[str]:

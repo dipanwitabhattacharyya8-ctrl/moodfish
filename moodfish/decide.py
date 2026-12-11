@@ -36,7 +36,6 @@ import chess
 import chess.engine
 
 from moodfish.book import Book
-from moodfish.config import THEMES
 from moodfish.mood import Mood
 from moodfish.phase import detect_phase
 from moodfish.repertoire import Repertoire, RepertoireState

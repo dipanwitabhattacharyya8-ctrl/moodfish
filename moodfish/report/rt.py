@@ -112,7 +112,7 @@ def rt_checks(ok_games: list[dict], all_moves: list[dict], cfg: dict, meta: dict
             f"{'each always got the same move' if not repeated else f'{len(repeated)} got more than one memorised move'}. "
             f"{len(rep_moves)} moves were in the repertoire; {errors} of them ({errors / len(rep_moves):.1%}) were memory slips "
             f"(setting {rcfg['in_book_error_rate']:.0%}).",
-            [f"Systems used: " + ", ".join(f"{k} ({v} moves)" for k, v in systems.most_common())],
+            ["Systems used: " + ", ".join(f"{k} ({v} moves)" for k, v in systems.most_common())],
             "A11: with consistent = true, the first move as White is the same in every game, and the repertoire gives the same move in the same position."))
 
     # 2. Regime change
