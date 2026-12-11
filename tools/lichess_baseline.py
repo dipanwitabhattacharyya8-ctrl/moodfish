@@ -56,9 +56,11 @@ HF_API = f"https://huggingface.co/api/datasets/{HF_DATASET}/tree/main"
 HF_RESOLVE = f"https://huggingface.co/datasets/{HF_DATASET}/resolve/main"
 USER_AGENT = "moodfish-lichess-baseline/1.0"
 
-BANDS = {"beginner": 1100, "default": 1700, "2000": 2000, "strong": 2300, "master": 2500}
-BASELINE_BANDS = ("beginner", "default", "strong")
-QUALITY_BANDS = ("beginner", "default", "2000", "strong", "master")
+BANDS = {"beginner": 1100, "1400": 1400, "default": 1700, "2000": 2000, "strong": 2300, "master": 2500}
+BASELINE_BANDS = ("beginner", "1400", "default", "strong")
+QUALITY_BANDS = ("beginner", "1400", "default", "2000", "strong", "master")
+BOOTSTRAP_REPS = 2000
+BOOTSTRAP_SEED = 20261211
 BAND_HALF = 100
 OPP_HALF = 200
 TARGET_SIDES = 3000
@@ -745,15 +747,69 @@ def summarize_judged_zeitnot(results: list[dict]) -> dict:
     }
 
 
+def _percentile(sorted_vals: list[float], q: float) -> float:
+    """Linear-interpolated percentile of an already sorted list (q in [0, 1])."""
+    pos = q * (len(sorted_vals) - 1)
+    lo = math.floor(pos)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (pos - lo)
+
+
+def side_bootstrap(side_records: list[list[dict]], reps: int = BOOTSTRAP_REPS, seed: int = BOOTSTRAP_SEED) -> dict:
+    """Side-level percentile bootstrap 95% CIs for the pooled 150+ cp share and the capped mean loss.
+
+    Moves from one side are not independent (one player, one game), so the move-level Wilson/normal
+    intervals from `summarize_z3_records` are too narrow. Resample whole sides with replacement, pool
+    their moves, and take the 2.5th/97.5th percentiles. Point estimates are the pooled values over all
+    moves, so they equal the move-level `loss_150.share` and `mean_loss.mean`. Resamples with no moves
+    are skipped. Seeded, so a re-run on the same records gives the same interval.
+    """
+    if reps < 1:
+        raise ValueError("reps must be >= 1")
+    per_side = []
+    for recs in side_records:
+        losses = [min(QUALITY_LOSS_CAP_CP, max(0, int(r["loss"]))) for r in recs]
+        per_side.append((len(losses), sum(1 for x in losses if x >= 150), float(sum(losses))))
+    n_sides = len(per_side)
+    n_moves = sum(n for n, _, _ in per_side)
+    out = {"sides": n_sides, "moves": n_moves, "reps": reps,
+           "loss_150": {"share": None, "ci": None}, "mean_loss": {"mean": None, "ci": None}}
+    if n_moves == 0:
+        return out
+    out["loss_150"]["share"] = sum(c for _, c, _ in per_side) / n_moves
+    out["mean_loss"]["mean"] = sum(t for _, _, t in per_side) / n_moves
+    rng = random.Random(seed)
+    shares: list[float] = []
+    means: list[float] = []
+    for _ in range(reps):
+        m = c = 0
+        t = 0.0
+        for _ in range(n_sides):
+            sn, sc, st = per_side[rng.randrange(n_sides)]
+            m += sn
+            c += sc
+            t += st
+        if m:
+            shares.append(c / m)
+            means.append(t / m)
+    shares.sort()
+    means.sort()
+    out["loss_150"]["ci"] = [_percentile(shares, 0.025), _percentile(shares, 0.975)]
+    out["mean_loss"]["ci"] = [_percentile(means, 0.025), _percentile(means, 0.975)]
+    return out
+
+
 def summarize_judged_quality(results: list[dict]) -> dict:
-    """Aggregate per-side Z3 records into calm (>= 60 s) and time-trouble (< 60 s) summaries."""
-    calm = [r for res in results for r in res["calm"]]
-    zeitnot = [r for res in results for r in res["zeitnot"]]
-    return {
-        "sides": len(results),
-        "calm": summarize_z3_records(calm),
-        "zeitnot": summarize_z3_records(zeitnot),
-    }
+    """Aggregate per-side Z3 records into calm (>= 60 s) and time-trouble (< 60 s) summaries.
+
+    Each part also carries `side_bootstrap`: side-level 95% CIs for the 150+ cp share and mean loss.
+    """
+    out = {"sides": len(results)}
+    for part in ("calm", "zeitnot"):
+        summary = summarize_z3_records([r for res in results for r in res[part]])
+        summary["side_bootstrap"] = side_bootstrap([res[part] for res in results])
+        out[part] = summary
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------- HuggingFace download + parquet I/O
@@ -1197,8 +1253,9 @@ def _append_z3_table_md(lines: list[str], title: str, rows: list[tuple[str, dict
     lines += [
         f"## {title}",
         "",
-        "| Band | Sides | Moves | 50+ cp | 100+ cp | 150+ cp | 300+ cp | Mean loss | SF Top-1 | Maia mean p | Maia Top-1 | Engine-only (<5%) |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Band | Sides | Moves | 50+ cp | 100+ cp | 150+ cp | 300+ cp | Mean loss | SF Top-1 | Maia mean p | Maia Top-1 | Engine-only (<5%) "
+        "| 150+ cp, Side 95% CI | Mean loss, Side 95% CI |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for label, zblock, sub in rows:
         def pct_ci(k: str) -> str:
@@ -1209,10 +1266,14 @@ def _append_z3_table_md(lines: list[str], title: str, rows: list[tuple[str, dict
         mp = sub.get("maia_mean_chance") or {}
         ml_s = f"{_fmt_num(ml.get('mean'), 1)} ({_fmt_ci_num(ml.get('ci'), 1)})" if ml.get("mean") is not None else "n/a"
         mp_s = f"{_fmt_pct(mp.get('mean'))} ({_fmt_ci_pct(mp.get('ci'))})" if mp.get("mean") is not None else "n/a"
+        sb = sub.get("side_bootstrap") or {}
+        sb150_s = _fmt_ci_pct((sb.get("loss_150") or {}).get("ci"))
+        sbml_s = _fmt_ci_num((sb.get("mean_loss") or {}).get("ci"), 1)
         lines.append(
             f"| {label} | {zblock.get('sides', 0):,} | {sub.get('moves', 0):,} | "
             f"{pct_ci('loss_50')} | {pct_ci('loss_100')} | {pct_ci('loss_150')} | {pct_ci('loss_300')} | "
-            f"{ml_s} | {pct_ci('sf_top1')} | {mp_s} | {pct_ci('maia_top1')} | {pct_ci('engine_only')} |"
+            f"{ml_s} | {pct_ci('sf_top1')} | {mp_s} | {pct_ci('maia_top1')} | {pct_ci('engine_only')} | "
+            f"{sb150_s} | {sbml_s} |"
         )
     lines.append("")
 
