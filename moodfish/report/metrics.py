@@ -565,7 +565,8 @@ def maia_check(moves: list[dict], cfg: dict) -> tuple[dict, dict]:
     missing = [m for m in asked if m["prior"] != "maia"]
     covered = [m["maia_covered"] for m in asked if m.get("maia_covered") is not None]
     tops = [m["maia_top_in_candidates"] for m in asked if m.get("maia_top_in_candidates") is not None]
-    data = {"moves": len(asked), "stand_in": len(missing), "covered": _mean(covered),
+    stand_in_games = sorted({m["game"] for m in missing if m.get("game") is not None})   # R4: games not fully played by Maia
+    data = {"moves": len(asked), "stand_in": len(missing), "stand_in_games": stand_in_games, "covered": _mean(covered),
             "top_in_candidates": _mean([1.0 if t else 0.0 for t in tops])}
     crit = (f"With Maia switched on, at most {TARGETS['maia_missing']:.0%} of moves may fall back to the stand-in. "
             "The other numbers are information, not targets.")
@@ -576,6 +577,10 @@ def maia_check(moves: list[dict], cfg: dict) -> tuple[dict, dict]:
     st = "pass" if len(missing) <= TARGETS["maia_missing"] * len(asked) else "fail"
     head = f"Maia ({cfg['maia']['model']}) weighed {len(asked) - len(missing):,} of {len(asked):,} decisions."
     details = []
+    if missing:
+        shown = ", ".join(str(g) for g in stand_in_games[:20]) + (", ..." if len(stand_in_games) > 20 else "")
+        details.append(f"{len(missing):,} moves were played with the stand-in instead of Maia, in {pl(len(stand_in_games), 'game')} "
+                       f"(marked with a dagger in the games table): game {shown}.")
     if data["top_in_candidates"] is not None:
         details.append(f"Maia's favourite move was among Stockfish's candidates {data['top_in_candidates']:.0%} of the time, and the moves "
                        f"allowed by the quality limit held {data['covered'] or 0:.0%} of Maia's probability on average (D4 limits the "
@@ -820,6 +825,7 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET, hum
         g["avg_loss"] = _mean(judged)
         g["blunders"] = sum(1 for m in g["moves"] if m["kind"] == "blunder")
         g["book_moves"] = sum(1 for m in g["moves"] if m["kind"] == "book")
+        g["stand_in_moves"] = sum(1 for m in g["moves"] if m.get("prior") and m["prior"] != "maia")   # R4
 
     # ---- results by opponent (Stockfish, Maia and Moodfish H2H ratings kept apart)
     levels = sorted({(g.get("opp_kind", "sf"), g["opp_elo"]) for g in games},
@@ -1176,9 +1182,11 @@ def analyse(games: list[dict], cfg: dict, meta: dict, human_baseline=_UNSET, hum
         lines, parts = [], []
         for k, v in metrics["yardstick"].items():
             mm, us, uo = v["maia"], v["moodfish"], v["moodfish_ordinary"]
-            fmt = lambda r: f"mean loss {r['mean']:.0f} cp, 50-{bl['min_loss_cp']} cp on {r['mid']:.1%} of moves, {bl['min_loss_cp']}+ cp on {r['big']:.1%} ({r['n']:,} moves)"
+            fmt = lambda r: ("no judged moves" if not r["n"] else
+                             f"mean loss {r['mean']:.0f} cp, 50-{bl['min_loss_cp']} cp on {r['mid']:.1%} of moves, {bl['min_loss_cp']}+ cp on {r['big']:.1%} ({r['n']:,} moves)")
             lines.append(f"Maia {k}: {fmt(mm)}. Moodfish against it, all moves: {fmt(us)}; ordinary moves only: {fmt(uo)}.")
-            parts.append(f"Maia {k} loses {bl['min_loss_cp']}+ cp on {mm['big']:.1%} of moves, Moodfish on {us['big']:.1%}")
+            if mm["n"] and us["n"]:   # R17: a level whose Maia moves were not judged has no rate to compare
+                parts.append(f"Maia {k} loses {bl['min_loss_cp']}+ cp on {mm['big']:.1%} of moves, Moodfish on {us['big']:.1%}")
         checks.append(chk("yardstick", "Maia as the human yardstick", "pass", "; ".join(parts) + ".", lines,
                           "I5: in runs against Maia, Maia's moves are judged the same way as Moodfish's (depth 12, depth 20 for 100+ cp). "
                           "Information only: it shows what a human-like player at that rating does, next to Moodfish."))

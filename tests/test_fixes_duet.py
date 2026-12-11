@@ -1,0 +1,136 @@
+"""Tests for the fixes of 11 Dec 2026 (review round 2, branch duet/fixes-1). Each failed before its fix where
+Linux can run it. None needs Stockfish, Maia or a download."""
+
+from __future__ import annotations
+
+import time
+
+import chess
+
+from moodfish.maia import MaiaError
+from moodfish.uci import UciEngine
+from test_uci import AnyPositionGrader, Output
+
+
+# ----------------------------------------------------------------- R4: Maia is retried once, at the next new game
+
+# Endgames, so the opening book never answers instead of Maia.
+G1 = "fen 4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"
+G1_ON = G1 + " moves e2e4 e8d7"
+G2 = "fen 3k4/8/8/8/8/8/3P4/3K4 w - - 0 1"
+G2_ON = G2 + " moves d2d4 d8e7"
+
+class FlakyMaia:
+    """A stand-in Maia client. `fail_on` lists the calls (1-based, across all clients) that raise MaiaError."""
+
+    calls = 0
+
+    def __init__(self, fail_on: set[int]):
+        self.fail_on = fail_on
+        self.closed = False
+
+    def probabilities(self, board, self_elo, oppo_elo, abort=None):
+        FlakyMaia.calls += 1
+        if FlakyMaia.calls in self.fail_on:
+            raise MaiaError("no answer in 10 s")
+        moves = list(board.legal_moves)
+        return {m: 1.0 / len(moves) for m in moves}
+
+    def close(self):
+        self.closed = True
+
+
+def maia_engine(tmp_path, fail_on, start_fails=()):
+    """An engine whose Maia factory counts starts; start number n raises MaiaError if n is in `start_fails`."""
+    FlakyMaia.calls = 0
+    starts = []
+
+    def factory(cfg):
+        starts.append(len(starts) + 1)
+        if starts[-1] in start_fails:
+            raise MaiaError("sidecar did not start")
+        return FlakyMaia(fail_on)
+
+    out = Output()
+    e = UciEngine(out, grader_factory=lambda cfg: AnyPositionGrader(), maia_factory=factory)
+    e.handle(f"setoption name SessionFile value {tmp_path / 'session.json'}")
+
+    def play(position, new_game=False):
+        if new_game:
+            e.handle("ucinewgame")
+            e.handle("isready")
+        e.handle(f"position {position}")
+        before = sum(l.startswith("bestmove") for l in out.lines())
+        e.handle("go depth 1")
+        end = time.time() + 5
+        while sum(l.startswith("bestmove") for l in out.lines()) == before:
+            assert time.time() < end, out.lines()
+            time.sleep(0.005)
+        e._wait_init()
+
+    return e, out, starts, play
+
+
+def test_maia_that_fails_in_play_is_started_again_at_the_next_new_game_not_mid_game(tmp_path):
+    e, out, starts, play = maia_engine(tmp_path, fail_on={1})
+    play(G1)                                               # Maia's first answer fails: stand-in from here
+    assert starts == [1] and e.maia is None
+    assert any("Maia stopped working" in l for l in out.lines())
+    e.handle("isready")                                    # isready in the same game does not restart it
+    play(G1_ON)
+    assert starts == [1] and e.maia is None
+    play(G2, new_game=True)                                # the next game starts Maia again, once
+    assert starts == [1, 2] and e.maia is not None
+    play(G2_ON)
+    assert starts == [1, 2]
+
+
+def test_maia_is_retried_at_most_once_per_game_and_a_failed_restart_is_not_repeated(tmp_path):
+    e, out, starts, play = maia_engine(tmp_path, fail_on={1}, start_fails={2})
+    play(G1)
+    play(G2, new_game=True)                                # the restart fails at start
+    assert starts == [1, 2] and e.maia is None
+    play(G1, new_game=True)                                # a failed start is not retried until the settings change
+    assert starts == [1, 2]
+
+
+def test_a_gui_without_ucinewgame_also_gets_maia_back_at_its_next_game(tmp_path):
+    e, out, starts, play = maia_engine(tmp_path, fail_on={1})
+    play(G1)
+    play(G2)                                               # a different history: a new game without ucinewgame
+    assert starts == [1, 2] and e.maia is not None
+
+
+# ----------------------------------------------------------------- R4: the test report marks games played with the stand-in
+
+def test_report_counts_stand_in_moves_and_marks_their_games():
+    from test_report import CFG, META, by_id, game, move
+    from moodfish.report import metrics, page
+    games = [game(1, [move(prior="maia")] * 4),
+             game(2, [move(prior="maia")] * 2 + [move(prior="stand_in")] * 2),
+             game(3, [move(prior="maia")] * 4)]
+    res = metrics.analyse(games, CFG, dict(META, games=3))
+    assert res["metrics"]["maia"]["stand_in"] == 2
+    assert res["metrics"]["maia"]["stand_in_games"] == [2]
+    card = by_id(res)["maia"]
+    assert any("game 2" in d for d in card["details"])
+    assert {g["index"]: g["stand_in_moves"] for g in res["games"]} == {1: 0, 2: 2, 3: 0}
+    res["meta"], res["verdict"] = dict(META, games=3), metrics.verdict(res["checks"])
+    html = page.render(res, games, None)
+    assert "<td class='num'>2 &dagger;</td>" in html and "<td class='num'>1</td>" in html
+    assert "&dagger; = Maia was not used for some of Moodfish's moves" in html
+
+
+# ----------------------------------------------------------------- R17: a Maia level with no judged Maia moves
+
+def test_yardstick_with_a_maia_level_that_has_no_judged_maia_moves_does_not_crash():
+    from test_report import CFG, META, by_id, game, move
+    from moodfish.report import metrics
+    a = game(1, [move()] * 4, opp=1500)
+    b = game(2, [move()] * 4, opp=1700)
+    for g in (a, b):
+        g["opp_kind"] = "maia"
+    a["opp_moves"] = [{"loss": 30}, {"loss": 200}]
+    b["opp_moves"] = []                                    # e.g. grading failed for this game
+    c = by_id(metrics.analyse([a, b], CFG, dict(META, games=2)))["yardstick"]
+    assert "Maia 1500" in c["headline"] and any("Maia 1700: no judged moves" in d for d in c["details"])
