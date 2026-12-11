@@ -38,12 +38,12 @@ def test_version_name_is_date_and_commit():
 
 def test_version_config_makes_the_frozen_settings_from_the_commits_config():
     text = commit_config_text()
-    folder = Path(r"X:\moodfish-engine\2026-12-09-abcdef1")
+    folder = Path(r"X:\Moodfish\engine\2026-12-09-abcdef1")
     out = ue.version_config(text, folder, Path(r"X:\main\.venv-maia\Scripts\python.exe"), Path(r"X:\main\models\maia3-23m.pt"))
     assert "python = 'X:/main/.venv-maia/Scripts/python.exe'" in out
     assert "checkpoint = 'X:/main/models/maia3-23m.pt'" in out
     assert "path = 'data/blend_book.json'" in out and "sample_book" not in out.split("[book]")[1].split("[phases]")[0]
-    assert "state_file = 'X:/moodfish-engine/2026-12-09-abcdef1/session.json'" in out
+    assert "state_file = 'X:/Moodfish/engine/2026-12-09-abcdef1/session.json'" in out
     assert out.rstrip().endswith("file = 'data/think_time.json'   # frozen copy: its own copy of the fitted think times")
     import tomllib
     cfg = tomllib.loads(out)                       # still valid TOML, with the new sections in place
@@ -99,13 +99,13 @@ def test_idle_app_engines_and_unrelated_processes_do_not_block():
     mb = 1024 * 1024
     procs = [
         proc(10, "explorer.exe"),
-        proc(11, "python.exe", path=r"X:\moodfish-engine\2026-12-09-83d9d75\.venv\Scripts\python.exe",
-             cmd=r'"X:\moodfish-engine\2026-12-09-83d9d75\.venv\Scripts\python.exe" -m moodfish.uci --config X:\moodfish-engine\2026-12-09-83d9d75\config.toml'),
-        proc(12, "moodfish.exe", path=r"X:\moodfish-engine\2026-12-09-83d9d75\.venv\Scripts\moodfish.exe"),
-        proc(13, "python.exe", path=r"X:\Documentsmoodfish\.venv-maia\Scripts\python.exe",
-             cmd=r'"X:\Documentsmoodfish\.venv-maia\Scripts\python.exe" -m moodfish.maia_sidecar'),
+        proc(11, "python.exe", path=r"X:\Moodfish\engine\2026-12-10-b2a801b\.venv\Scripts\python.exe",
+             cmd=r'"X:\Moodfish\engine\2026-12-10-b2a801b\.venv\Scripts\python.exe" -m moodfish.uci --config X:\Moodfish\engine\2026-12-10-b2a801b\config.toml'),
+        proc(12, "moodfish.exe", path=r"X:\Moodfish\engine\2026-12-10-b2a801b\.venv\Scripts\moodfish.exe"),
+        proc(13, "python.exe", path=r"X:\Moodfish\project\.venv-maia\Scripts\python.exe",
+             cmd=r'"X:\Moodfish\project\.venv-maia\Scripts\python.exe" -m moodfish.maia_sidecar'),
         proc(14, "stockfish-windows-x86-64-avx2.exe", path=r"X:\WinGet\Links\stockfish.exe", priv=112 * mb),
-        proc(15, "stockfish-windows-x86-64-avx2.exe", path=r"X:\moodfish-next-move\grader\stockfish.exe", priv=314 * mb),
+        proc(15, "stockfish-windows-x86-64-avx2.exe", path=r"X:\Moodfish\next-move\grader\stockfish.exe", priv=314 * mb),
         proc(16, "python.exe", cmd="python -m http.server"),
     ]
     assert ue.find_busy(procs, own_pid=999) == []
@@ -115,14 +115,14 @@ def test_full_power_updates_tests_reports_and_reviews_block_an_update():
     mb = 1024 * 1024
     procs = [
         proc(11, "stockfish-19.exe", path=r"C:\engines\stockfish-19.exe"),
-        proc(12, "stockfish-16.exe", path=r"X:\moodfish-play\stockfish\stockfish-16.exe"),
-        proc(13, "stockfish-avx2.exe", path=r"X:\moodfish-online\engine\stockfish-avx2.exe"),
+        proc(12, "stockfish-16.exe", path=r"X:\Moodfish\play\stockfish\stockfish-16.exe"),
+        proc(13, "stockfish-avx2.exe", path=r"X:\Moodfish\online\engine\stockfish-avx2.exe"),
         proc(14, "stockfish-windows-x86-64-universal.exe", path=r"C:\Temp\sf.exe", priv=800 * mb),
-        proc(15, "python.exe", cmd=r"python X:\Documentsmoodfish\tools\update_engine.py"),
+        proc(15, "python.exe", cmd=r"python X:\Moodfish\project\tools\update_engine.py"),
         proc(16, "python.exe", cmd=r"python -m pytest -q"),
         proc(17, "python.exe", cmd=r"python -m moodfish.report --out out"),
         proc(18, "python.exe", cmd=r"python -m moodfish.review game.pgn"),
-        proc(19, "python.exe", cmd=r"python X:\Documentsmoodfish\tools\fit_think_time.py"),
+        proc(19, "python.exe", cmd=r"python X:\Moodfish\project\tools\fit_think_time.py"),
         proc(20, "moodfish-review.exe"),
         proc(21, "moodfish-report.exe"),
         proc(22, "pytest.exe"),
@@ -140,7 +140,7 @@ def test_full_power_updates_tests_reports_and_reviews_block_an_update():
 
 def test_the_updates_own_processes_and_its_parents_do_not_block_it():
     procs = [proc(100, "powershell.exe", cmd="update_engine.ps1", ppid=1),
-             proc(101, "python.exe", cmd=r"python X:\Documentsmoodfish\tools\update_engine.py", ppid=100),
+             proc(101, "python.exe", cmd=r"python X:\Moodfish\project\tools\update_engine.py", ppid=100),
              proc(102, "python.exe", cmd="python -m pytest -q", ppid=101),
              proc(103, "stockfish-19.exe", ppid=102)]
     assert ue.find_busy(procs, own_pid=101) == []

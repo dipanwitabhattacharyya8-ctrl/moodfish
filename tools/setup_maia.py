@@ -1,6 +1,6 @@
 """Set up the Maia sidecar's own Python environment from the downloaded files (no internet).
 
-    python tools\\setup_maia.py [--downloads X:\\moodfish-downloads]
+    python tools\\setup_maia.py [--downloads X:\\Moodfish\\downloads]
 
 Creates .venv-maia next to the engine, installs PyTorch (CPU) and Maia-3 from the download
 folder, and copies the 5M and 23M models into models\\ (both git-ignored).

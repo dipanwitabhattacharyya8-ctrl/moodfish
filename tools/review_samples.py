@@ -38,8 +38,8 @@ PRESET_RUNS = {  # the final revised-Q runs (4 Dec 2026)
     "Beginner": "20261204-225449-qrev2-beginner-10-0",
     "Strong": "20261204-230947-qrev2-strong-10-0",
 }
-USER_GAME_DIRS = [Path(r"X:\moodfish-play\games"), Path(r"X:\moodfish-online\games")]
-TEST_GAME_DIRS = [Path(r"X:\moodfish-play\games\test-runs"), Path(r"X:\moodfish-online\games\test-runs")]
+USER_GAME_DIRS = [Path(r"X:\Moodfish\play\games"), Path(r"X:\Moodfish\online\games")]
+TEST_GAME_DIRS = [Path(r"X:\Moodfish\play\games\test-runs"), Path(r"X:\Moodfish\online\games\test-runs")]
 
 
 def fmt_clk(ms: float) -> str:

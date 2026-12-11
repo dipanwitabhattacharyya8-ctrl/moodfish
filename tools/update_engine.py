@@ -4,9 +4,9 @@
     python tools\\update_engine.py --list          # the versions, and which one is in use
     python tools\\update_engine.py --use <name>    # roll back (or forward): point current.txt at a version, or "frozen-35"
 
-Versions live in X:\\moodfish-engine\\<date>-<commit>. Each is a frozen copy made the way frozen-35 was: the code from one git
+Versions live in X:\\Moodfish\\engine\\<date>-<commit>. Each is a frozen copy made the way frozen-35 was: the code from one git
 commit, the data it needs (blended book, style, think-time fit, opening names), its own .venv, its own config.toml and a
-FROZEN.txt. X:\\moodfish-engine\\current.txt holds the folder the apps use. Only the standard library is used here.
+FROZEN.txt. X:\\Moodfish\\engine\\current.txt holds the folder the apps use. Only the standard library is used here.
 """
 from __future__ import annotations
 
@@ -27,9 +27,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-ENGINE_ROOT = Path(r"X:\moodfish-engine")
-FALLBACK = Path(r"X:\moodfish-frozen-35")            # may be named by current.txt; never deleted, never made here
-WHEELS = Path(r"X:\moodfish-downloads\wheels") / f"py{sys.version_info.major}{sys.version_info.minor}"
+ENGINE_ROOT = Path(r"X:\Moodfish\engine")
+FALLBACK = Path(r"X:\Moodfish\frozen-35")            # may be named by current.txt; never deleted, never made here
+WHEELS = Path(r"X:\Moodfish\downloads\wheels") / f"py{sys.version_info.major}{sys.version_info.minor}"
 KEEP_VERSIONS = 3
 DATA_FILES = ("blend_book.json", "style.toml", "think_time.json", "openings.json")   # git-ignored, so copied from the repo
 VERSION_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-[0-9a-f]{7,40}$")
@@ -81,7 +81,7 @@ def version_name(date: dt.date, short: str) -> str:
 # ---------------------------------------------------------------------------------------------------- busy and memory
 FULL_POWER_BYTES = 700 * 1024 * 1024  # Full power allocates >= 1 GB hash; Moodfish's 64/256 MB graders sit well below
 TEST_CMD_RE = re.compile(
-    r"(?:^|\s|[/\\])(?:pytest|unittest)\b|[\\/]documentsmoodfish[\\/](?:tools|tests)[\\/]|"
+    r"(?:^|\s|[/\\])(?:pytest|unittest)\b|[\\/]moodfish[\\/]project[\\/](?:tools|tests)[\\/]|"
     r"moodfish[./\\](?:report|review)\b|"
     r"(?:^|\s|[/\\])(?:run_app_games|test_next_move|test_results|test_moodfish_clock|test_online|test_phone_browser)\.py\b",
     re.I,
@@ -115,7 +115,7 @@ def _is_full_power(name: str, path: str, cmd: str, priv: int) -> bool:
         return False
     path_norm = path.replace("/", "\\").lower()
     cmd_norm = cmd.replace("/", "\\").lower()
-    if any(tag in path_norm or tag in cmd_norm for tag in ("\\moodfish-play\\", "\\moodfish-online\\")):
+    if any(tag in path_norm or tag in cmd_norm for tag in ("\\moodfish\\play\\", "\\moodfish\\online\\")):
         return True
     return priv >= FULL_POWER_BYTES
 
@@ -124,7 +124,7 @@ def find_busy(procs: list[dict], own_pid: int) -> list[str]:
     """Plain-English reasons to wait before starting an update.
 
     `procs` are dicts with pid, ppid, name, path, cmd and priv (private memory bytes). Waits only while Full power is
-    loaded (stockfish-19*.exe, any Stockfish under X:\\moodfish-play or X:\\moodfish-online, or any Stockfish using 700 MB
+    loaded (stockfish-19*.exe, any Stockfish under X:\\Moodfish\\play or X:\\Moodfish\\online, or any Stockfish using 700 MB
     or more), or while another update or a test, report or review run is going. Idle engines kept open by apps never block."""
     skip = own_tree(procs, own_pid)
     reasons = []
@@ -443,11 +443,11 @@ def frozen_txt(info: dict, name: str, folder: Path, built_at: str, known_text: s
     return (
         f"FROZEN COPY of Moodfish, engine version {name}: git commit {info['commit'][:12]} on {info['branch']} "
         f"({info['subject']}), built {built_at} by tools\\update_engine.py (Addendum V).\n"
-        f"Do not edit. The main project is X:\\Documentsmoodfish and keeps changing; the next update makes a new folder beside this one.\n"
-        f"X:\\moodfish-engine\\current.txt names the version the apps use. This one is in use only while it names {folder}.\n"
+        f"Do not edit. The main project is X:\\Moodfish\\project and keeps changing; the next update makes a new folder beside this one.\n"
+        f"X:\\Moodfish\\engine\\current.txt names the version the apps use. This one is in use only while it names {folder}.\n"
         f"Rollback: python tools\\update_engine.py --use <name>   (or write the folder into current.txt).\n\n"
         f"What it is: the code of that commit (git archive), its own .venv (Python {sys.version.split()[0]}, chess and pytest from "
-        f"X:\\moodfish-downloads\\wheels), and its own copies of data\\blend_book.json, style.toml, think_time.json and openings.json.\n"
+        f"X:\\Moodfish\\downloads\\wheels), and its own copies of data\\blend_book.json, style.toml, think_time.json and openings.json.\n"
         f"Only config.toml differs from the commit: absolute Maia paths ({toml_path(maia_python)} and {toml_path(maia_checkpoint)}, "
         f"read only, shared with the main project), the blended book, style and think-time files, and its own session file "
         f"(carried over from {previous or 'nothing: a fresh session file'}).\n"

@@ -1,12 +1,12 @@
 """Addendum W3-W4: human baselines from rated Lichess games (CC0) on Hugging Face.
 
-    python tools/lichess_baseline.py [--dest X:\\moodfish-downloads\\lichess] [--max-mb 470] [--sample 300]
+    python tools/lichess_baseline.py [--dest X:\\Moodfish\\downloads\\lichess] [--max-mb 470] [--sample 300]
 
 Source: huggingface.co/datasets/Lichess/standard-chess-games (newest month, spread across the month).
 When whole shards fit inside the download cap, whole parquet files are fetched; when the newest month's shards
 exceed the cap (in 2025-09 every shard is ~950-1020 MB > 500 MB), contiguous row-group slices are fetched via
 HTTP Range requests across evenly spaced shards of the month so total HTTP bytes stay strictly under the cap.
-Game data stays outside git in X:\\moodfish-downloads\\lichess; only aggregates go into reports\\human-baseline.json + .md.
+Game data stays outside git in X:\\Moodfish\\downloads\\lichess; only aggregates go into reports\\human-baseline.json + .md.
 
 `pyarrow` is imported lazily only when reading/writing parquet files; all metric logic runs without it.
 """
@@ -89,7 +89,7 @@ _SAN_RE = re.compile(r"^(?:O-O-O|O-O|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])
 
 
 def default_dest() -> Path:
-    return Path(REPO.anchor) / "moodfish-downloads" / "lichess" if sys.platform == "win32" else Path.home() / "moodfish-downloads" / "lichess"
+    return Path(REPO.anchor) / "Moodfish" / "downloads" / "lichess" if sys.platform == "win32" else Path.home() / "Moodfish" / "downloads" / "lichess"
 
 
 def _require_pyarrow():

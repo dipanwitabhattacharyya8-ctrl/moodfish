@@ -11,7 +11,7 @@ counted for the region. This tool:
      an UPPER bound on the error (a flagged player's games after the move are right); players checked by hand
      are recorded in data/players_exceptions.csv or in AUDITED below.
 
-    python tools\\audit_players.py [--downloads X:\\moodfish-downloads] [--data data]
+    python tools\\audit_players.py [--downloads X:\\Moodfish\\downloads] [--data data]
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--downloads", type=Path, default=Path(REPO.anchor) / "moodfish-downloads")
+    ap.add_argument("--downloads", type=Path, default=Path(REPO.anchor) / "Moodfish" / "downloads")
     ap.add_argument("--data", type=Path, default=REPO / "data")
     ap.add_argument("--seed", type=int, default=11)
     ap.add_argument("--top", type=int, default=20)

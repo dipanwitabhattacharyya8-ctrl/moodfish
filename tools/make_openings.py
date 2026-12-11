@@ -3,7 +3,7 @@
 The file maps a position (EPD: board, side to move, castling, en passant) to [ECO code, opening name]. Two sources,
 both Lichess's chess-openings list (CC0, https://github.com/lichess-org/chess-openings):
 
-    python tools/make_openings.py                       # copy the app's list (X:\\moodfish-play\\assets\\openings.json)
+    python tools/make_openings.py                       # copy the app's list (X:\\Moodfish\\play\\assets\\openings.json)
     python tools/make_openings.py --app PATH            # the same, from another copy of the app
     python tools/make_openings.py --tsv a.tsv b.tsv ... # build from Lichess's a.tsv ... e.tsv (columns eco, name, pgn)
 
@@ -27,7 +27,7 @@ import chess
 import chess.pgn
 
 REPO = Path(__file__).resolve().parent.parent
-APP_LIST = Path(r"X:\moodfish-play\assets\openings.json")
+APP_LIST = Path(r"X:\Moodfish\play\assets\openings.json")
 TRAP_RE = re.compile(r"Trap|Mate")
 
 

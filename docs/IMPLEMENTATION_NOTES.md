@@ -68,7 +68,7 @@
   82% of the positions per move that 8 got, so timed results would change.
 
 **E1 (download list and script): done.** `tools/DOWNLOADS.md` is the list; `tools/fetch_downloads.py` fetches it into
-`moodfish-downloads` on the repository's drive (about 5.4 GB). Found while checking the sources (1 Dec 2026):
+`X:\Moodfish\downloads` (about 5.4 GB). Found while checking the sources (1 Dec 2026):
 
 - **Maia-2 needs Python 3.10–3.12 and PyTorch 2.8**, so the fallback includes the Python 3.12.10 installer and its own
   wheel folder (`wheels/py312`). Maia-3 runs on the project's Python 3.13 (`wheels/py313`).

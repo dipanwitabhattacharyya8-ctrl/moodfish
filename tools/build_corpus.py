@@ -8,7 +8,7 @@
     python tools\\build_corpus.py all         # extract, book, style, report (unpack first if needed)
 
 Everything is written to data\\ and git-ignored (Addendum G). Options: --downloads (default
-X:\\moodfish-downloads next to the repo's drive), --workers, --only lumbra,twic,... and --limit N (games per
+X:\\Moodfish\\downloads), --workers, --only lumbra,twic,... and --limit N (games per
 task, for a quick trial). The hand-made lists data\\players_west_bengal.csv, players_historical.csv and
 players_exceptions.csv, and extra PGN files in data\\hand_games\\, are read automatically.
 """
@@ -27,7 +27,7 @@ from moodfish.corpus import blend, extract, report, style  # noqa: E402
 
 
 def default_downloads() -> Path:
-    return Path(REPO.anchor) / "moodfish-downloads"
+    return Path(REPO.anchor) / "Moodfish" / "downloads"
 
 
 def unpack(downloads: Path) -> Path:

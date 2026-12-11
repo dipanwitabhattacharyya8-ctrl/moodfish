@@ -30,13 +30,13 @@ Unpacked and installed, plan for about 30 GB of free disk space.
 .\.venv\Scripts\python.exe tools\fetch_downloads.py
 ```
 
-Files go to `moodfish-downloads` at the top of the repository's drive (change with `--dest`). It is safe to stop
+Files go to `X:\Moodfish\downloads` (change with `--dest`). It is safe to stop
 and run again: finished files are skipped and partial ones resume. At the end it says what is still missing and
 checks that the Python packages are complete.
 
 **The one manual step (row 10).** The script opens Lumbra's download page. Under *PGN-files OTB*, press
 **Download** on **OTB Complete**, read and accept the licence if you agree to it, and save the file into
-`moodfish-downloads\data\lumbra` (if your browser saves it to Downloads, move it there when it finishes).
+`X:\Moodfish\downloads\data\lumbra` (if your browser saves it to Downloads, move it there when it finishes).
 Start it first, so it downloads while the script fetches the rest.
 
 ## Not included

@@ -9,7 +9,7 @@ Addendum V3: update the Moodfish engine that every app uses.
 The work is in tools\update_engine.py. It waits only while Full power is loaded, another update or a test, report or review
 run is going, or memory is short (an idle engine that an app keeps open never blocks it), keeps Windows awake while it works,
 keeps the three newest versions and never deletes one in use.
-Versions: X:\moodfish-engine\<date>-<commit>. The apps read X:\moodfish-engine\current.txt when they start.
+Versions: X:\Moodfish\engine\<date>-<commit>. The apps read X:\Moodfish\engine\current.txt when they start.
 #>
 param(
     [switch]$InstallShortcut,
@@ -38,7 +38,7 @@ if ($InstallShortcut) {
     $s.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$script`""
     $s.WorkingDirectory = $repo
     $s.Description = "Make a new Moodfish engine version from the branch head, test it, and switch the apps to it if it passes"
-    $ico = "X:\moodfish-online\moodfish.ico"
+    $ico = "X:\Moodfish\online\moodfish.ico"
     if (Test-Path $ico) { $s.IconLocation = $ico }
     $s.Save()
     Write-Host "Shortcut made: $lnk"
